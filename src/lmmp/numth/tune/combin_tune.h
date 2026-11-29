@@ -34,6 +34,7 @@
 #include "mparam.h"
 #include "support/perf.h"
 #include "tune/common.h"
+#include "tune/report.h"
 #include "tune/kernels.h"
 #include "tune/params.h"
 
@@ -158,8 +159,11 @@ static inline bool combin_measure(const char* group,
                 lmmp_tune_combin_hits[high.branch], b.calls);
         return false;
     }
-    printf("%s,%u,%u,%" PRIu64 ",%.6f,%.6f,%.6f,%.6f,%.6f,%u,%d\n", group, input->n, input->r, input->rn,
-           times->low_us, times->high_us, times->low_us / times->high_us, a_mad, b_mad, retries, times->stable);
+    lmmp_tune_verbosef(options,
+                       "point group=%s n=%u r=%u rn=%" PRIu64 " low_us=%.6f high_us=%.6f ratio=%.6f "
+                       "low_mad=%.6f high_mad=%.6f retries=%u stable=%d\n",
+                       group, input->n, input->r, input->rn, times->low_us, times->high_us,
+                       times->low_us / times->high_us, a_mad, b_mad, retries, times->stable);
     return true;
 }
 

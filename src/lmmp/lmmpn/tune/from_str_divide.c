@@ -23,325 +23,329 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "lmmp/lmmpn.h"
 #include "impl/str_conv.h"
+#include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/common.h"
 #include "tune/params.h"
+#include "tune/runner.h"
 
-/* 字符串→limb 递归阈值：FROM_STR_DIVIDE_THRESHOLD 在 lmmp_from_str_divide_ 每层以
-   该段数字串的结果 limb 估计值判 basecase。节点先沿幂表下降（len<=pdigits 时同
-   长度换低一层幂），到首个 pdigits<len 的层分裂为 pdigits 与 len-pdigits 两半，
-   子问题估计 ≈n/2。低路直调 basecase；高路绑 T=n 只影响估计>=n 的节点（含整条
-   同长度下降链，与部署路径一致），恰好代表候选 (sub_n,n]；T<=sub_n 的候选会让
-   子问题再入分治，逐候选绑 T 直调 divide_ 顶部 deployed 实测。
-   幂表用全局十进制幂表的去归一化副本，与 from_decimal_ 部署同构；from_str_
-   任意基数的逐调用幂表同为逐层减半几何，近似等价。FROM_STR_BASEPOW_THRESHOLD 的判别不在
-   递归内，保持默认。
-   部署约束：候选须 >=3——递归调用要求幂层 N=np+zeros>=2，而第 0 层幂
-   N=1；触达第 0 层的节点结果 limb 估计 <=2，T>=3 时它们恒走 basecase，
-   契约不可达（探针实证：T=2 时全尺寸错值，越界读）。 */
+/*
+Tune target: FROM_STR_DIVIDE_THRESHOLD.
+Dispatch: decimal-to-limb conversion uses the basecase below the threshold and
+the divide-and-conquer ladder at or above it. The threshold gates every
+recursive node through the estimated result-limb count.
+Forced paths: low calls lmmp_from_str_basecase_; high binds T=n and calls
+lmmp_from_str_divide_.
+Equivalence: the high call covers the root and the same-length power descent.
+Candidates at or below the larger child estimate are measured deployed with
+that candidate bound.
+Scoring: mean selected-path time over the same stable decimal lengths.
+Oracle: basecase and divide results must match, and a decimal round trip must
+reproduce the source string.
+*/
 enum {
-    MIN_N = 8, MAX_N = 256, STEP_N = 4, CANDIDATE_MIN = MIN_N, CANDIDATE_MAX = MAX_N, CANDIDATE_STEP = 4,
-    CANDIDATE_LAST = CANDIDATE_MIN + (CANDIDATE_MAX - CANDIDATE_MIN) / CANDIDATE_STEP * CANDIDATE_STEP
+    MIN_N = 8,
+    MAX_N = 256,
+    STEP_N = 4,
+    CANDIDATE_MIN = 8,
+    CANDIDATE_MAX = 256,
+    CANDIDATE_STEP = 4,
+    CANDIDATE_LAST = CANDIDATE_MIN + (CANDIDATE_MAX - CANDIDATE_MIN) / CANDIDATE_STEP * CANDIDATE_STEP,
+    POINT_COUNT = (MAX_N - MIN_N) / STEP_N + 1
 };
 
 typedef struct {
-    mp_ptr out;             /* 该路结果缓冲 */
-    mp_ptr scratch;         /* divide_ 递归 tpq 暂存（仅 high/deployed 用） */
-    mp_basepow_t* upows;    /* 去归一化幂表副本 */
+    mp_ptr out;
+    mp_ptr scratch;
+    mp_basepow_t* upows;
     int ctop;
     const mp_byte_t* src;
     mp_size_t len;
-    mp_size_t bind_threshold;
-} measure_context;
+    mp_size_t threshold;
+} path_context;
+
+typedef struct {
+    mp_ptr storage;
+    mp_byte_t* src;
+    char* rt;
+    mp_size_t max_len;
+    mp_basepow_t upows[LIMB_BITS];
+    int ctop;
+    mp_size_t len;
+    mp_ptr low_out, high_out, high_scratch;
+    double scores[CANDIDATE_MAX + 1];
+    unsigned long counts[CANDIDATE_MAX + 1];
+    mp_size_t saved_threshold;
+    unsigned stable_inputs;
+    unsigned unstable_inputs;
+    unsigned unstable_deployed;
+    const lmmp_tune_run_spec* spec;
+} tune_state;
+
+typedef enum { ROW_STABLE, ROW_UNSTABLE, ROW_FAILED } row_status;
 
 static void bind_threshold(void* opaque) {
-    measure_context* context = opaque;
-    lmmp_tune_FROM_STR_DIVIDE_THRESHOLD = context->bind_threshold;
+    path_context* context = opaque;
+    lmmp_tune_FROM_STR_DIVIDE_THRESHOLD = context->threshold;
 }
 
-/* 两路输入只读、输出全写：批次前仅触碰输出首 limb */
 static void reset_outputs(void* opaque) {
-    measure_context* context = opaque;
+    path_context* context = opaque;
     context->out[0] = 0;
 }
 
 static mp_limb_t call_basecase(void* opaque) {
-    measure_context* context = opaque;
-    mp_size_t limbs = lmmp_from_str_basecase_(context->out, context->src, context->len, DEC_BASE, '0');
+    path_context* context = opaque;
+    const mp_size_t limbs = lmmp_from_str_basecase_(context->out, context->src, context->len, DEC_BASE, '0');
     return (mp_limb_t)limbs ^ context->out[0] ^ context->out[limbs - 1];
 }
 
 static mp_limb_t call_divide(void* opaque) {
-    measure_context* context = opaque;
-    mp_size_t limbs =
-        lmmp_from_str_divide_(context->out, context->src, context->len, context->upows + context->ctop, context->scratch, '0');
+    path_context* context = opaque;
+    const mp_size_t limbs = lmmp_from_str_divide_(context->out, context->src, context->len,
+                                                  context->upows + context->ctop, context->scratch, '0');
     return (mp_limb_t)limbs ^ context->out[0] ^ context->out[limbs - 1];
 }
 
-/* 双路互比：limb 数与内容全等（high 绑 T=n 强制根层分治） */
-static int check_pair(measure_context* low, measure_context* high) {
-    mp_size_t saved = lmmp_tune_FROM_STR_DIVIDE_THRESHOLD;
-    mp_size_t limbs_low = lmmp_from_str_basecase_(low->out, low->src, low->len, DEC_BASE, '0');
-    lmmp_tune_FROM_STR_DIVIDE_THRESHOLD = high->bind_threshold;
-    mp_size_t limbs_high =
-        lmmp_from_str_divide_(high->out, high->src, high->len, high->upows + high->ctop, high->scratch, '0');
+static int check_pair(path_context* low, path_context* high) {
+    const mp_size_t saved = lmmp_tune_FROM_STR_DIVIDE_THRESHOLD;
+    const mp_size_t low_n = lmmp_from_str_basecase_(low->out, low->src, low->len, DEC_BASE, '0');
+    lmmp_tune_FROM_STR_DIVIDE_THRESHOLD = high->threshold;
+    const mp_size_t high_n = lmmp_from_str_divide_(high->out, high->src, high->len, high->upows + high->ctop,
+                                                   high->scratch, '0');
     lmmp_tune_FROM_STR_DIVIDE_THRESHOLD = saved;
-    if (limbs_low != limbs_high || lmmp_cmp_(low->out, high->out, limbs_low) != 0)
-        return 0;
-    return 1;
+    return low_n == high_n && lmmp_cmp_(low->out, high->out, low_n) == 0;
 }
 
-/* 往返锚点：用对侧 to_decimal_ 转回数字串，须与源串逐位相等（首位非零已保证） */
-static int check_roundtrip(const mp_byte_t* src, mp_size_t len, mp_srcptr limbs_buf, mp_size_t limbs, char* rt) {
-    mp_size_t digits = lmmp_to_decimal_(rt, limbs_buf, limbs);
-    if (digits != len)
-        return 0;
+static int check_roundtrip(const mp_byte_t* src, mp_size_t len, mp_srcptr limbs, mp_size_t limbs_n, char* rt) {
+    if (lmmp_to_decimal_(rt, limbs, limbs_n) != len) return 0;
     for (mp_size_t i = 0; i < len; ++i)
-        if (rt[i] != (char)src[i])
-            return 0;
+        if (rt[i] != (char)src[i]) return 0;
     return 1;
 }
 
-/* 候选按步长稀疏，公共 recommend 的逐整数遍历不适用，自行汇总 */
-static void recommend_stepped(const char* name, const double* scores, const unsigned long* counts, int cmin,
-                              int cmax, int cstep, mp_size_t current) {
-    int best = cmin;
-    for (int c = cmin + cstep; c <= cmax; c += cstep)
-        if (counts[c] && scores[c] / counts[c] < scores[best] / counts[best])
-            best = c;
-    double best_score = scores[best] / counts[best];
-    int flat_low = best, flat_high = best;
-    while (flat_low - cstep >= cmin && scores[flat_low - cstep] / counts[flat_low - cstep] <= best_score * 1.01)
-        flat_low -= cstep;
-    while (flat_high + cstep <= cmax && scores[flat_high + cstep] / counts[flat_high + cstep] <= best_score * 1.01)
-        flat_high += cstep;
-    for (int c = cmin; c <= cmax; c += cstep)
-        if (counts[c])
-            printf("# badness candidate=%d avg_us=%.6f\n", c, scores[c] / counts[c]);
-    printf("# recommended=%d\n", best);
-    printf("# recommended_avg_us=%.6f\n", best_score);
-    printf("# flat_within_1pct=%d..%d\n", flat_low, flat_high);
-    printf("# current=%llu\n", (unsigned long long)current);
-    printf("# points=%lu\n", counts[best]);
-    printf("recommended %s = %d\n", name, best);
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
+    mp_size_t max_len = 0;
+    while (lmmp_from_str_len_(0, max_len, DEC_BASE) <= MAX_N) ++max_len;
+    state->max_len = max_len + 2;
+    const mp_size_t pow_region = 4 * MAX_N + 64;
+    state->storage = alloc_limbs(pow_region + 4 * (MAX_N + 4));
+    state->src = lmmp_alloc(state->max_len);
+    state->rt = lmmp_alloc(state->max_len + 2);
+    if (state->storage == NULL || state->src == NULL || state->rt == NULL) {
+        fputs("cannot allocate tune buffers\n", stderr);
+        return EXIT_FAILURE;
+    }
+    state->saved_threshold = lmmp_tune_FROM_STR_DIVIDE_THRESHOLD;
+    return EXIT_SUCCESS;
 }
 
-static void print_info(void) {
-    printf("program=tune_lmmpn_from_str_divide\n");
-    printf("parameter=FROM_STR_DIVIDE_THRESHOLD\n");
-    printf("consumer=lmmp_from_str_divide_ recursion gate (from_str_/from_decimal_ ladder)\n");
-    printf("binding_mode=runtime-branch\n");
-    printf("default=%llu\n", (unsigned long long)FROM_STR_DIVIDE_THRESHOLD);
-    printf("current=%llu\n", (unsigned long long)lmmp_tune_FROM_STR_DIVIDE_THRESHOLD);
-    printf("candidate_range=%d..%d step=%d (scan upper bound %d)\n", CANDIDATE_MIN, CANDIDATE_LAST, CANDIDATE_STEP,
-           CANDIDATE_MAX);
-    printf("input_range=decimal digits, result limb estimate n %d..%d step=%d\n", MIN_N, MAX_N, STEP_N);
-    printf("forced_root_equivalence=sub_n=limb estimate of the larger child (~n/2); candidates T<=sub_n via deployed scan\n");
-    printf("constraint=candidates must satisfy T>=3 (level-0 power N=1 must stay basecase)\n");
-    printf("note=power ladder mirrors from_decimal_ (global cached table, un-normalized copies)\n");
-    lmmp_tune_print_env();
+static void cleanup_tuning(void* opaque) {
+    tune_state* state = opaque;
+    if (state->saved_threshold != 0) lmmp_tune_FROM_STR_DIVIDE_THRESHOLD = state->saved_threshold;
+    if (state->rt != NULL) lmmp_free(state->rt);
+    if (state->src != NULL) lmmp_free(state->src);
+    if (state->storage != NULL) lmmp_free(state->storage);
+}
+
+static int prepare_point_inputs(tune_state* state, mp_size_t n, const lmmp_tune_options* options, mp_size_t* sub_n) {
+    mp_size_t len_probe = 1;
+    while (lmmp_from_str_len_(0, len_probe, DEC_BASE) < n) ++len_probe;
+    if (lmmp_from_str_len_(0, len_probe, DEC_BASE) != n) return EXIT_FAILURE;
+    state->len = len_probe;
+    mp_limb_t seed = options->seed + 2 * n;
+    for (mp_size_t i = 0; i < state->len; ++i) {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        state->src[i] = (mp_byte_t)('0' + seed % 10);
+    }
+    if (state->src[state->len - 1] == '0') state->src[state->len - 1] = '1';
+
+    const mp_size_t groups = (state->len - 1) / lmmp_bases_table[DEC_BASE - 2].digits_in_limb + 1;
+    mp_basepow_t* pows = lmmp_dec_pow_table_(groups, &state->ctop);
+    mp_ptr cp = state->storage;
+    for (int i = 0; i <= state->ctop; ++i) {
+        state->upows[i] = pows[i];
+        lmmp_copy(cp, pows[i].p, pows[i].np);
+        if (pows[i].norm_cnt) lmmp_shr_(cp, cp, pows[i].np, pows[i].norm_cnt);
+        state->upows[i].p = cp;
+        cp += pows[i].np + 1;
+    }
+    mp_size_t pd = pows[state->ctop].digits;
+    while (state->len <= pd) pd /= 2;
+    *sub_n = lmmp_from_str_len_(0, pd, DEC_BASE);
+    state->low_out = cp;
+    state->high_out = state->low_out + MAX_N + 4;
+    state->high_scratch = state->high_out + MAX_N + 4;
+    return EXIT_SUCCESS;
+}
+
+static int measure_pair_at(tune_state* state, mp_size_t n, const lmmp_tune_options* options, double* low_us,
+                           double* high_us, bool* stable) {
+    mp_size_t sub_n;
+    if (prepare_point_inputs(state, n, options, &sub_n) != EXIT_SUCCESS) return EXIT_FAILURE;
+    path_context low_context = {.out = state->low_out, .scratch = NULL, .upows = state->upows, .ctop = state->ctop,
+                                .src = state->src, .len = state->len, .threshold = state->saved_threshold};
+    path_context high_context = {.out = state->high_out, .scratch = state->high_scratch, .upows = state->upows,
+                                 .ctop = state->ctop, .src = state->src, .len = state->len, .threshold = n};
+    if (!check_pair(&low_context, &high_context)) {
+        fprintf(stderr, "from_str divide pair mismatch at n=%llu len=%llu\n", (unsigned long long)n,
+                (unsigned long long)state->len);
+        return EXIT_FAILURE;
+    }
+    const mp_size_t low_n = lmmp_from_str_basecase_(state->low_out, state->src, state->len, DEC_BASE, '0');
+    if (!check_roundtrip(state->src, state->len, state->low_out, low_n, state->rt)) {
+        fprintf(stderr, "from_str roundtrip mismatch at n=%llu len=%llu\n", (unsigned long long)n,
+                (unsigned long long)state->len);
+        return EXIT_FAILURE;
+    }
+    const lmmp_tune_bench low_bench = {
+        .bind = bind_threshold, .reset = reset_outputs, .call = call_basecase, .context = &low_context};
+    const lmmp_tune_bench high_bench = {
+        .bind = bind_threshold, .reset = reset_outputs, .call = call_divide, .context = &high_context};
+    double low_mad, high_mad;
+    unsigned retries;
+    if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, low_us, &low_mad, high_us, &high_mad, &retries,
+                                stable)) {
+        fprintf(stderr, "measurement failed at n=%llu\n", (unsigned long long)n);
+        return EXIT_FAILURE;
+    }
+    lmmp_tune_verbosef(options,
+                       "point n=%llu len=%llu sub_n=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f "
+                       "retries=%u stable=%d\n",
+                       (unsigned long long)n, (unsigned long long)state->len, (unsigned long long)sub_n, *low_us,
+                       low_mad, *high_us, high_mad, retries, *stable);
+    return EXIT_SUCCESS;
+}
+
+static row_status fill_candidate_row(tune_state* state,
+                                     mp_size_t n,
+                                     const lmmp_tune_options* options,
+                                     double low_us,
+                                     double high_us,
+                                     double* row_us,
+                                     bool* row_ready) {
+    mp_size_t pd = state->upows[state->ctop].digits;
+    while (state->len <= pd) pd /= 2;
+    const mp_size_t sub_n = lmmp_from_str_len_(0, pd, DEC_BASE);
+    for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_LAST; candidate += CANDIDATE_STEP) {
+        if ((mp_size_t)candidate > sub_n) {
+            row_us[candidate] = n >= (mp_size_t)candidate ? high_us : low_us;
+            row_ready[candidate] = true;
+        }
+    }
+    for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_LAST && (mp_size_t)candidate <= sub_n;
+         candidate += CANDIDATE_STEP) {
+        path_context context = {.out = state->high_out, .scratch = state->high_scratch, .upows = state->upows,
+                                .ctop = state->ctop, .src = state->src, .len = state->len, .threshold = candidate};
+        const lmmp_tune_bench bench = {
+            .bind = bind_threshold, .reset = reset_outputs, .call = call_divide, .context = &context};
+        double deployed_us, deployed_mad;
+        unsigned retries;
+        if (!lmmp_tune_measure(&bench, options, &deployed_us, &deployed_mad, &retries)) {
+            fprintf(stderr, "deployed measurement failed at n=%llu T=%d\n", (unsigned long long)n, candidate);
+            return ROW_FAILED;
+        }
+        const bool stable = deployed_mad <= options->mad_limit;
+        lmmp_tune_verbosef(options, "deployed n=%llu T=%d us=%.6f mad=%.6f retries=%u stable=%d\n",
+                           (unsigned long long)n, candidate, deployed_us, deployed_mad, retries, stable);
+        if (!stable) return ROW_UNSTABLE;
+        row_us[candidate] = deployed_us;
+        row_ready[candidate] = true;
+    }
+    return ROW_STABLE;
+}
+
+static int commit_row(tune_state* state, mp_size_t n, const double* row_us, const bool* row_ready) {
+    for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_LAST; candidate += CANDIDATE_STEP) {
+        if (!row_ready[candidate]) {
+            fprintf(stderr, "internal error: candidate %d was not measured at n=%llu\n", candidate,
+                    (unsigned long long)n);
+            return EXIT_FAILURE;
+        }
+        state->scores[candidate] += row_us[candidate];
+        ++state->counts[candidate];
+    }
+    return EXIT_SUCCESS;
+}
+
+static void finish_tuning(const tune_state* state, const lmmp_tune_options* options, lmmp_tune_progress* progress) {
+    for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_LAST; candidate += CANDIDATE_STEP) {
+        if (state->counts[candidate] != 0)
+            lmmp_tune_verbosef(options, "candidate=%d mean_us=%.6f points=%lu\n", candidate,
+                               state->scores[candidate] / (double)state->counts[candidate], state->counts[candidate]);
+    }
+    lmmp_tune_verbosef(options, "summary stable_inputs=%u unstable_inputs=%u unstable_deployed=%u\n",
+                       state->stable_inputs, state->unstable_inputs, state->unstable_deployed);
+    lmmp_tune_progress_finish(progress);
+    const lmmp_tune_result_1d result = lmmp_tune_compute_result_1d_step(
+        "FROM_STR_DIVIDE_THRESHOLD", state->scores, state->counts, CANDIDATE_MIN, CANDIDATE_LAST, CANDIDATE_STEP,
+        (int)state->saved_threshold, state->stable_inputs, state->spec->total_points);
+    lmmp_tune_print_result_1d(&result);
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    tune_state* state = opaque;
+    for (mp_size_t n = MIN_N; n <= MAX_N; n += STEP_N) {
+        double low_us, high_us;
+        bool stable;
+        if (measure_pair_at(state, n, options, &low_us, &high_us, &stable) != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (!stable) {
+            ++state->unstable_inputs;
+            lmmp_tune_progress_step(progress, "n=%llu unstable", (unsigned long long)n);
+            continue;
+        }
+        double row_us[CANDIDATE_MAX + 1] = {0};
+        bool row_ready[CANDIDATE_MAX + 1] = {false};
+        const row_status status = fill_candidate_row(state, n, options, low_us, high_us, row_us, row_ready);
+        if (status == ROW_FAILED) return EXIT_FAILURE;
+        if (status == ROW_UNSTABLE) {
+            ++state->unstable_deployed;
+            lmmp_tune_progress_step(progress, "n=%llu unstable", (unsigned long long)n);
+            continue;
+        }
+        if (commit_row(state, n, row_us, row_ready) != EXIT_SUCCESS) return EXIT_FAILURE;
+        ++state->stable_inputs;
+        lmmp_tune_progress_step(progress, "n=%llu", (unsigned long long)n);
+    }
+    finish_tuning(state, options, progress);
+    return EXIT_SUCCESS;
 }
 
 int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    if (!lmmp_tune_parse(argc, argv, &options))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage("tune_lmmpn_from_str_divide");
-        return EXIT_SUCCESS;
-    }
-
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    setvbuf(stdout, NULL, _IOLBF, 4096);
-    if (options.action == LMMP_TUNE_INFO) {
-        print_info();
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current("FROM_STR_DIVIDE_THRESHOLD", (unsigned long long)FROM_STR_DIVIDE_THRESHOLD,
-                                (unsigned long long)lmmp_tune_FROM_STR_DIVIDE_THRESHOLD);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-
-    /* 最大数字串长度：MAX_N limb 对应的十进制位数上取齐 */
-    mp_size_t max_len = 0;
-    while (lmmp_from_str_len_(0, max_len, DEC_BASE) <= MAX_N) ++max_len;
-    max_len += 2;
-
-    const mp_size_t pow_region = 4 * MAX_N + 64; /* 结果+各层幂副本（np 之和约 2n） */
-    mp_ptr storage = alloc_limbs(pow_region + 4 * (MAX_N + 4));
-    mp_byte_t* src = lmmp_alloc(max_len);
-    char* rt = lmmp_alloc(max_len + 2);
-    double scores[CANDIDATE_MAX + 1] = {0};
-    unsigned long counts[CANDIDATE_MAX + 1] = {0};
-    double deployed_scores[CANDIDATE_MAX + 1] = {0};
-    mp_size_t saved_threshold = lmmp_tune_FROM_STR_DIVIDE_THRESHOLD;
-    unsigned stable_points = 0, unstable_points = 0, unstable_deployed = 0;
-
-    printf("# program=tune_lmmpn_from_str_divide\n");
-    printf("# parameter=FROM_STR_DIVIDE_THRESHOLD\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)FROM_STR_DIVIDE_THRESHOLD, options.seed, options.samples, options.min_ms,
-           options.mad_limit);
-    printf("# candidate_range=%d..%d step=%d (scan upper bound %d) input=result limb estimate n %d..%d step=%d\n",
-           CANDIDATE_MIN, CANDIDATE_LAST, CANDIDATE_STEP, CANDIDATE_MAX, MIN_N, MAX_N, STEP_N);
-    printf("# high=from_str_divide_ with T=n (root-only incl. same-length power descent); T<=sub_n candidates measured deployed\n");
-    lmmp_tune_print_env_comment();
-    printf("# n low_us low_mad high_us high_mad retries stable sub_n\n");
-
-    int result = EXIT_SUCCESS;
-    mp_size_t len_probe = 1;
-    for (mp_size_t n = MIN_N; n <= MAX_N && result == EXIT_SUCCESS; n += STEP_N) {
-        while (lmmp_from_str_len_(0, len_probe, DEC_BASE) < n) ++len_probe;
-        if (lmmp_from_str_len_(0, len_probe, DEC_BASE) != n)
-            continue; /* 估计值跳过该整数（步进 0/1，理论上不发生） */
-        mp_size_t len = len_probe;
-
-        /* 随机数字串（ASCII 形式，配 off='0'），最高位非零防入口裁剪 */
-        mp_limb_t seed = options.seed + 2 * n;
-        for (mp_size_t i = 0; i < len; ++i) {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            src[i] = (mp_byte_t)('0' + seed % 10);
-        }
-        if (src[len - 1] == '0')
-            src[len - 1] = '1';
-
-        /* 幂表与去归一化副本（镜像 from_decimal_） */
-        mp_size_t grps = (len - 1) / lmmp_bases_table[DEC_BASE - 2].digits_in_limb + 1;
-        int ctop;
-        mp_basepow_t* pows = lmmp_dec_pow_table_(grps, &ctop);
-        mp_basepow_t upows[LIMB_BITS];
-        mp_ptr cp = storage;
-        for (int i = 0; i <= ctop; ++i) {
-            upows[i] = pows[i];
-            lmmp_copy(cp, pows[i].p, pows[i].np);
-            if (pows[i].norm_cnt)
-                lmmp_shr_(cp, cp, pows[i].np, pows[i].norm_cnt);
-            upows[i].p = cp;
-            cp += pows[i].np + 1;
-        }
-
-        /* sub_n：从顶层降到首个 pdigits<len 的层，较大子问题的估计值 */
-        mp_size_t pd = pows[ctop].digits;
-        while (len <= pd)
-            pd /= 2;
-        mp_size_t sub_n = lmmp_from_str_len_(0, pd, DEC_BASE);
-
-        mp_ptr low_out = cp;
-        mp_ptr high_out = low_out + MAX_N + 4;
-        mp_ptr high_scratch = high_out + MAX_N + 4;
-        measure_context low_context = {.out = low_out,
-                                       .scratch = NULL,
-                                       .upows = upows,
-                                       .ctop = ctop,
-                                       .src = src,
-                                       .len = len,
-                                       .bind_threshold = saved_threshold};
-        measure_context high_context = {.out = high_out,
-                                        .scratch = high_scratch,
-                                        .upows = upows,
-                                        .ctop = ctop,
-                                        .src = src,
-                                        .len = len,
-                                        .bind_threshold = n};
-        if (!check_pair(&low_context, &high_context)) {
-            fprintf(stderr, "from_str divide pair mismatch at n=%llu len=%llu\n", (unsigned long long)n,
-                    (unsigned long long)len);
-            result = EXIT_FAILURE;
-            break;
-        }
-        if (!check_roundtrip(src, len, low_out, lmmp_from_str_basecase_(low_out, src, len, DEC_BASE, '0'), rt)) {
-            fprintf(stderr, "from_str roundtrip mismatch at n=%llu len=%llu\n", (unsigned long long)n,
-                    (unsigned long long)len);
-            result = EXIT_FAILURE;
-            break;
-        }
-
-        lmmp_tune_bench low_bench = {
-            .bind = bind_threshold, .reset = reset_outputs, .call = call_basecase, .context = &low_context};
-        lmmp_tune_bench high_bench = {
-            .bind = bind_threshold, .reset = reset_outputs, .call = call_divide, .context = &high_context};
-        double low_us, low_mad, high_us, high_mad;
-        unsigned retries;
-        bool stable;
-        if (!lmmp_tune_measure_pair(&low_bench, &high_bench, &options, &low_us, &low_mad, &high_us, &high_mad,
-                                    &retries, &stable)) {
-            fprintf(stderr, "measurement failed at n=%llu\n", (unsigned long long)n);
-            result = EXIT_FAILURE;
-            break;
-        }
-        if (stable)
-            ++stable_points;
-        else
-            ++unstable_points;
-        printf("%llu %.6f %.6f %.6f %.6f %u %u %llu\n", (unsigned long long)n, low_us, low_mad, high_us, high_mad,
-               retries, stable, (unsigned long long)sub_n);
-        /* 只累加步长候选（与 deployed 扫描同域） */
-        for (int c = CANDIDATE_MIN; c <= CANDIDATE_MAX; c += CANDIDATE_STEP) {
-            if ((mp_size_t)c <= sub_n)
-                continue;
-            scores[c] += n >= (mp_size_t)c ? high_us : low_us;
-            ++counts[c];
-        }
-
-        /* deployed 扫描：候选 T<=sub_n 时子问题再入分治，逐候选绑 T 直调顶部实测 */
-        for (int candidate = CANDIDATE_MIN; candidate <= (int)sub_n && candidate <= CANDIDATE_MAX;
-             candidate += CANDIDATE_STEP) {
-            measure_context dep_context = {.out = high_out,
-                                           .scratch = high_scratch,
-                                           .upows = upows,
-                                           .ctop = ctop,
-                                           .src = src,
-                                           .len = len,
-                                           .bind_threshold = (mp_size_t)candidate};
-            lmmp_tune_bench dep_bench = {
-                .bind = bind_threshold, .reset = reset_outputs, .call = call_divide, .context = &dep_context};
-            double dep_us, dep_mad;
-            unsigned dep_retries;
-            if (!lmmp_tune_measure(&dep_bench, &options, &dep_us, &dep_mad, &dep_retries)) {
-                fprintf(stderr, "deployed measurement failed at n=%llu T=%d\n", (unsigned long long)n, candidate);
-                result = EXIT_FAILURE;
-                break;
-            }
-            /* 与配对测量同一规则：重试耗尽仍超限的样本保留计分，但计入不稳定并在汇总中提示 */
-            if (dep_mad > options.mad_limit)
-                ++unstable_deployed;
-            deployed_scores[candidate] += dep_us;
-            ++counts[candidate];
-            printf("# deployed n=%llu T=%d us=%.6f mad=%.6f retries=%u\n", (unsigned long long)n, candidate, dep_us,
-                   dep_mad, dep_retries);
-        }
-    }
-
-    if (result == EXIT_SUCCESS) {
-        /* 合并两来源：复用段 (sub_n,n] + deployed 段 T<=sub_n */
-        for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; candidate += CANDIDATE_STEP)
-            scores[candidate] += deployed_scores[candidate];
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            if (unstable_points > 0)
-                printf("# note: %u unstable point(s) retained in scoring\n", unstable_points);
-            if (unstable_deployed > 0)
-                printf("# note: %u unstable deployed sample(s) retained in scoring\n", unstable_deployed);
-            recommend_stepped("FROM_STR_DIVIDE_THRESHOLD", scores, counts, CANDIDATE_MIN, CANDIDATE_MAX,
-                              CANDIDATE_STEP, saved_threshold);
-        }
-    }
-    lmmp_tune_FROM_STR_DIVIDE_THRESHOLD = saved_threshold;
-    lmmp_free(src);
-    lmmp_free(rt);
-    lmmp_free(storage);
-    lmmp_global_deinit();
-    return result;
+    tune_state state = {0};
+    const lmmp_tune_param_value parameter = {
+        .name = "FROM_STR_DIVIDE_THRESHOLD",
+        .default_value = (double)FROM_STR_DIVIDE_THRESHOLD,
+        .current_value = (double)lmmp_tune_FROM_STR_DIVIDE_THRESHOLD,
+        .is_double = false,
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_lmmpn_from_str_divide",
+        .binding_mode = "runtime-branch",
+        .consumer = "decimal conversion recursive gate",
+        .params = &parameter,
+        .param_count = 1,
+        .candidates = "8..256 step 4",
+        .inputs = "decimal lengths for result estimate n=8..256 step 4",
+        .total_points = POINT_COUNT,
+    };
+    static const char* const extra_info[] = {
+        "equivalence=candidates at or below the larger child estimate are measured deployed",
+        "oracle=basecase/divide match and decimal round trip",
+        "constraint=candidates must be at least 3",
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec,
+        .extra_info = extra_info,
+        .extra_info_count = ARRAY_SIZE(extra_info),
+        .prepare = prepare_tuning,
+        .run = run_tuning,
+        .cleanup = cleanup_tuning,
+    };
+    state.spec = &spec;
+    return lmmp_tune_main(argc, argv, &app, &state);
 }

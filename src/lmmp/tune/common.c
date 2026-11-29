@@ -88,6 +88,9 @@ void lmmp_tune_options_init(lmmp_tune_options* options) {
         .mad_limit = 0.05,
         .max_retry = 2,
         .seed = 0x2733ba7a11665d4fULL,
+        .verbose_path = NULL,
+        .verbose = NULL,
+        .no_progress = false,
     };
 }
 
@@ -146,6 +149,15 @@ bool lmmp_tune_parse_ex(int argc,
                 return false;
             }
             options->seed = parsed;
+        } else if (strcmp(argv[i], "--verbose") == 0) {
+            if (!need_value_(argc, argv, &i, argv[i], &value)) return false;
+            if (*value == '\0') {
+                fprintf(stderr, "--verbose requires a non-empty output file path\n");
+                return false;
+            }
+            options->verbose_path = value;
+        } else if (strcmp(argv[i], "--no-progress") == 0) {
+            options->no_progress = true;
         } else if (option_fn == NULL) {
             fprintf(stderr, "unknown option '%s'\n", argv[i]);
             return false;
@@ -172,6 +184,8 @@ void lmmp_tune_usage(const char* program_id) {
     puts("  --mad-limit X     MAD/median retry limit, default 0.05");
     puts("  --max-retry N     maximum unstable-point retries, default 2");
     puts("  --seed S          deterministic input seed");
+    puts("  --verbose FILE    write raw diagnostics to FILE (recommendation stays on stdout)");
+    puts("  --no-progress     suppress the progress display on stderr");
 }
 
 /* 跑 iters 次调用返回总耗时（秒）。只读输入的基准整块计时；破坏输入的基准分段铺副本、
@@ -353,6 +367,26 @@ void lmmp_tune_print_current(const char* name, unsigned long long default_value,
     printf("%s default=%llu current=%llu\n", name, default_value, current_value);
 }
 
+void lmmp_tune_score_point_step(double* scores,
+                                unsigned long* counts,
+                                int candidate_min,
+                                int candidate_max,
+                                int candidate_step,
+                                mp_size_t n,
+                                mp_size_t sub_n,
+                                double low_us,
+                                double high_us) {
+    if (candidate_step <= 0) candidate_step = 1;
+    for (int candidate = candidate_min; candidate <= candidate_max; candidate += candidate_step) {
+        if ((mp_size_t)candidate <= sub_n)
+            /* 该候选会让高路的递归子问题改走分治，与本行高路测量路径不同，
+               复用会低估其成本；此类候选须由调用方按部署路径另行实测。 */
+            continue;
+        scores[candidate] += n >= (mp_size_t)candidate ? high_us : low_us;
+        ++counts[candidate];
+    }
+}
+
 void lmmp_tune_score_point(double* scores,
                            unsigned long* counts,
                            int candidate_min,
@@ -361,14 +395,7 @@ void lmmp_tune_score_point(double* scores,
                            mp_size_t sub_n,
                            double low_us,
                            double high_us) {
-    for (int candidate = candidate_min; candidate <= candidate_max; ++candidate) {
-        if ((mp_size_t)candidate <= sub_n)
-            /* 该候选会让高路的递归子问题改走分治，与本行高路测量路径不同，
-               复用会低估其成本；此类候选须由调用方按部署路径另行实测。 */
-            continue;
-        scores[candidate] += n >= (mp_size_t)candidate ? high_us : low_us;
-        ++counts[candidate];
-    }
+    lmmp_tune_score_point_step(scores, counts, candidate_min, candidate_max, 1, n, sub_n, low_us, high_us);
 }
 
 void lmmp_tune_recommend(const char* name,

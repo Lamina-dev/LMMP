@@ -169,7 +169,11 @@ function(lmmp_add_program target group)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${LMMP_GENERATED_DIR}")
     if(group STREQUAL "tune")
         target_link_libraries(${target} PRIVATE liblmmp_tune_internal)
-        target_sources(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tune/common.c")
+        target_sources(${target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/tune/common.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tune/report.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tune/runner.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tune/simple.c")
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tune")
     else()
         target_link_libraries(${target} PRIVATE liblmmp_internal)

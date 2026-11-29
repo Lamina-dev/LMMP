@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation; either version 3 of
+ *  published by the Free Software Foundation, either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -26,40 +26,23 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/common.h"
 #include "tune/params.h"
+#include "tune/runner.h"
 
-enum { MIN_N = 8, MAX_N = 128, CANDIDATE_MIN = 8, CANDIDATE_MAX = 128 };
-
-/* mullo_dc_ 递归自身：T=n 强制根层后，子问题 t=n-m 若仍 >= 默认阈值，本应
-   再入 dc 却被同一边界值压回 basecase，高路耗时被抬高（forced_root 注记）。
-   等价窗边界随默认阈值变化，运行时按根层分块公式计算，勿硬编码。
-   subproblem_n_ 镜像 lmmp_mullo_dc_ 的根层分块（仅用于注记，不参与测量）。 */
-static mp_size_t subproblem_n_(mp_size_t n) {
-    mp_size_t m;
-    if (n < MUL_TOOM33_THRESHOLD) {
-        m = 25 * n / 36;
-    } else if (n < MUL_TOOM44_THRESHOLD) {
-        m = 31 * n / 40;
-    } else if (n < MUL_TOOM6H_THRESHOLD) {
-        m = 32 * n / 39;
-    } else if (n < MUL_TOOM8H_THRESHOLD) {
-        m = 27 * n / 31;
-    } else {
-        m = 9 * n / 10;
-    }
-    return n - m;
-}
-
-/* 网格内最大的干净强制规模（连续等价前缀的上端）：子问题 t < 默认阈值的最后一个 n。
-   前缀之外的行因根层分块档位切换可能 individually 干净，由逐行 forced_root 判定。 */
-static mp_size_t equiv_max_n_(mp_size_t default_threshold) {
-    for (mp_size_t n = MIN_N; n <= MAX_N; ++n) {
-        if (subproblem_n_(n) >= default_threshold)
-            return n - 1;
-    }
-    return MAX_N;
-}
+/*
+Tune target: MULLO_BASECASE_THRESHOLD.
+Dispatch: lmmp_mullo_dc_ uses the basecase kernel below the threshold and dc at
+or above it. The same threshold is read again in recursive subproblems.
+Forced paths: low calls lmmp_mullo_basecase_; high binds the threshold to n and
+calls lmmp_mullo_dc_.
+Equivalence: a candidate reuses the high measurement only when its deployed
+subproblem does not cross the threshold. Candidates at or below the root
+subproblem size are measured through lmmp_mullo_dc_ with that candidate bound.
+Scoring: mean selected-path time over the same stable inputs.
+Oracle: basecase, bound dc, and the deployed path must agree on every measured
+low half.
+*/
+enum { MIN_N = 8, MAX_N = 128, CANDIDATE_MIN = 8, CANDIDATE_MAX = 128, POINT_COUNT = MAX_N - MIN_N + 1 };
 
 typedef struct {
     mp_ptr dst;
@@ -69,216 +52,268 @@ typedef struct {
     mp_size_t n;
     mp_size_t threshold;
     mp_size_t force;
-} measure_context;
+} path_context;
 
-/* 低路直调 basecase 叶内核（无递归），批次前恢复默认阈值即可。 */
+typedef struct {
+    mp_ptr storage;
+    mp_ptr numa, numb, low, high, tp;
+    double scores[CANDIDATE_MAX + 1];
+    unsigned long counts[CANDIDATE_MAX + 1];
+    mp_size_t saved_threshold;
+    unsigned stable_inputs;
+    unsigned unstable_inputs;
+    const lmmp_tune_run_spec* spec;
+} tune_state;
+
+typedef enum { ROW_STABLE, ROW_UNSTABLE, ROW_FAILED } row_status;
+
+/* Root subproblem size used by lmmp_mullo_dc_. It only describes the equivalence
+   window; it does not participate in timing. */
+static mp_size_t subproblem_n(mp_size_t n) {
+    mp_size_t m;
+    if (n < MUL_TOOM33_THRESHOLD)
+        m = 25 * n / 36;
+    else if (n < MUL_TOOM44_THRESHOLD)
+        m = 31 * n / 40;
+    else if (n < MUL_TOOM6H_THRESHOLD)
+        m = 32 * n / 39;
+    else if (n < MUL_TOOM8H_THRESHOLD)
+        m = 27 * n / 31;
+    else
+        m = 9 * n / 10;
+    return n - m;
+}
+
 static void bind_default(void* opaque) {
-    measure_context* context = opaque;
+    path_context* context = opaque;
     lmmp_tune_MULLO_BASECASE_THRESHOLD = context->threshold;
 }
 
-/* 高路经完整 dc 入口以 T=n 强制根层走分治；子问题语义见 EQUIV_MAX_N 注记。 */
 static void bind_force_dc(void* opaque) {
-    measure_context* context = opaque;
+    path_context* context = opaque;
     lmmp_tune_MULLO_BASECASE_THRESHOLD = context->n;
 }
 
-/* 部署路径实测：按候选阈值 T 绑定后走完整 dc 入口（根层与深层子问题一致按 T 分派）。 */
-static void bind_force_candidate(void* opaque) {
-    measure_context* context = opaque;
+static void bind_candidate(void* opaque) {
+    path_context* context = opaque;
     lmmp_tune_MULLO_BASECASE_THRESHOLD = context->force;
 }
 
 static void reset_output(void* opaque) {
-    measure_context* context = opaque;
+    path_context* context = opaque;
     lmmp_zero(context->dst, context->n);
 }
 
-static mp_limb_t fingerprint(mp_srcptr p, mp_size_t n) {
-    return p[0] + p[n - 1];
-}
-
-static mp_limb_t call_mullo_low(void* opaque) {
-    measure_context* context = opaque;
+static mp_limb_t call_basecase(void* opaque) {
+    path_context* context = opaque;
     lmmp_mullo_basecase_(context->dst, context->numa, context->numb, context->n);
-    return fingerprint(context->dst, context->n);
+    return context->dst[0] + context->dst[context->n - 1];
 }
 
-static mp_limb_t call_mullo_high(void* opaque) {
-    measure_context* context = opaque;
+static mp_limb_t call_dc(void* opaque) {
+    path_context* context = opaque;
     lmmp_mullo_dc_(context->dst, context->numa, context->numb, context->tp, context->n);
-    return fingerprint(context->dst, context->n);
+    return context->dst[0] + context->dst[context->n - 1];
 }
 
-static void print_info(void) {
-    printf("program=tune_lmmpn_mullo_basecase\n");
-    printf("parameter=MULLO_BASECASE_THRESHOLD\n");
-    printf("consumer=lmmp_mullo_dc_\n");
-    printf("binding_mode=runtime-branch\n");
-    printf("default=%llu\n", (unsigned long long)MULLO_BASECASE_THRESHOLD);
-    printf("current=%llu\n", (unsigned long long)lmmp_tune_MULLO_BASECASE_THRESHOLD);
-    printf("candidate_range=%d..%d\n", CANDIDATE_MIN, CANDIDATE_MAX);
-    printf("input_range=%d..%d\n", MIN_N, MAX_N);
-    printf("forced_root_equivalence=n<=%llu\n",
-           (unsigned long long)equiv_max_n_((mp_size_t)MULLO_BASECASE_THRESHOLD));
-    lmmp_tune_print_env();
-}
-
-int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    if (!lmmp_tune_parse(argc, argv, &options))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage("tune_lmmpn_mullo_basecase");
-        return EXIT_SUCCESS;
-    }
-
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    setvbuf(stdout, NULL, _IOLBF, 4096);
-    if (options.action == LMMP_TUNE_INFO) {
-        print_info();
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current("MULLO_BASECASE_THRESHOLD", (unsigned long long)MULLO_BASECASE_THRESHOLD,
-                                (unsigned long long)lmmp_tune_MULLO_BASECASE_THRESHOLD);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
     const mp_size_t input_stride = MAX_N + 4;
     const mp_size_t output_stride = input_stride;
     const mp_size_t tp_stride = 2 * input_stride + 4;
-    mp_ptr storage = alloc_limbs(2 * input_stride + 2 * output_stride + tp_stride);
-    if (storage == NULL) {
-        fprintf(stderr, "cannot allocate tune buffers\n");
-        lmmp_global_deinit();
+    state->storage = alloc_limbs(2 * input_stride + 2 * output_stride + tp_stride);
+    if (state->storage == NULL) {
+        fputs("cannot allocate tune buffers\n", stderr);
         return EXIT_FAILURE;
     }
-    mp_ptr numa = storage;
-    mp_ptr numb = storage + input_stride;
-    mp_ptr low = storage + 2 * input_stride;
-    mp_ptr high = low + output_stride;
-    mp_ptr tp = high + output_stride;
-    double scores[CANDIDATE_MAX + 1] = {0};
-    unsigned long counts[CANDIDATE_MAX + 1] = {0};
-    mp_size_t saved_threshold = lmmp_tune_MULLO_BASECASE_THRESHOLD;
-    const mp_size_t equiv_max_n = equiv_max_n_(saved_threshold);
+    state->numa = state->storage;
+    state->numb = state->numa + input_stride;
+    state->low = state->numb + input_stride;
+    state->high = state->low + output_stride;
+    state->tp = state->high + output_stride;
+    state->saved_threshold = lmmp_tune_MULLO_BASECASE_THRESHOLD;
+    return EXIT_SUCCESS;
+}
 
-    printf("# program=tune_lmmpn_mullo_basecase\n");
-    printf("# parameter=MULLO_BASECASE_THRESHOLD\n");
-    printf("# consumer=lmmp_mullo_dc_\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)MULLO_BASECASE_THRESHOLD, options.seed, options.samples, options.min_ms, options.mad_limit);
-    printf("# candidate_range=%d..%d input_range=%d..%d\n", CANDIDATE_MIN, CANDIDATE_MAX, MIN_N, MAX_N);
-    printf("# forced_root_equivalence_prefix=n<=%llu (default=%llu); per-row flag compares subproblem vs default\n",
-           (unsigned long long)equiv_max_n, (unsigned long long)saved_threshold);
-    lmmp_tune_print_env_comment();
-    printf("# n low_us low_mad high_us high_mad retries stable forced_root\n");
-    printf("# deployed n candidate us mad retries stable  (candidates whose deployed path recurses)\n");
+static void cleanup_tuning(void* opaque) {
+    tune_state* state = opaque;
+    if (state->saved_threshold != 0) lmmp_tune_MULLO_BASECASE_THRESHOLD = state->saved_threshold;
+    if (state->storage != NULL) lmmp_free(state->storage);
+}
 
-    int result = EXIT_SUCCESS;
-    unsigned stable_points = 0, unstable_points = 0;
-    for (mp_size_t n = MIN_N; n <= MAX_N; ++n) {
-        fill_random(numa, n, (mp_limb_t)(options.seed + 4 * n));
-        fill_random(numb, n, (mp_limb_t)(options.seed + 4 * n + 1));
+static int measure_pair_at(tune_state* state, mp_size_t n, const lmmp_tune_options* options, double* low_us,
+                           double* high_us, bool* stable) {
+    fill_random(state->numa, n, (mp_limb_t)(options->seed + 4 * n));
+    fill_random(state->numb, n, (mp_limb_t)(options->seed + 4 * n + 1));
+    path_context low_context = {.dst = state->low, .numa = state->numa, .numb = state->numb, .tp = state->tp,
+                                .n = n, .threshold = state->saved_threshold};
+    path_context high_context = {.dst = state->high, .numa = state->numa, .numb = state->numb, .tp = state->tp,
+                                 .n = n, .threshold = state->saved_threshold};
+    lmmp_mullo_basecase_(state->low, state->numa, state->numb, n);
+    lmmp_tune_MULLO_BASECASE_THRESHOLD = n;
+    lmmp_mullo_dc_(state->high, state->numa, state->numb, state->tp, n);
+    lmmp_tune_MULLO_BASECASE_THRESHOLD = state->saved_threshold;
+    if (lmmp_cmp_(state->low, state->high, n) != 0) {
+        fprintf(stderr, "mullo result mismatch at n=%llu\n", (unsigned long long)n);
+        return EXIT_FAILURE;
+    }
 
-        measure_context low_context = {
-            .dst = low, .numa = numa, .numb = numb, .tp = tp, .n = n, .threshold = saved_threshold};
-        measure_context high_context = {
-            .dst = high, .numa = numa, .numb = numb, .tp = tp, .n = n, .threshold = saved_threshold};
-        lmmp_mullo_basecase_(low, numa, numb, n);
-        lmmp_tune_MULLO_BASECASE_THRESHOLD = n;
-        lmmp_mullo_dc_(high, numa, numb, tp, n);
-        lmmp_tune_MULLO_BASECASE_THRESHOLD = saved_threshold;
-        if (lmmp_cmp_(low, high, n) != 0) {
-            fprintf(stderr, "mullo result mismatch at n=%llu\n", (unsigned long long)n);
-            result = EXIT_FAILURE;
-            break;
+    const lmmp_tune_bench low_bench = {
+        .bind = bind_default, .reset = reset_output, .call = call_basecase, .context = &low_context};
+    const lmmp_tune_bench high_bench = {
+        .bind = bind_force_dc, .reset = reset_output, .call = call_dc, .context = &high_context};
+    double low_mad, high_mad;
+    unsigned retries;
+    if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, low_us, &low_mad, high_us, &high_mad, &retries,
+                                stable)) {
+        fprintf(stderr, "measurement failed at n=%llu\n", (unsigned long long)n);
+        return EXIT_FAILURE;
+    }
+    lmmp_tune_verbosef(options,
+                       "point n=%llu sub_n=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f retries=%u "
+                       "stable=%d\n",
+                       (unsigned long long)n, (unsigned long long)subproblem_n(n), *low_us, low_mad, *high_us,
+                       high_mad, retries, *stable);
+    return EXIT_SUCCESS;
+}
+
+static row_status fill_candidate_row(tune_state* state,
+                                     mp_size_t n,
+                                     const lmmp_tune_options* options,
+                                     double low_us,
+                                     double high_us,
+                                     double* row_us,
+                                     bool* row_ready) {
+    const mp_size_t sub_n = subproblem_n(n);
+    for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; ++candidate) {
+        if ((mp_size_t)candidate > n) {
+            row_us[candidate] = low_us;
+            row_ready[candidate] = true;
+        } else if ((mp_size_t)candidate > sub_n) {
+            row_us[candidate] = high_us;
+            row_ready[candidate] = true;
         }
+    }
 
-        lmmp_tune_bench low_bench = {
-            .bind = bind_default, .reset = reset_output, .call = call_mullo_low, .context = &low_context};
-        lmmp_tune_bench high_bench = {
-            .bind = bind_force_dc, .reset = reset_output, .call = call_mullo_high, .context = &high_context};
-        double low_us, low_mad, high_us, high_mad;
+    const mp_size_t last = n < (mp_size_t)CANDIDATE_MAX ? n : (mp_size_t)CANDIDATE_MAX;
+    const mp_size_t deploy_last = sub_n < last ? sub_n : last;
+    for (mp_size_t candidate = CANDIDATE_MIN; candidate <= deploy_last; ++candidate) {
+        path_context deploy_context = {.dst = state->high, .numa = state->numa, .numb = state->numb,
+                                       .tp = state->tp, .n = n, .force = candidate};
+        lmmp_tune_MULLO_BASECASE_THRESHOLD = candidate;
+        lmmp_mullo_dc_(state->high, state->numa, state->numb, state->tp, n);
+        lmmp_tune_MULLO_BASECASE_THRESHOLD = state->saved_threshold;
+        if (lmmp_cmp_(state->low, state->high, n) != 0) {
+            fprintf(stderr, "mullo deployed mismatch at n=%llu candidate=%llu\n", (unsigned long long)n,
+                    (unsigned long long)candidate);
+            return ROW_FAILED;
+        }
+        const lmmp_tune_bench deploy_bench = {
+            .bind = bind_candidate, .reset = reset_output, .call = call_dc, .context = &deploy_context};
+        double deployed_us, deployed_mad;
         unsigned retries;
-        bool stable;
-        if (!lmmp_tune_measure_pair(&low_bench, &high_bench, &options, &low_us, &low_mad, &high_us, &high_mad,
-                                    &retries, &stable)) {
-            fprintf(stderr, "measurement failed at n=%llu\n", (unsigned long long)n);
-            result = EXIT_FAILURE;
-            break;
+        if (!lmmp_tune_measure(&deploy_bench, options, &deployed_us, &deployed_mad, &retries)) {
+            fprintf(stderr, "deployed measurement failed at n=%llu candidate=%llu\n", (unsigned long long)n,
+                    (unsigned long long)candidate);
+            return ROW_FAILED;
         }
-        if (stable)
-            ++stable_points;
-        else
-            ++unstable_points;
-        /* 逐行判定：该行子问题按默认阈值是否会改走分治（前缀界只是连续干净段的上端） */
-        mp_size_t sub_n = subproblem_n_(n);
-        unsigned forced_root = sub_n >= saved_threshold;
-        printf("%llu %.6f %.6f %.6f %.6f %u %u %u\n", (unsigned long long)n, low_us, low_mad, high_us, high_mad, retries,
-               stable, forced_root);
-        /* 复用规则：候选 T>n 计低路；sub_n<T<=n 时部署路径=根层分治+子问题 basecase，
-           与本行高路测量一致，复用 high_us；T<=sub_n 时部署会让子问题再入分治，
-           路径不同，逐候选按 T 绑定实测部署路径。 */
-        lmmp_tune_score_point(scores, counts, CANDIDATE_MIN, CANDIDATE_MAX, n, sub_n, low_us, high_us);
-        for (mp_size_t candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX && candidate <= n && candidate <= sub_n;
-             ++candidate) {
-            measure_context deploy_context = {
-                .dst = high, .numa = numa, .numb = numb, .tp = tp, .n = n, .force = candidate};
-            lmmp_tune_MULLO_BASECASE_THRESHOLD = candidate;
-            lmmp_mullo_dc_(high, numa, numb, tp, n);
-            lmmp_tune_MULLO_BASECASE_THRESHOLD = saved_threshold;
-            if (lmmp_cmp_(low, high, n) != 0) {
-                fprintf(stderr, "mullo deployed mismatch at n=%llu candidate=%llu\n", (unsigned long long)n,
-                        (unsigned long long)candidate);
-                result = EXIT_FAILURE;
-                break;
-            }
-            lmmp_tune_bench deploy_bench = {
-                .bind = bind_force_candidate, .reset = reset_output, .call = call_mullo_high,
-                .context = &deploy_context};
-            double dep_us, dep_mad;
-            unsigned dep_retries;
-            if (!lmmp_tune_measure(&deploy_bench, &options, &dep_us, &dep_mad, &dep_retries)) {
-                fprintf(stderr, "deployed measurement failed at n=%llu candidate=%llu\n", (unsigned long long)n,
-                        (unsigned long long)candidate);
-                result = EXIT_FAILURE;
-                break;
-            }
-            bool dep_stable = dep_mad <= options.mad_limit;
-            if (dep_stable)
-                ++stable_points;
-            else
-                ++unstable_points;
-            printf("# deployed %llu %llu %.6f %.6f %u %u\n", (unsigned long long)n, (unsigned long long)candidate,
-                   dep_us, dep_mad, dep_retries, dep_stable);
-            scores[candidate] += dep_us;
-            ++counts[candidate];
-        }
-        if (result != EXIT_SUCCESS)
-            break;
+        const bool stable = deployed_mad <= options->mad_limit;
+        lmmp_tune_verbosef(options, "deployed n=%llu candidate=%llu us=%.6f mad=%.6f retries=%u stable=%d\n",
+                           (unsigned long long)n, (unsigned long long)candidate, deployed_us, deployed_mad, retries,
+                           stable);
+        if (!stable) return ROW_UNSTABLE;
+        row_us[candidate] = deployed_us;
+        row_ready[candidate] = true;
     }
+    return ROW_STABLE;
+}
 
-    if (result == EXIT_SUCCESS) {
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            printf("# note: candidates at or below a row's subproblem size are measured on their deployed\n");
-            printf("#       recursive path (dc bound to the candidate); reused high rows cover the rest\n");
-            if (unstable_points > 0)
-                printf("# note: %u unstable point(s) retained in scoring\n", unstable_points);
-            lmmp_tune_recommend("MULLO_BASECASE_THRESHOLD", scores, counts, CANDIDATE_MIN, CANDIDATE_MAX,
-                                (unsigned long long)saved_threshold);
+static int commit_row(tune_state* state, mp_size_t n, const double* row_us, const bool* row_ready) {
+    for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; ++candidate) {
+        if (!row_ready[candidate]) {
+            fprintf(stderr, "internal error: candidate %d was not measured at n=%llu\n", candidate,
+                    (unsigned long long)n);
+            return EXIT_FAILURE;
         }
+        state->scores[candidate] += row_us[candidate];
+        ++state->counts[candidate];
     }
-    lmmp_tune_MULLO_BASECASE_THRESHOLD = saved_threshold;
-    lmmp_free(storage);
-    lmmp_global_deinit();
-    return result;
+    return EXIT_SUCCESS;
+}
+
+static void finish_tuning(const tune_state* state, const lmmp_tune_options* options, lmmp_tune_progress* progress) {
+    for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; ++candidate) {
+        if (state->counts[candidate] != 0)
+            lmmp_tune_verbosef(options, "candidate=%d mean_us=%.6f points=%lu\n", candidate,
+                               state->scores[candidate] / (double)state->counts[candidate], state->counts[candidate]);
+    }
+    lmmp_tune_verbosef(options, "summary stable_inputs=%u unstable_inputs=%u\n", state->stable_inputs,
+                       state->unstable_inputs);
+    lmmp_tune_progress_finish(progress);
+    const lmmp_tune_result_1d result = lmmp_tune_compute_result_1d(
+        "MULLO_BASECASE_THRESHOLD", state->scores, state->counts, CANDIDATE_MIN, CANDIDATE_MAX,
+        (int)state->saved_threshold, state->stable_inputs, state->spec->total_points);
+    lmmp_tune_print_result_1d(&result);
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    tune_state* state = opaque;
+    for (mp_size_t n = MIN_N; n <= MAX_N; ++n) {
+        double low_us, high_us;
+        bool stable;
+        if (measure_pair_at(state, n, options, &low_us, &high_us, &stable) != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (!stable) {
+            ++state->unstable_inputs;
+            lmmp_tune_progress_step(progress, "n=%llu unstable", (unsigned long long)n);
+            continue;
+        }
+        double row_us[CANDIDATE_MAX + 1] = {0};
+        bool row_ready[CANDIDATE_MAX + 1] = {false};
+        const row_status status = fill_candidate_row(state, n, options, low_us, high_us, row_us, row_ready);
+        if (status == ROW_FAILED) return EXIT_FAILURE;
+        if (status == ROW_UNSTABLE) {
+            ++state->unstable_inputs;
+            lmmp_tune_progress_step(progress, "n=%llu unstable", (unsigned long long)n);
+            continue;
+        }
+        if (commit_row(state, n, row_us, row_ready) != EXIT_SUCCESS) return EXIT_FAILURE;
+        ++state->stable_inputs;
+        lmmp_tune_progress_step(progress, "n=%llu", (unsigned long long)n);
+    }
+    finish_tuning(state, options, progress);
+    return EXIT_SUCCESS;
+}
+
+int main(int argc, char** argv) {
+    tune_state state = {0};
+    const lmmp_tune_param_value parameter = {
+        .name = "MULLO_BASECASE_THRESHOLD",
+        .default_value = (double)MULLO_BASECASE_THRESHOLD,
+        .current_value = (double)lmmp_tune_MULLO_BASECASE_THRESHOLD,
+        .is_double = false,
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_lmmpn_mullo_basecase",
+        .binding_mode = "runtime-branch",
+        .consumer = "lmmp_mullo_dc_ recursion gate",
+        .params = &parameter,
+        .param_count = 1,
+        .candidates = "8..128 step 1",
+        .inputs = "balanced n=8..128 step 1",
+        .total_points = POINT_COUNT,
+    };
+    static const char* const extra_info[] = {
+        "forced_root_equivalence=candidates at or below the root subproblem size are measured with their threshold",
+        "oracle=basecase, bound dc, and deployed paths must match",
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec,
+        .extra_info = extra_info,
+        .extra_info_count = ARRAY_SIZE(extra_info),
+        .prepare = prepare_tuning,
+        .run = run_tuning,
+        .cleanup = cleanup_tuning,
+    };
+    state.spec = &spec;
+    return lmmp_tune_main(argc, argv, &app, &state);
 }

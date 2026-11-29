@@ -26,162 +26,175 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/common.h"
 #include "tune/kernels.h"
 #include "tune/params.h"
+#include "tune/runner.h"
+#include "tune/simple.h"
 
-/* 候选下界=契约地板：sqr_ 分派 n>=SQR_TOOM22_THRESHOLD 即入 sqr_toom2_，其契约
-   要求 na>3，阈值低于 4 会让 n=3 走进违约形状（Release UB）。网格仍下探到
-   toom2 契约最小规模 4，支撑小候选的取舍证据。 */
-enum { MIN_N = 4, MAX_N = 48, CANDIDATE_MIN = MIN_N, CANDIDATE_MAX = MAX_N + 4 };
+/*
+Tune target: SQR_TOOM22_THRESHOLD.
+Dispatch: square uses the hard/basecase family below the threshold and toom2 at
+or above it. The threshold is re-read by recursive subproblems.
+Forced paths: low calls the hard square dispatcher; high calls lmmp_sqr_toom2_.
+Equivalence: the comparison changes only the root path. Both kernels keep the
+saved threshold for recursion, leaving candidate-specific subproblem timings
+unverified.
+Scoring: mean selected-path time over stable balanced inputs.
+Oracle: hard and toom2 squares must match limb for limb.
+*/
+enum {
+    MIN_N = 4,
+    MAX_N = 48,
+    CANDIDATE_MIN = MIN_N,
+    CANDIDATE_MAX = MAX_N + 4,
+    POINT_COUNT = MAX_N - MIN_N + 1
+};
 
 typedef struct {
     mp_ptr dst;
     mp_srcptr numa;
     mp_size_t n;
     mp_size_t threshold;
-} measure_context;
+} path_context;
 
-/* 两路均直调算法内核，不依赖运行时分派选路；每个测量批次前把阈值恢复为默认值，
-   保证递归子问题沿真实部署梯子分派（只强制根层）。 */
-static void bind_default(void* opaque) {
-    measure_context* context = opaque;
+typedef struct {
+    mp_ptr storage;
+    mp_ptr numa, low, high;
+    double scores[CANDIDATE_MAX + 1];
+    unsigned long counts[CANDIDATE_MAX + 1];
+    lmmp_tune_simple_1d simple;
+} tune_state;
+
+static void bind_path(void* opaque) {
+    path_context* context = opaque;
     lmmp_tune_SQR_TOOM22_THRESHOLD = context->threshold;
 }
 
 static void reset_output(void* opaque) {
-    measure_context* context = opaque;
+    path_context* context = opaque;
     lmmp_zero(context->dst, 2 * context->n);
 }
 
-static mp_limb_t fingerprint(mp_srcptr p, mp_size_t n) {
-    return p[0] + p[n - 1];
-}
-
-/* 递归阈值只强制根层（设计稿 §4.2）：低路直调 hard 分派（n<=19 查表、其余 basecase），
-   高路直调 toom2 内核，两路的子问题都沿默认运行时阈值分派。若用 T=n 经完整入口强制
-   高路，子问题会被同一边界值压回 basecase（如 n=48 的子问题 24 本应再入 toom2），
-   系统性抬高 high 耗时、把交叉点假性推高。 */
-static mp_limb_t call_sqr_low(void* opaque) {
-    measure_context* context = opaque;
+static mp_limb_t call_hard(void* opaque) {
+    path_context* context = opaque;
     lmmp_tune_sqr_hard_n_(context->dst, context->numa, context->n);
-    return fingerprint(context->dst, 2 * context->n);
+    return context->dst[0] + context->dst[2 * context->n - 1];
 }
 
-static mp_limb_t call_sqr_high(void* opaque) {
-    measure_context* context = opaque;
+static mp_limb_t call_toom2(void* opaque) {
+    path_context* context = opaque;
     lmmp_sqr_toom2_(context->dst, context->numa, context->n);
-    return fingerprint(context->dst, 2 * context->n);
+    return context->dst[0] + context->dst[2 * context->n - 1];
 }
 
-static void print_info(void) {
-    printf("program=tune_lmmpn_sqr_toom22\n");
-    printf("parameter=SQR_TOOM22_THRESHOLD\n");
-    printf("binding_mode=runtime-branch\n");
-    printf("default=%llu\n", (unsigned long long)SQR_TOOM22_THRESHOLD);
-    printf("current=%llu\n", (unsigned long long)lmmp_tune_SQR_TOOM22_THRESHOLD);
-    printf("candidate_range=%d..%d\n", CANDIDATE_MIN, CANDIDATE_MAX);
-    printf("input_range=%d..%d\n", MIN_N, MAX_N);
-    lmmp_tune_print_env();
+static int measure_point(void* opaque,
+                         const lmmp_tune_options* options,
+                         mp_size_t n,
+                         double* low_us,
+                         double* high_us,
+                         bool* stable);
+
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
+    const mp_size_t input_stride = MAX_N + 4;
+    const mp_size_t output_stride = 2 * input_stride + 4;
+    state->storage = alloc_limbs(input_stride + 2 * output_stride);
+    if (state->storage == NULL) {
+        fputs("cannot allocate tune buffers\n", stderr);
+        return EXIT_FAILURE;
+    }
+    state->numa = state->storage;
+    state->low = state->numa + input_stride;
+    state->high = state->low + output_stride;
+    state->simple = (lmmp_tune_simple_1d){
+        .parameter = "SQR_TOOM22_THRESHOLD",
+        .min_n = MIN_N,
+        .max_n = MAX_N,
+        .step_n = 1,
+        .candidate_min = CANDIDATE_MIN,
+        .candidate_max = CANDIDATE_MAX,
+        .candidate_step = 1,
+        .current = (int)lmmp_tune_SQR_TOOM22_THRESHOLD,
+        .point_count = POINT_COUNT,
+        .measure_point = measure_point,
+    };
+    return EXIT_SUCCESS;
+}
+
+static void cleanup_tuning(void* opaque) {
+    tune_state* state = opaque;
+    if (state->storage != NULL) lmmp_free(state->storage);
+}
+
+static int measure_point(void* opaque,
+                         const lmmp_tune_options* options,
+                         mp_size_t n,
+                         double* low_us,
+                         double* high_us,
+                         bool* stable) {
+    tune_state* state = opaque;
+    fill_random(state->numa, n, (mp_limb_t)(options->seed + 4 * n));
+    const mp_size_t saved_threshold = lmmp_tune_SQR_TOOM22_THRESHOLD;
+    path_context low_context = {.dst = state->low, .numa = state->numa, .n = n, .threshold = saved_threshold};
+    path_context high_context = {.dst = state->high, .numa = state->numa, .n = n, .threshold = saved_threshold};
+    lmmp_tune_sqr_hard_n_(state->low, state->numa, n);
+    lmmp_sqr_toom2_(state->high, state->numa, n);
+    if (lmmp_cmp_(state->low, state->high, 2 * n) != 0) {
+        fprintf(stderr, "sqr result mismatch at n=%llu\n", (unsigned long long)n);
+        return EXIT_FAILURE;
+    }
+
+    const lmmp_tune_bench low_bench = {
+        .bind = bind_path, .reset = reset_output, .call = call_hard, .context = &low_context};
+    const lmmp_tune_bench high_bench = {
+        .bind = bind_path, .reset = reset_output, .call = call_toom2, .context = &high_context};
+    double low_mad, high_mad;
+    unsigned retries;
+    if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, low_us, &low_mad, high_us, &high_mad, &retries,
+                                stable)) {
+        fprintf(stderr, "measurement failed at n=%llu\n", (unsigned long long)n);
+        return EXIT_FAILURE;
+    }
+    lmmp_tune_verbosef(options,
+                       "point n=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f retries=%u stable=%d\n",
+                       (unsigned long long)n, *low_us, low_mad, *high_us, high_mad, retries, *stable);
+    return EXIT_SUCCESS;
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    tune_state* state = opaque;
+    return lmmp_tune_run_simple_1d(&state->simple, options, progress, state, state->scores, state->counts);
 }
 
 int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    if (!lmmp_tune_parse(argc, argv, &options))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage("tune_lmmpn_sqr_toom22");
-        return EXIT_SUCCESS;
-    }
-
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    if (options.action == LMMP_TUNE_INFO) {
-        print_info();
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current("SQR_TOOM22_THRESHOLD", (unsigned long long)SQR_TOOM22_THRESHOLD,
-                                (unsigned long long)lmmp_tune_SQR_TOOM22_THRESHOLD);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-
-    const mp_size_t input_stride = MAX_N + 4;
-    const mp_size_t output_stride = 2 * input_stride + 4;
-    mp_ptr storage = alloc_limbs(input_stride + 2 * output_stride);
-    if (storage == NULL) {
-        fprintf(stderr, "cannot allocate tune buffers\n");
-        lmmp_global_deinit();
-        return EXIT_FAILURE;
-    }
-    mp_ptr numa = storage;
-    mp_ptr low = storage + input_stride;
-    mp_ptr high = low + output_stride;
-    double scores[CANDIDATE_MAX + 1] = {0};
-    unsigned long counts[CANDIDATE_MAX + 1] = {0};
-    mp_size_t saved_threshold = lmmp_tune_SQR_TOOM22_THRESHOLD;
-    unsigned stable_points = 0, unstable_points = 0;
-
-    printf("# program=tune_lmmpn_sqr_toom22\n");
-    printf("# parameter=SQR_TOOM22_THRESHOLD\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)SQR_TOOM22_THRESHOLD, options.seed, options.samples, options.min_ms, options.mad_limit);
-    printf("# candidate_range=%d..%d input_range=%d..%d\n", CANDIDATE_MIN, CANDIDATE_MAX, MIN_N, MAX_N);
-    lmmp_tune_print_env_comment();
-    printf("# n low_us low_mad high_us high_mad retries stable\n");
-
-    int result = EXIT_SUCCESS;
-    for (mp_size_t n = MIN_N; n <= MAX_N; ++n) {
-        fill_random(numa, n, (mp_limb_t)(options.seed + 4 * n));
-
-        measure_context low_context = {.dst = low, .numa = numa, .n = n, .threshold = saved_threshold};
-        measure_context high_context = {.dst = high, .numa = numa, .n = n, .threshold = saved_threshold};
-        lmmp_tune_sqr_hard_n_(low, numa, n);
-        lmmp_sqr_toom2_(high, numa, n);
-        if (lmmp_cmp_(low, high, 2 * n) != 0) {
-            fprintf(stderr, "sqr result mismatch at n=%llu\n", (unsigned long long)n);
-            result = EXIT_FAILURE;
-            break;
-        }
-
-        lmmp_tune_bench low_bench = {
-            .bind = bind_default, .reset = reset_output, .call = call_sqr_low, .context = &low_context};
-        lmmp_tune_bench high_bench = {
-            .bind = bind_default, .reset = reset_output, .call = call_sqr_high, .context = &high_context};
-        double low_us, low_mad, high_us, high_mad;
-        unsigned retries;
-        bool stable;
-        if (!lmmp_tune_measure_pair(&low_bench, &high_bench, &options, &low_us, &low_mad, &high_us, &high_mad,
-                                    &retries, &stable)) {
-            fprintf(stderr, "measurement failed at n=%llu\n", (unsigned long long)n);
-            result = EXIT_FAILURE;
-            break;
-        }
-        if (stable)
-            ++stable_points;
-        else
-            ++unstable_points;
-        printf("%llu %.6f %.6f %.6f %.6f %u %u\n", (unsigned long long)n, low_us, low_mad, high_us, high_mad, retries,
-               stable);
-        lmmp_tune_score_point(scores, counts, CANDIDATE_MIN, CANDIDATE_MAX, n, 0, low_us, high_us);
-    }
-
-    if (result == EXIT_SUCCESS) {
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            if (unstable_points > 0)
-                printf("# note: %u unstable point(s) retained in scoring\n", unstable_points);
-            lmmp_tune_recommend("SQR_TOOM22_THRESHOLD", scores, counts, CANDIDATE_MIN, CANDIDATE_MAX,
-                                (unsigned long long)saved_threshold);
-        }
-    }
-    lmmp_tune_SQR_TOOM22_THRESHOLD = saved_threshold;
-    lmmp_free(storage);
-    lmmp_global_deinit();
-    return result;
+    tune_state state = {0};
+    const lmmp_tune_param_value parameter = {
+        .name = "SQR_TOOM22_THRESHOLD",
+        .default_value = (double)SQR_TOOM22_THRESHOLD,
+        .current_value = (double)lmmp_tune_SQR_TOOM22_THRESHOLD,
+        .is_double = false,
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_lmmpn_sqr_toom22",
+        .binding_mode = "runtime-branch",
+        .consumer = "balanced square root dispatch; hard/basecase versus toom2",
+        .params = &parameter,
+        .param_count = 1,
+        .candidates = "4..52 step 1",
+        .inputs = "balanced n=4..48 step 1",
+        .total_points = POINT_COUNT,
+    };
+    static const char* const extra_info[] = {
+        "forced_root_equivalence=root comparison only; candidate-specific recursive timings are unverified",
+        "oracle=hard and toom2 squares must match",
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec,
+        .extra_info = extra_info,
+        .extra_info_count = ARRAY_SIZE(extra_info),
+        .prepare = prepare_tuning,
+        .run = run_tuning,
+        .cleanup = cleanup_tuning,
+    };
+    return lmmp_tune_main(argc, argv, &app, &state);
 }

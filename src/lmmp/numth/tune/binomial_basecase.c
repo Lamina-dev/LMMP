@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation; either version 3 of
+ *  published by the Free Software Foundation, either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -21,7 +21,19 @@
  */
 
 #include "combin_tune.h"
+#include "tune/runner.h"
 
+/*
+Tune target: BINOMIAL_RN_BASECASE_THRESHOLD.
+Dispatch: the binomial kernel uses basecase below the threshold and the larger
+div or factor path at or above it. The threshold is read once per call.
+Forced paths: basecase binds rn=rn+1; the other binding uses the deployed path.
+Equivalence: both gates are read once at entry, so the forced and deployed paths
+agree.
+Scoring: mean selected-path loss relative to the faster path.
+Oracle: forced paths, hit counters, and canaries must match; a separate
+verification set checks the recommendation at unchanged deployed call sites.
+*/
 enum { FIRST_RN = 8, LAST_RN = 144, MAX_FACTOR_N = 2097152 };
 
 static const uint n_values[] = {512, 2048, 4095, 4096, 8192, 32768, 65535,
@@ -29,9 +41,20 @@ static const uint n_values[] = {512, 2048, 4095, 4096, 8192, 32768, 65535,
 static const unsigned rn_levels[] = {6, 8, 12, 16, 17, 18, 19, 20, 22, 24, 28, 32,
                                      36, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
 
+typedef struct {
+    binomial_tune_options current;
+    lmmp_tune_param_value parameters[2];
+    double scores[257];
+    unsigned long counts[257];
+    double by_group[3][257];
+    unsigned group_counts[3];
+    unsigned stable;
+    unsigned unstable;
+    unsigned attempted;
+} tune_state;
+
 static lmmp_tune_combin_path binomial_large_path(const combin_tune_input* input, mp_size_t div_k) {
-    if (input->n <= NCR_SHORT_LIMIT)
-        return LMMP_TUNE_NCR_FACTOR;
+    if (input->n <= NCR_SHORT_LIMIT) return LMMP_TUNE_NCR_FACTOR;
     mp_size_t nPr_n, fac_n;
     binomial_div_lengths(input->n, input->r, &nPr_n, &fac_n);
     return div_k * nPr_n > 128 * fac_n ? LMMP_TUNE_NCR_DIV : LMMP_TUNE_NCR_FACTOR;
@@ -41,7 +64,6 @@ static lmmp_tune_combin_path binomial_path(const combin_tune_input* input, binom
     return input->rn < binding.rn_threshold ? LMMP_TUNE_NCR_BASECASE : binomial_large_path(input, binding.div_k);
 }
 
-/* 用不同的 n 直接比较两套分派，只测选择不同算法的输入。 */
 static bool verify(unsigned candidate, binomial_tune_options current, const lmmp_tune_options* options) {
     static const uint verify_n[] = {3072, 5120, 16384, 49152, 98304, 786432, 1572864, 0x20000001};
     const binomial_tune_options tuned = {candidate, current.div_k};
@@ -50,129 +72,143 @@ static bool verify(unsigned candidate, binomial_tune_options current, const lmmp
     const mp_size_t high = candidate > deployed.rn_threshold ? candidate : deployed.rn_threshold;
     const mp_size_t lengths[] = {low, (low + high) / 2, high, high + 16};
     unsigned measured = 0;
-    for (unsigned i = 0; i < sizeof(verify_n) / sizeof(verify_n[0]); ++i) {
+    for (unsigned i = 0; i < ARRAY_SIZE(verify_n); ++i) {
         const uint n = verify_n[i], min_r = n <= NCR_SHORT_LIMIT ? ODD_FACTORIAL_SIZE : 4;
         uint previous = 0;
-        for (unsigned j = 0; j < sizeof(lengths) / sizeof(lengths[0]); ++j) {
+        for (unsigned j = 0; j < ARRAY_SIZE(lengths); ++j) {
             const uint r = binomial_r_for_rn(n, min_r, n / 2, lengths[j]);
-            if (r == previous)
-                continue;
+            if (r == previous) continue;
             previous = r;
             const combin_tune_input input = combin_input(true, n, r);
             const lmmp_tune_combin_path old_path = binomial_path(&input, deployed);
             const lmmp_tune_combin_path new_path = binomial_path(&input, tuned);
-            if (old_path == new_path)
-                continue;
-            if (n > MAX_FACTOR_N && (old_path == LMMP_TUNE_NCR_FACTOR || new_path == LMMP_TUNE_NCR_FACTOR))
-                continue;
+            if (old_path == new_path) continue;
+            if (n > MAX_FACTOR_N && (old_path == LMMP_TUNE_NCR_FACTOR || new_path == LMMP_TUNE_NCR_FACTOR)) continue;
             const combin_tune_binding old = {old_path, deployed.rn_threshold, deployed.div_k};
             const combin_tune_binding next = {new_path, tuned.rn_threshold, tuned.div_k};
             combin_tune_times times;
-            if (!combin_measure("verify", binomial_entry(), &input, old, next, options, &times))
-                return false;
+            if (!combin_measure("verify", binomial_entry(), &input, old, next, options, &times)) return false;
             measured += times.stable;
         }
     }
-    printf("# verification stable=%u low=compiled_defaults high=joint_candidate\n", measured);
+    lmmp_tune_verbosef(options, "verification stable=%u low=compiled_defaults high=joint_candidate\n", measured);
     return true;
 }
 
-int main(int argc, char** argv) {
-    const char* program = "tune_numth_binomial_basecase";
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    options.samples = 3;
-    options.min_ms = 2.0;
-    options.max_retry = 1;
-    binomial_tune_options current = binomial_current();
-    if (!lmmp_tune_parse_ex(argc, argv, &options, binomial_option, &current))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage(program);
-        puts("  --div-k K          Select the div/factor path using K");
-        puts("  --rn-threshold N   Compare the recommendation with N");
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_INFO) {
-        printf("program=%s\n", program);
-        puts("paths=basecase,deployed_div_or_factor\nprime_table=warm\ngrid=13 n columns, up to 23 rn per column");
-        puts("ushort_n=512..65535\nuint_n=65536..4294967295\nuint_factor_n_max=2097152\nrn_targets=6..160");
-        lmmp_tune_print_env();
-    }
-    if (options.action == LMMP_TUNE_INFO || options.action == LMMP_TUNE_CURRENT) {
-        binomial_print_current(current);
-        return EXIT_SUCCESS;
-    }
+static void configure_options(lmmp_tune_options* options, void* context) {
+    (void)context;
+    options->samples = 3;
+    options->min_ms = 2.0;
+    options->max_retry = 1;
+}
 
-    if (current.rn_threshold < FIRST_RN) {
-        fprintf(stderr, "--rn-threshold requires an integer in [%u,256] for this grid\n", FIRST_RN);
-        return EXIT_FAILURE;
+static bool basecase_option(void* opaque, const char* option, const char* value) {
+    binomial_tune_options* current = opaque;
+    binomial_tune_options parsed = *current;
+    if (!binomial_option(&parsed, option, value)) return false;
+    if (strcmp(option, "--rn-threshold") == 0 && parsed.rn_threshold < FIRST_RN) {
+        fprintf(stderr, "%s requires an integer in [%d,256]\n", option, FIRST_RN);
+        return false;
     }
+    *current = parsed;
+    return true;
+}
+
+static void prepare_metadata(void* opaque) {
+    tune_state* state = opaque;
+    state->parameters[0] = (lmmp_tune_param_value){.name = "BINOMIAL_RN_BASECASE_THRESHOLD",
+                                                 .default_value = (double)BINOMIAL_RN_BASECASE_THRESHOLD,
+                                                 .current_value = (double)state->current.rn_threshold};
+    state->parameters[1] = (lmmp_tune_param_value){.name = "BINOMIAL_DIV_K_THRESHOLD",
+                                                 .default_value = (double)BINOMIAL_DIV_K_THRESHOLD,
+                                                 .current_value = (double)state->current.div_k};
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* context) {
+    tune_state* state = context;
     const unsigned first = FIRST_RN;
-    const unsigned last = current.rn_threshold > LAST_RN ? (unsigned)current.rn_threshold : LAST_RN;
-    double scores[257] = {0}, by_group[3][257] = {{0}};
-    unsigned counts[3] = {0}, stable = 0, unstable = 0;
+    const unsigned last = state->current.rn_threshold > LAST_RN ? (unsigned)state->current.rn_threshold : LAST_RN;
     const char* groups[] = {"ushort_factor", "uint_div", "uint_factor"};
-    printf("# current_rn=%" PRIu64 " div_k=%" PRIu64 "\n", current.rn_threshold, current.div_k);
-    combin_start(program, &options);
-    const double start = bench_clock();
-    for (unsigned i = 0; i < sizeof(n_values) / sizeof(n_values[0]); ++i) {
+    for (unsigned i = 0; i < ARRAY_SIZE(n_values); ++i) {
         const uint n = n_values[i], min_r = n <= NCR_SHORT_LIMIT ? ODD_FACTORIAL_SIZE : 4;
         uint previous = 0;
-        for (unsigned j = 0; j < sizeof(rn_levels) / sizeof(rn_levels[0]); ++j) {
+        for (unsigned j = 0; j < ARRAY_SIZE(rn_levels); ++j) {
             const uint r = binomial_r_for_rn(n, min_r, n / 2, rn_levels[j]);
             const combin_tune_input input = combin_input(true, n, r);
-            if (r == previous || input.rn < rn_levels[j])
-                continue;
+            if (r == previous || input.rn < rn_levels[j]) continue;
             previous = r;
-            const lmmp_tune_combin_path large = binomial_large_path(&input, current.div_k);
+            const lmmp_tune_combin_path large = binomial_large_path(&input, state->current.div_k);
             if (n > MAX_FACTOR_N && large == LMMP_TUNE_NCR_FACTOR) {
-                printf("# skipped n=%u r=%u rn=%" PRIu64 " factor exceeds grid bound\n", n, r, input.rn);
+                lmmp_tune_verbosef(options, "skipped n=%u r=%u rn=%" PRIu64 " factor exceeds grid bound\n", n, r,
+                                   input.rn);
                 continue;
             }
             const unsigned group = n <= NCR_SHORT_LIMIT ? 0 : (large == LMMP_TUNE_NCR_DIV ? 1 : 2);
-            const combin_tune_binding basecase = {LMMP_TUNE_NCR_BASECASE, input.rn + 1, current.div_k};
-            const combin_tune_binding other = {large, 0, current.div_k};
+            const combin_tune_binding basecase = {LMMP_TUNE_NCR_BASECASE, input.rn + 1, state->current.div_k};
+            const combin_tune_binding other = {large, 0, state->current.div_k};
             combin_tune_times times;
-            if (!combin_measure(groups[group], binomial_entry(), &input, basecase, other, &options, &times)) {
-                lmmp_global_deinit();
+            if (!combin_measure(groups[group], binomial_entry(), &input, basecase, other, options, &times))
                 return EXIT_FAILURE;
-            }
+            ++state->attempted;
             if (!times.stable) {
-                ++unstable;
+                ++state->unstable;
+                lmmp_tune_progress_step(progress, "n=%u rn=%llu unstable", n, (unsigned long long)input.rn);
                 continue;
             }
-            ++stable;
-            ++counts[group];
+            ++state->stable;
+            ++state->group_counts[group];
             for (unsigned candidate = first; candidate <= last; ++candidate) {
                 const double loss = combin_loss(times, input.rn < candidate);
-                scores[candidate] += loss;
-                by_group[group][candidate] += loss;
+                state->scores[candidate] += loss;
+                state->by_group[group][candidate] += loss;
+                ++state->counts[candidate];
             }
+            lmmp_tune_progress_step(progress, "n=%u rn=%llu", n, (unsigned long long)input.rn);
         }
     }
-    unsigned best = (unsigned)current.rn_threshold;
-    for (unsigned candidate = first; candidate <= last; ++candidate) {
-        if (scores[candidate] < scores[best])
-            best = candidate;
+    for (unsigned g = 0; g < 3; ++g) {
+        if (state->group_counts[g] != 0)
+            lmmp_tune_verbosef(options, "group=%s stable=%u\n", groups[g], state->group_counts[g]);
     }
-    for (unsigned g = 0; g < sizeof(counts) / sizeof(counts[0]); ++g) {
-        if (counts[g] == 0)
-            continue;
-        unsigned local = best;
-        for (unsigned candidate = first; candidate <= last; ++candidate) {
-            if (by_group[g][candidate] < by_group[g][local])
-                local = candidate;
-        }
-        printf("# group=%s stable=%u group_best=%u group_loss_pct=%.6f shared_loss_pct=%.6f\n", groups[g], counts[g],
-               local, 100 * by_group[g][local] / counts[g], 100 * by_group[g][best] / counts[g]);
-    }
-    const bool eligible = stable != 0 && best > first && best < last;
-    const bool verified = eligible && verify(best, current, &options);
-    const bool ok = (verified || !eligible) &&
-                    combin_recommend("BINOMIAL_RN_BASECASE_THRESHOLD", scores, first, last,
-                                     (unsigned)current.rn_threshold, stable);
-    printf("# elapsed_s=%.3f unstable=%u\n", bench_clock() - start, unstable);
-    lmmp_global_deinit();
-    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    lmmp_tune_verbosef(options, "summary stable=%u unstable=%u attempted=%u\n", state->stable, state->unstable,
+                       state->attempted);
+    const lmmp_tune_result_1d result = lmmp_tune_compute_result_1d_absolute(
+        "BINOMIAL_RN_BASECASE_THRESHOLD", state->scores, state->counts, (int)first, (int)last,
+        (int)state->current.rn_threshold, state->stable, state->attempted, 0.001, "average loss <= best + 0.10 pp");
+    if (result.available && !result.at_boundary && !verify((unsigned)result.recommended, state->current, options))
+        return EXIT_FAILURE;
+    lmmp_tune_progress_sync_total(progress);
+    lmmp_tune_progress_finish(progress);
+    lmmp_tune_print_result_1d(&result);
+    return EXIT_SUCCESS;
+}
+
+int main(int argc, char** argv) {
+    tune_state state = {0};
+    state.current = binomial_current();
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_numth_binomial_basecase",
+        .binding_mode = "runtime-branch",
+        .consumer = "binomial basecase versus deployed div/factor path",
+        .params = state.parameters,
+        .param_count = ARRAY_SIZE(state.parameters),
+        .candidates = "8..max(current_rn,144) step 1",
+        .inputs = "13 n columns x up to 23 rn levels",
+        .total_points = ARRAY_SIZE(n_values) * ARRAY_SIZE(rn_levels),
+    };
+    static const char* const extra_info[] = {
+        "forced_root_equivalence=all; both gates are read once at entry",
+        "oracle=forced paths, hit counters, canaries, and a separate verification set",
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec,
+        .extra_info = extra_info,
+        .extra_info_count = ARRAY_SIZE(extra_info),
+        .configure_options = configure_options,
+        .option_fn = basecase_option,
+        .option_context = &state.current,
+        .prepare_metadata = prepare_metadata,
+        .run = run_tuning,
+    };
+    return lmmp_tune_main(argc, argv, &app, &state);
 }
