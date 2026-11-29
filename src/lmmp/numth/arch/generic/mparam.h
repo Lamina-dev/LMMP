@@ -37,8 +37,6 @@
 #define CBRT_NEWTON_MODM_THRESHOLD 434
 // 2x2矩阵乘法选择STRASSEN算法的阈值
 #define MAT22_MUL_STRASSEN_THRESHOLD 24
-// 2x2矩阵平方选择STRASSEN算法的阈值
-#define MAT22_SQR_STRASSEN_THRESHOLD 24
 // 幂运算中，底数长度为 1 的幂运算指数阈值，低于此阈值使用连乘法
 #define POW_1_EXP_THRESHOLD 16
 // 幂运算中，指数大于此值可能使用win2算法
@@ -83,6 +81,8 @@
 #define DIVEXACT_MERSENNE_THRESHOLD 540
 // divexact mu 主循环中，使用梅森缓存变换的阈值
 #define DIVEXACT_MERSENNE_CACHE_THRESHOLD 1040
+// 使用梅森乘法计算高位的阈值
+#define MULHI_MERSENNE_THRESHOLD 519
 // 试除法分派阈值：nn 达到此值使用 chunk-4 方法
 #define TRIALDIV_PREINV_THRESHOLD 12
 // 试除法分派阈值：nn 达到此值起用 chunk-8 方法
@@ -92,8 +92,6 @@
 #define NPR_SHORT_LIMIT (0xffff)
 #define NPR_INT_LIMIT (0xffffffff)
 #define NCR_SHORT_LIMIT (0xffff)
-// 使用梅森乘法计算高位的阈值
-#define MULHI_MERSENNE_THRESHOLD 1019
 
 // cache 一次处理的位图数量
 #define PRIME_CACHE_BLOCK_NUM 64
