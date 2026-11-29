@@ -50,4 +50,8 @@ foreach(EXAMPLE_FILE ${EXAMPLE_FILES})
         OUTPUT_NAME ${TARGET_NAME}
         PDB_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
     )
+
+    get_target_property(_lmmp_catalog_profile ${TARGET_NAME} LMMP_BUILD_TYPE)
+    file(RELATIVE_PATH _lmmp_example_source "${PROJECT_SOURCE_DIR}" "${EXAMPLE_FILE}")
+    lmmp_catalog_target(${TARGET_NAME} example example "${_lmmp_catalog_profile}" "${_lmmp_example_source}" default)
 endforeach()
