@@ -23,6 +23,7 @@
 #include "impl/tmp_alloc.h"
 #include "impl/longlong.h"
 #include "numth/powmod.h"
+#include "numth/redc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 
@@ -51,111 +52,6 @@ static inline mp_bitcnt_t count_bits(mp_srcptr p, mp_size_t n) {
     return (n - 1) * LIMB_BITS + lmmp_limb_bits_(p[n - 1]);
 }
 
-/* mul_128/sqr_128/mont2_redc 与 is_prime_2.c 同源拷贝（编译器分派的
-   惯例与正确性论证见彼处） */
-static inline void mul_128(u128 a, u128 b, u128* hi, u128* lo) {
-#if defined(__clang__) && !defined(LMMP_ASM_ARM64)
-    ulong a0 = _u128low(a), a1 = _u128high(a);
-    ulong b0 = _u128low(b), b1 = _u128high(b);
-    u128 p00 = (u128)a0 * b0;
-    u128 p01 = (u128)a0 * b1;
-    u128 p10 = (u128)a1 * b0;
-    u128 p11 = (u128)a1 * b1;
-    u128 mid = p01 + p10;
-    u128 cm = mid < p01; /* 129 位交叉和进位，属 hi 的第 64 位 */
-    u128 l = (mid << 64) + p00;
-    u128 cl = l < p00; /* 进位属 hi 的第 0 位 */
-    *lo = l;
-    *hi = p11 + (mid >> 64) + cl + (cm << 64);
-#else
-    ulong u[4];
-    _umul128to256_(_u128high(a), _u128low(a), _u128high(b), _u128low(b), u);
-    *lo = ((u128)u[1] << 64) | u[0];
-    *hi = ((u128)u[3] << 64) | u[2];
-#endif
-}
-
-/* a^2 -> (hi, lo)：交叉积单次乘法后整体加倍（3 乘法平方） */
-static inline void sqr_128(u128 a, u128* hi, u128* lo) {
-#if defined(__clang__) && !defined(LMMP_ASM_ARM64)
-    ulong a0 = _u128low(a), a1 = _u128high(a);
-    u128 p0 = (u128)a0 * a0;
-    u128 m = (u128)a0 * a1; /* 交叉积，加倍后 129 位 */
-    u128 p1 = (u128)a1 * a1;
-    u128 ml = m << 1;
-    u128 mh = m >> 127; /* 加倍进位（0/1），属 hi 的第 64 位 */
-    u128 l = (ml << 64) + p0;
-    u128 cl = l < p0;
-    *lo = l;
-    *hi = p1 + (ml >> 64) + cl + (mh << 64);
-#else
-    ulong u[4];
-    _usqr128to256_(_u128high(a), _u128low(a), u);
-    *lo = ((u128)u[1] << 64) | u[0];
-    *hi = ((u128)u[3] << 64) | u[2];
-#endif
-}
-
-/* 2 limb REDC：r = (T + q*n)/B^2，T = thi*B^2 + tlo < n*B^2，q = tlo*ninv
-   mod B^2（u128 截断乘恰为其低 128 位）。n 接近 B^2 时和可达 129 位，
-   回绕进位下按模 2^128 回绕减 n 恰为真值且已 < n */
-static inline u128 mont2_redc(u128 thi, u128 tlo, u128 n, u128 ninv) {
-#if defined(LMMP_ASM_ARM64)
-    u128 q = tlo * ninv;
-    u128 qh, ql;
-    mul_128(q, n, &qh, &ql);
-    ulong t0 = _u128low(tlo), t1 = _u128high(tlo);
-    ulong p0 = _u128low(ql), p1 = _u128high(ql);
-    ulong k0 = (t0 + p0) < t0; /* lo 低 limb 进位（lo 值本身无消费者） */
-    ulong l1 = t1 + p1;
-    ulong k1 = l1 < t1;
-    l1 += k0;
-    k1 |= l1 < k0;
-    ulong h0 = _u128low(thi) + _u128low(qh);
-    ulong j0 = h0 < _u128low(qh);
-    h0 += k1;
-    j0 |= h0 < k1;
-    ulong h1 = _u128high(thi) + _u128high(qh);
-    ulong j1 = h1 < _u128high(qh);
-    h1 += j0;
-    j1 |= h1 < j0;
-    ulong n0 = _u128low(n), n1 = _u128high(n);
-    if (j1 || (h1 > n1) || (h1 == n1 && h0 >= n0)) {
-        ulong bw = h0 < n0; /* 借位跨 limb 传播 */
-        h0 -= n0;
-        h1 -= n1 + bw; /* j1 分支下回绕即真值 */
-    }
-    return ((u128)h1 << 64) | h0;
-#else
-    u128 q = tlo * ninv;
-    u128 qh, ql, lo, hi, c, c1, c2;
-    mul_128(q, n, &qh, &ql);
-    lo = tlo + ql;
-    c = lo < tlo;
-    hi = thi + qh;
-    c1 = hi < thi;
-    hi += c;
-    c2 = c && hi == 0;
-    if (c1 | c2)
-        hi -= n;
-    else if (hi >= n)
-        hi -= n;
-    return hi;
-#endif
-}
-
-static inline u128 mont2_sqr(u128 a, u128 n, u128 ninv) {
-    u128 h, l;
-    sqr_128(a, &h, &l);
-    return mont2_redc(h, l, n, ninv);
-}
-
-static inline u128 mont2_mul_2(u128 a, u128 b, u128 n, u128 ninv) {
-    u128 h, l;
-    mul_128(a, b, &h, &l);
-    return mont2_redc(h, l, n, ninv);
-}
-
 void lmmp_powmod_2_(
     mp_ptr    restrict dst,
     mp_srcptr restrict  bp,
@@ -182,10 +78,9 @@ void lmmp_powmod_2_(
 
     unsigned windowsize = lmmp_powmod_win_size_(ebi);
     lmmp_debug_assert(windowsize < ebi);
-    /* ninv = -m^(-1) mod B^2：u128 回绕取负 */
     mp_limb_t inv[2];
     lmmp_binvert_2_(inv, mod);
-    u128 ninv = 0 - _u128load(inv);
+    u128 ninv = _u128load(inv);
 
     /* 进蒙域：x_m = b*B^2 mod m，一次 4/2 除法（低位补两个零 limb 实现 <<B^2） */
     u128 u;
@@ -206,7 +101,7 @@ void lmmp_powmod_2_(
     if (windowsize > 1) {
         u128 b2 = mont2_sqr(u, n, ninv);
         for (mp_size_t i = 1; i < ((mp_size_t)1 << (windowsize - 1)); i++)
-            pp[i] = mont2_mul_2(pp[i - 1], b2, n, ninv);
+            pp[i] = mont2_mul(pp[i - 1], b2, n, ninv);
 
         expbits = getbits(ep, ebi, windowsize);
         ebi -= windowsize;
@@ -244,7 +139,7 @@ void lmmp_powmod_2_(
 
         if (this_windowsize != 0)
             u = mont2_sqr(u, n, ninv);
-        u = mont2_mul_2(u, pp[expbits >> 1], n, ninv);
+        u = mont2_mul(u, pp[expbits >> 1], n, ninv);
     }
 
 done:

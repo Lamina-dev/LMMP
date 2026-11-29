@@ -25,6 +25,7 @@
 #include "mparam.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "numth/redc.h"
 
 /*
     Granlund-Montgomery 试除表：奇素数 3..137 共 32 个，每行
@@ -76,108 +77,6 @@ static inline int ll_le(u128 a, u128 b) {
     return a <= b;
 }
 
-static inline void mul_128(u128 a, u128 b, u128 *hi, u128 *lo) {
-#if defined(__clang__) && !defined(LMMP_ASM_ARM64)
-    ulong a0 = _u128low(a), a1 = _u128high(a);
-    ulong b0 = _u128low(b), b1 = _u128high(b);
-    u128 p00 = (u128)a0 * b0;
-    u128 p01 = (u128)a0 * b1;
-    u128 p10 = (u128)a1 * b0;
-    u128 p11 = (u128)a1 * b1;
-    u128 mid = p01 + p10;
-    u128 cm = mid < p01; /* 129 位交叉和进位，属 hi 的第 64 位 */
-    u128 l = (mid << 64) + p00;
-    u128 cl = l < p00; /* 进位属 hi 的第 0 位 */
-    *lo = l;
-    *hi = p11 + (mid >> 64) + cl + (cm << 64);
-#else
-    ulong u[4];
-    _umul128to256_(_u128high(a), _u128low(a), _u128high(b), _u128low(b), u);
-    *lo = ((u128)u[1] << 64) | u[0];
-    *hi = ((u128)u[3] << 64) | u[2];
-#endif
-}
-
-/* a^2 -> (hi, lo)：交叉积单次乘法后整体加倍（3 乘法平方） */
-static inline void sqr_128(u128 a, u128 *hi, u128 *lo) {
-#if defined(__clang__) && !defined(LMMP_ASM_ARM64)
-    ulong a0 = _u128low(a), a1 = _u128high(a);
-    u128 p0 = (u128)a0 * a0;
-    u128 m = (u128)a0 * a1; /* 交叉积，加倍后 129 位 */
-    u128 p1 = (u128)a1 * a1;
-    u128 ml = m << 1;
-    u128 mh = m >> 127; /* 加倍进位（0/1），属 hi 的第 64 位 */
-    u128 l = (ml << 64) + p0;
-    u128 cl = l < p0;
-    *lo = l;
-    *hi = p1 + (ml >> 64) + cl + (mh << 64);
-#else
-    ulong u[4];
-    _usqr128to256_(_u128high(a), _u128low(a), u);
-    *lo = ((u128)u[1] << 64) | u[0];
-    *hi = ((u128)u[3] << 64) | u[2];
-#endif
-}
-
-/* REDC：r = (T + q*n)/B^2，T = thi*B^2 + tlo < n*B^2。n 接近 B^2 时和
-   可达 129 位，回绕进位下按模 2^128 回绕减 n 恰为真值且已 < n */
-static inline u128 mont2_redc(u128 thi, u128 tlo, u128 n, u128 ninv) {
-#if defined(LMMP_ASM_ARM64)
-    u128 q = tlo * ninv; /* u128 截断乘即 mod B^2 */
-    u128 qh, ql;
-    mul_128(q, n, &qh, &ql);
-    ulong t0 = _u128low(tlo), t1 = _u128high(tlo);
-    ulong p0 = _u128low(ql), p1 = _u128high(ql);
-    ulong k0 = (t0 + p0) < t0; /* lo 低 limb 进位（lo 值本身无消费者） */
-    ulong l1 = t1 + p1;
-    ulong k1 = l1 < t1;
-    l1 += k0;
-    k1 |= l1 < k0;
-    ulong h0 = _u128low(thi) + _u128low(qh);
-    ulong j0 = h0 < _u128low(qh);
-    h0 += k1;
-    j0 |= h0 < k1;
-    ulong h1 = _u128high(thi) + _u128high(qh);
-    ulong j1 = h1 < _u128high(qh);
-    h1 += j0;
-    j1 |= h1 < j0;
-    ulong n0 = _u128low(n), n1 = _u128high(n);
-    if (j1 || (h1 > n1) || (h1 == n1 && h0 >= n0)) {
-        ulong bw = h0 < n0; /* 借位跨 limb 传播 */
-        h0 -= n0;
-        h1 -= n1 + bw; /* j1 分支下回绕即真值 */
-    }
-    return ((u128)h1 << 64) | h0;
-#else
-    u128 q = tlo * ninv; /* u128 截断乘即 mod B^2 */
-    u128 qh, ql, lo, hi, c, c1, c2;
-    mul_128(q, n, &qh, &ql);
-    lo = tlo + ql;
-    c = lo < tlo;
-    hi = thi + qh;
-    c1 = hi < thi;
-    hi += c;
-    c2 = c && hi == 0;
-    if (c1 | c2)
-        hi -= n;
-    else if (hi >= n)
-        hi -= n;
-    return hi;
-#endif
-}
-
-static inline u128 mont2_sqr(u128 a, u128 n, u128 ninv) {
-    u128 h, l;
-    sqr_128(a, &h, &l);
-    return mont2_redc(h, l, n, ninv);
-}
-
-static inline u128 mont2_mul_2(u128 a, u128 b, u128 n, u128 ninv) {
-    u128 h, l;
-    mul_128(a, b, &h, &l);
-    return mont2_redc(h, l, n, ninv);
-}
-
 /* REDC(a*b)，b 为单 limb：a 为蒙域剩余时结果出域（a_plain*b），
    专用于转域 */
 static inline u128 mont2_redc_mul_1(u128 a, ulong b, u128 n, u128 ninv) {
@@ -194,7 +93,7 @@ static inline u128 mont2_to_mont1(ulong x, u128 R2, u128 n, u128 ninv) {
 }
 
 static inline u128 mont2_to_mont2(u128 a, u128 R2, u128 n, u128 ninv) {
-    return mont2_mul_2(a, R2, n, ninv);
+    return mont2_mul(a, R2, n, ninv);
 }
 
 /* 蒙域加倍/模减/模取负（操作数 < n，结果 < n）：
@@ -623,21 +522,21 @@ static int mont2_lucas_strong_(u128 n, u128 ninv, u128 R2) {
 
     for (i = bitlen_2(d) - 2; i >= 0; i--) {
         if ((d >> i) & 1) {
-            u = mont2_mul_2(Vk, Vk1, n, ninv); /* V_{2k+1} 主项 */
+            u = mont2_mul(Vk, Vk1, n, ninv); /* V_{2k+1} 主项 */
             w = mont2_sqr(Vk1, n, ninv);       /* V_{2k+2} 主项 */
             r = mont2_dbl(Qk1, n);
             Vk = mont2_sub(u, Qk, n);
             Vk1 = mont2_sub(w, r, n);
-            Qk = mont2_mul_2(Qk, Qk1, n, ninv); /* Q^{2k+1} */
+            Qk = mont2_mul(Qk, Qk1, n, ninv); /* Q^{2k+1} */
             Qk1 = mont2_sqr(Qk1, n, ninv);      /* Q^{2k+2} */
         } else {
             u = mont2_sqr(Vk, n, ninv);       /* V_{2k} 主项 */
-            w = mont2_mul_2(Vk, Vk1, n, ninv); /* V_{2k+1} 主项 */
+            w = mont2_mul(Vk, Vk1, n, ninv); /* V_{2k+1} 主项 */
             r = mont2_dbl(Qk, n);
             Vk = mont2_sub(u, r, n);
             Vk1 = mont2_sub(w, Qk, n);
             w = mont2_sqr(Qk, n, ninv);       /* Q^{2k} */
-            Qk1 = mont2_mul_2(w, Qm, n, ninv); /* Q^{2k+1} */
+            Qk1 = mont2_mul(w, Qm, n, ninv); /* Q^{2k+1} */
             Qk = w;
         }
     }
@@ -666,8 +565,7 @@ static int mont2_lucas_strong_(u128 n, u128 ninv, u128 R2) {
     return 1;
 }
 
-/* 蒙域参数预计算：ninv = -n^(-1) mod B^2，R2 = B^4 mod n
-   （[nn,5] = 2^256 除以 n 的余数） */
+/* 预计算 REDC 所需的逆元，并取 [nn,5] 除以 n 的余数作为 R2。 */
 static void mont2_preinv(u128 *ninv, u128 *R2, u128 n) {
     ulong i2[2], q[4], nn[5] = {0, 0, 0, 0, 1};
     ulong n2[2];
@@ -677,8 +575,6 @@ static void mont2_preinv(u128 *ninv, u128 *R2, u128 n) {
     n2[0] = i2[0];
     n2[1] = i2[1];
     lmmp_binvert_2_(i2, i2);
-    i2[0] = -i2[0];
-    i2[1] = ~i2[1] + (i2[0] == 0);
     lmmp_div_2_(q, nn, 5, n2);
     *ninv = ((u128)i2[1] << 64) | i2[0];
     *R2 = ((u128)n2[1] << 64) | n2[0];
