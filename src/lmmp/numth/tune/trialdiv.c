@@ -37,12 +37,12 @@ static const char* const program = "tune_numth_trialdiv";
 static const char* const preinv_name = "TRIALDIV_PREINV_THRESHOLD";
 static const char* const k8_name = "TRIALDIV_K8_THRESHOLD";
 /* 首个完整试除块的素数乘积。 */
-static const mp_limb_t divisor = UINT64_C(0x08a5b6470af95);
+static const mp_limb_t divisor = UINT64_C(0x173d59deed7e07);
 
 typedef struct {
     mp_ptr np;
     mp_size_t nn;
-    mp_limb_t inv, k, dinv, r2, base, mi;
+    mp_limb_t inv, k, dinv, r2, base;
 } trialdiv_context;
 
 typedef struct {
@@ -60,12 +60,12 @@ static mp_limb_t call_preinv(void* opaque) {
 
 static mp_limb_t call_chunk4(void* opaque) {
     const trialdiv_context* ctx = opaque;
-    return lmmp_mod_4chunk_1_(ctx->np, ctx->nn, divisor, ctx->dinv, ctx->r2, ctx->base, ctx->mi);
+    return lmmp_mod_4chunk_1_(ctx->np, ctx->nn, divisor, ctx->dinv, ctx->r2, ctx->base);
 }
 
 static mp_limb_t call_chunk8(void* opaque) {
     const trialdiv_context* ctx = opaque;
-    return lmmp_mod_8chunk_1_(ctx->np, ctx->nn, divisor, ctx->dinv, ctx->r2, ctx->base, ctx->mi);
+    return lmmp_mod_8chunk_1_(ctx->np, ctx->nn, divisor, ctx->dinv, ctx->r2, ctx->base);
 }
 
 /* prefix[n] 包含 [1,n] 中各路的相对超出之和。两个阈值所在的尺寸均计入后一档。 */
@@ -137,7 +137,6 @@ int main(int argc, char** argv) {
     mp_limb_t normalized = divisor << ctx.k;
     ctx.inv = lmmp_inv_1_(normalized);
     ctx.dinv = lmmp_binvert_ulong_(divisor);
-    ctx.mi = -ctx.dinv;
     ctx.r2 = _bpow_preinv_(normalized, ctx.k, 2, ctx.inv);
     ctx.base = _bpow_preinv_(normalized, ctx.k, 1, ctx.inv);
     const lmmp_tune_bench bench[PATH_COUNT] = {

@@ -84,9 +84,9 @@
 // 使用梅森乘法计算高位的阈值
 #define MULHI_MERSENNE_THRESHOLD 519
 // 试除法分派阈值：nn 达到此值使用 chunk-4 方法
-#define TRIALDIV_PREINV_THRESHOLD 12
+#define TRIALDIV_PREINV_THRESHOLD 10
 // 试除法分派阈值：nn 达到此值起用 chunk-8 方法
-#define TRIALDIV_K8_THRESHOLD 192
+#define TRIALDIV_K8_THRESHOLD 128
 
 #define ODD_FACTORIAL_SIZE 25
 #define NPR_SHORT_LIMIT (0xffff)
