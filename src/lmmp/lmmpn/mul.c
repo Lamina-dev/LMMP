@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "mparam.h"
 #include "impl/mul_hard.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
 
 
 /*
@@ -56,6 +56,40 @@
 0    1/6  1/5 1/4  1/3 2/5 9/20 1/2 5/9 3/5 2/3 3/4 4/5  9/10   1  nb/na
 */
 
+static void lmmp_mul_basecase_unbalance_(
+    mp_ptr    restrict  dst,
+    mp_srcptr restrict numa,
+    mp_size_t            na,
+    mp_srcptr restrict numb,
+    mp_size_t            nb
+) {
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
+    lmmp_param_assert(nb > 0 && nb <= MUL_TOOM22_THRESHOLD);
+    lmmp_param_assert(na > PART_SIZE);
+
+    mp_limb_t tp[MUL_TOOM22_THRESHOLD];
+    lmmp_mul_basecase_(dst, numa, PART_SIZE, numb, nb);
+    dst += PART_SIZE;
+    numa += PART_SIZE;
+    na -= PART_SIZE;
+    lmmp_copy(tp, dst, nb);
+    while (na > PART_SIZE) {
+        lmmp_mul_basecase_(dst, numa, PART_SIZE, numb, nb);
+        if (lmmp_add_n_(dst, dst, tp, nb))
+            lmmp_inc(dst + nb);
+        dst += PART_SIZE;
+        numa += PART_SIZE;
+        na -= PART_SIZE;
+        lmmp_copy(tp, dst, nb);
+    }
+    if (na >= nb)
+        lmmp_mul_basecase_(dst, numa, na, numb, nb);
+    else
+        lmmp_mul_basecase_(dst, numb, nb, numa, na);
+    if (lmmp_add_n_(dst, dst, tp, nb))
+        lmmp_inc(dst + nb);
+}
+
 void lmmp_mul_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na, mp_srcptr restrict numb, mp_size_t nb) {
     lmmp_param_assert(na >= nb);
     lmmp_param_assert(nb > 0);
@@ -65,7 +99,10 @@ void lmmp_mul_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na, mp_sr
         else
             lmmp_mul_n_(dst, numa, numb, na);
     } else if (nb < MUL_TOOM22_THRESHOLD) {
-        lmmp_mul_basecase_(dst, numa, na, numb, nb);
+        if (nb <= 2 || na <= PART_SIZE)
+            lmmp_mul_basecase_(dst, numa, na, numb, nb);
+        else
+            lmmp_mul_basecase_unbalance_(dst, numa, na, numb, nb);
     } else if (((na + nb) >> 1) < MUL_TOOM33_THRESHOLD || 2 * nb < MUL_TOOM33_THRESHOLD) {
         if (4 * na < 5 * nb)
             lmmp_mul_toom22_(dst, numa, na, numb, nb);
