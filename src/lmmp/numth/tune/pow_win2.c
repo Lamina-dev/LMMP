@@ -30,6 +30,7 @@
 #include "support/perf.h"
 #include "tune/common.h"
 #include "tune/params.h"
+#include "tune/report.h"
 
 /* win2 幂的双阈值判别条件（根层，n>=2、exp>2）。win2 只对奇指数可达，且需同时
    满足形状与两个阈值：
@@ -155,7 +156,6 @@ int main(int argc, char** argv) {
 
     lmmp_set_abort_fn(lmmp_tune_abort);
     lmmp_global_init();
-    setvbuf(stdout, NULL, _IOLBF, 4096);
 #if defined(LMMP_WINDOWS)
     SetProcessAffinityMask(GetCurrentProcess(), (DWORD_PTR)0xFFF);
 #endif
@@ -187,16 +187,38 @@ int main(int argc, char** argv) {
     const mp_size_t saved_te = lmmp_tune_POW_WIN2_EXP_THRESHOLD;
     const mp_size_t saved_tn = lmmp_tune_POW_WIN2_N_THRESHOLD;
     unsigned stable_points = 0, unstable_points = 0, skipped_shape = 0;
+    unsigned total_points = 0;
+    for (int ei = 0; ei < EXP_COUNT; ++ei)
+        if (shape_ok(exp_grid[ei]))
+            ++total_points;
+    total_points *= N_COUNT;
 
-    printf("# program=tune_numth_pow_win2\n");
-    printf("# parameters=POW_WIN2_EXP_THRESHOLD,POW_WIN2_N_THRESHOLD\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default_exp=%llu default_n=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)POW_WIN2_EXP_THRESHOLD, (unsigned long long)POW_WIN2_N_THRESHOLD, options.seed,
-           options.samples, options.min_ms, options.mad_limit);
-    printf("# low=basecase forced (POW_WIN2_EXP_THRESHOLD=exp); high=win2 forced (EXP=exp-1,N=n-1)\n");
-    lmmp_tune_print_env_comment();
-    printf("# n exp low_us low_mad high_us high_mad ratio retries stable\n");
+    const lmmp_tune_param_value params[] = {
+        {.name = "POW_WIN2_EXP_THRESHOLD",
+         .default_value = (double)POW_WIN2_EXP_THRESHOLD,
+         .current_value = (double)saved_te,
+         .is_double = false},
+        {.name = "POW_WIN2_N_THRESHOLD",
+         .default_value = (double)POW_WIN2_N_THRESHOLD,
+         .current_value = (double)saved_tn,
+         .is_double = false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_numth_pow_win2",
+        .binding_mode = "runtime-branch",
+        .consumer = "lmmp_pow_ root dispatch: basecase versus win2 for odd exponents",
+        .params = params,
+        .param_count = 2,
+        .candidates = "exp={1,3,5,...,255} shape-filtered; n={1,2,8,32,64,128,256,384,512,640,768,1024}",
+        .inputs = "11 n values x 22 odd exponents, shape-filtered",
+        .total_points = total_points,
+    };
+    lmmp_tune_progress progress;
+    if (!lmmp_tune_run_begin(&options, &spec, &progress)) {
+        lmmp_free(storage);
+        lmmp_global_deinit();
+        return EXIT_FAILURE;
+    }
 
     int result = EXIT_SUCCESS;
     for (int ni = 0; ni < N_COUNT && result == EXIT_SUCCESS; ++ni) {
@@ -217,7 +239,8 @@ int main(int argc, char** argv) {
             measure_context low_context = {
                 .dst = dst_low, .base = base_buf, .n = n, .exp = exp, .cap = cap, .bind_te = exp, .bind_tn = n - 1};
             measure_context high_context = {
-                .dst = dst_high, .base = base_buf, .n = n, .exp = exp, .cap = cap, .bind_te = exp - 1, .bind_tn = n - 1};
+                .dst = dst_high, .base = base_buf, .n = n, .exp = exp, .cap = cap, .bind_te = exp - 1,
+                .bind_tn = n - 1};
 
             mp_size_t rl = run_forced(&low_context, exp, n - 1);
             mp_size_t rh = run_forced(&high_context, exp - 1, n - 1);
@@ -242,11 +265,17 @@ int main(int argc, char** argv) {
                 result = EXIT_FAILURE;
                 break;
             }
-            printf("%llu %llu %.6f %.6f %.6f %.6f %.4f %u %u\n", (unsigned long long)n, (unsigned long long)exp, low_us,
-                   low_mad, high_us, high_mad, high_us / low_us, retries, stable);
+            lmmp_tune_verbosef(
+                &options,
+                "point n=%llu exp=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f ratio=%.6f retries=%u "
+                "stable=%d\n",
+                (unsigned long long)n, (unsigned long long)exp, low_us, low_mad, high_us, high_mad,
+                high_us / low_us, retries, stable);
             if (!stable) {
                 ++unstable_points;
-                continue; /* 不稳定点不计分 */
+                lmmp_tune_progress_step(&progress, "n=%llu exp=%llu unstable", (unsigned long long)n,
+                                        (unsigned long long)exp);
+                continue;
             }
             ++stable_points;
 
@@ -260,22 +289,30 @@ int main(int argc, char** argv) {
                     ++counts[x * TN_COUNT + y];
                 }
             }
+            lmmp_tune_progress_step(&progress, "n=%llu exp=%llu", (unsigned long long)n, (unsigned long long)exp);
         }
     }
 
     if (result == EXIT_SUCCESS) {
-        printf("# shape_skipped=%u stable=%u unstable=%u\n", skipped_shape, stable_points, unstable_points);
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            /* 指数均为奇数，exp > 16 与 exp > 15 选路相同。 */
-            double current_te = saved_te == 16 ? 15 : (double)saved_te;
-            if (saved_te == 16)
-                printf("# current_exp=16 uses equivalent grid threshold 15\n");
-            lmmp_tune_recommend_pair("POW_WIN2_EXP_THRESHOLD", "POW_WIN2_N_THRESHOLD", scores, counts, te_cand,
-                                     te_count, tn_cand, TN_COUNT, current_te, (double)saved_tn);
+        for (unsigned x = 0; x < te_count; ++x) {
+            for (int y = 0; y < TN_COUNT; ++y) {
+                const unsigned long count = counts[x * TN_COUNT + y];
+                if (count != 0)
+                    lmmp_tune_verbosef(&options, "score exp=%.0f n=%.0f mean_loss_pct=%.6f points=%lu\n",
+                                       te_cand[x], tn_cand[y], 100.0 * scores[x * TN_COUNT + y] / (double)count,
+                                       count);
+            }
         }
+        lmmp_tune_verbosef(&options, "summary stable=%u unstable=%u shape_skipped=%u\n", stable_points,
+                           unstable_points, skipped_shape);
+        lmmp_tune_progress_finish(&progress);
+        lmmp_tune_result_pair recommendation = lmmp_tune_compute_result_pair(
+            "POW_WIN2_EXP_THRESHOLD", "POW_WIN2_N_THRESHOLD", scores, counts, te_cand, te_count, tn_cand, TN_COUNT,
+            (double)saved_te, (double)saved_tn, false, false, stable_points, total_points);
+        lmmp_tune_print_result_pair(&recommendation);
     }
+
+    lmmp_tune_run_end(&options, &progress);
     lmmp_tune_POW_WIN2_EXP_THRESHOLD = saved_te;
     lmmp_tune_POW_WIN2_N_THRESHOLD = saved_tn;
     lmmp_free(storage);

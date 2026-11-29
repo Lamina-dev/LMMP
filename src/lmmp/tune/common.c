@@ -88,6 +88,9 @@ void lmmp_tune_options_init(lmmp_tune_options* options) {
         .mad_limit = 0.05,
         .max_retry = 2,
         .seed = 0x2733ba7a11665d4fULL,
+        .verbose_path = NULL,
+        .verbose = NULL,
+        .no_progress = false,
     };
 }
 
@@ -146,6 +149,15 @@ bool lmmp_tune_parse_ex(int argc,
                 return false;
             }
             options->seed = parsed;
+        } else if (strcmp(argv[i], "--verbose") == 0) {
+            if (!need_value_(argc, argv, &i, argv[i], &value)) return false;
+            if (*value == '\0') {
+                fprintf(stderr, "--verbose requires a non-empty output file path\n");
+                return false;
+            }
+            options->verbose_path = value;
+        } else if (strcmp(argv[i], "--no-progress") == 0) {
+            options->no_progress = true;
         } else if (option_fn == NULL) {
             fprintf(stderr, "unknown option '%s'\n", argv[i]);
             return false;
@@ -172,6 +184,8 @@ void lmmp_tune_usage(const char* program_id) {
     puts("  --mad-limit X     MAD/median retry limit, default 0.05");
     puts("  --max-retry N     maximum unstable-point retries, default 2");
     puts("  --seed S          deterministic input seed");
+    puts("  --verbose FILE    write raw diagnostics to FILE (recommendation stays on stdout)");
+    puts("  --no-progress     suppress the progress display on stderr");
 }
 
 /* 跑 iters 次调用返回总耗时（秒）。只读输入的基准整块计时；破坏输入的基准分段铺副本、

@@ -29,6 +29,7 @@
 #include "tune/common.h"
 #include "tune/kernels.h"
 #include "tune/params.h"
+#include "tune/report.h"
 
 /* 候选下界=分派地板：mul_ 档2 的 toom42 分支靠档1 nb<MUL_TOOM22_THRESHOLD 兜住
    toom42 契约要求 nb>=20，阈值低于 20 会让 (35,19) 类形状违约（Release UB）。
@@ -129,18 +130,31 @@ int main(int argc, char** argv) {
     mp_ptr high = low + output_stride;
     double scores[CANDIDATE_MAX + 1] = {0};
     unsigned long counts[CANDIDATE_MAX + 1] = {0};
-    mp_size_t saved_threshold = lmmp_tune_MUL_TOOM22_THRESHOLD;
-    unsigned stable_points = 0, unstable_points = 0;
+    const mp_size_t saved_threshold = lmmp_tune_MUL_TOOM22_THRESHOLD;
+    unsigned stable_inputs = 0, unstable_inputs = 0;
 
-    printf("# program=tune_lmmpn_mul_toom22\n");
-    printf("# parameter=MUL_TOOM22_THRESHOLD\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)MUL_TOOM22_THRESHOLD, options.seed, options.samples, options.min_ms, options.mad_limit);
-    printf("# candidate_range=%d..%d input_range=%d..%d\n", CANDIDATE_MIN, CANDIDATE_MAX, MIN_N, MAX_N);
-    lmmp_tune_print_env_comment();
-    printf("# n low_us low_mad high_us high_mad retries stable\n");
-    printf("# deployed n candidate us mad retries stable  (candidates whose deployed subproblems reroute)\n");
+    const lmmp_tune_param_value parameter = {
+        .name = "MUL_TOOM22_THRESHOLD",
+        .default_value = (double)MUL_TOOM22_THRESHOLD,
+        .current_value = (double)saved_threshold,
+        .is_double = false,
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_lmmpn_mul_toom22",
+        .binding_mode = "runtime-branch",
+        .consumer = "balanced multiplication root dispatch; hard/basecase versus toom22",
+        .params = &parameter,
+        .param_count = 1,
+        .candidates = "20..52 step 1",
+        .inputs = "balanced n=5..48 step 1 (44 points)",
+        .total_points = MAX_N - MIN_N + 1,
+    };
+    lmmp_tune_progress progress;
+    if (!lmmp_tune_run_begin(&options, &spec, &progress)) {
+        lmmp_free(storage);
+        lmmp_global_deinit();
+        return EXIT_FAILURE;
+    }
 
     int result = EXIT_SUCCESS;
     for (mp_size_t n = MIN_N; n <= MAX_N; ++n) {
@@ -170,44 +184,49 @@ int main(int argc, char** argv) {
             result = EXIT_FAILURE;
             break;
         }
-        if (stable)
-            ++stable_points;
-        else
-            ++unstable_points;
-        printf("%llu %.6f %.6f %.6f %.6f %u %u\n", (unsigned long long)n, low_us, low_mad, high_us, high_mad, retries,
-               stable);
-        /* 复用规则：部署子路径与本行高路测量一致的候选直接复用（子问题同走递归或
-           同走 hard），其余候选逐个按 T 绑定实测部署路径。根层两级子乘规模为
-           ceil(n/2)（v0/vm1）与 floor(n/2)（vinf），更深节点 <=MAX_N/4=12 恒低于
-           候选与默认阈值下界，无第三级跨越。 */
-        mp_size_t sub_n = n - (n >> 1);
-        mp_size_t deploy_max = n < (mp_size_t)CANDIDATE_MAX ? n : (mp_size_t)CANDIDATE_MAX;
+        lmmp_tune_verbosef(&options,
+                           "point n=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f retries=%u stable=%d\n",
+                           (unsigned long long)n, low_us, low_mad, high_us, high_mad, retries, stable);
+        if (!stable) {
+            ++unstable_inputs;
+            lmmp_tune_progress_step(&progress, "n=%llu unstable", (unsigned long long)n);
+            continue;
+        }
+
+        /* 每个候选先在同一行内算出应选路径的耗时；任一路不稳定就整行不计分，
+           保证所有候选使用同一组稳定输入。 */
+        double row_us[CANDIDATE_MAX + 1] = {0};
+        bool row_ready[CANDIDATE_MAX + 1] = {false};
+        const mp_size_t sub_n = n - (n >> 1);
+        const mp_size_t deploy_max = n < (mp_size_t)CANDIDATE_MAX ? n : (mp_size_t)CANDIDATE_MAX;
         mp_size_t deploy_lo, deploy_hi;
         if (sub_n < saved_threshold) {
-            /* 测量两级子乘走 hard：T<=sub_n 的候选部署时至少 ceil 半递归，
-               score_point 跳过，须实测。 */
-            lmmp_tune_score_point(scores, counts, CANDIDATE_MIN, CANDIDATE_MAX, n, sub_n, low_us, high_us);
+            for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; ++candidate) {
+                if ((mp_size_t)candidate > sub_n) {
+                    row_us[candidate] = n >= (mp_size_t)candidate ? high_us : low_us;
+                    row_ready[candidate] = true;
+                }
+            }
             deploy_lo = CANDIDATE_MIN;
             deploy_hi = sub_n < deploy_max ? sub_n : deploy_max;
         } else {
-            /* 测量两级子乘走递归：T<=n>>1 时部署两级同走递归，复用 high_us；
-               T>n>>1 的候选会把 floor 半子乘（奇 n 在 T=ceil(n/2) 处率先翻回
-               hard）或两级一并压回，须实测。 */
             for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; ++candidate) {
                 if ((mp_size_t)candidate > n) {
-                    scores[candidate] += low_us;
-                    ++counts[candidate];
+                    row_us[candidate] = low_us;
+                    row_ready[candidate] = true;
                 } else if ((mp_size_t)candidate <= (n >> 1)) {
-                    scores[candidate] += high_us;
-                    ++counts[candidate];
+                    row_us[candidate] = high_us;
+                    row_ready[candidate] = true;
                 }
             }
             deploy_lo = (n >> 1) + 1;
             deploy_hi = deploy_max;
         }
+
+        bool row_stable = true;
         for (mp_size_t candidate = deploy_lo; candidate <= deploy_hi; ++candidate) {
-            measure_context deploy_context = {
-                .dst = high, .numa = numa, .numb = numb, .n = n, .threshold = candidate};
+            measure_context deploy_context = {.dst = high, .numa = numa, .numb = numb, .n = n,
+                                              .threshold = candidate};
             lmmp_tune_MUL_TOOM22_THRESHOLD = candidate;
             lmmp_mul_toom22_(high, numa, n, numb, n);
             lmmp_tune_MUL_TOOM22_THRESHOLD = saved_threshold;
@@ -227,31 +246,55 @@ int main(int argc, char** argv) {
                 result = EXIT_FAILURE;
                 break;
             }
-            bool dep_stable = dep_mad <= options.mad_limit;
-            if (dep_stable)
-                ++stable_points;
-            else
-                ++unstable_points;
-            printf("# deployed %llu %llu %.6f %.6f %u %u\n", (unsigned long long)n, (unsigned long long)candidate,
-                   dep_us, dep_mad, dep_retries, dep_stable);
-            scores[candidate] += dep_us;
+            const bool dep_stable = dep_mad <= options.mad_limit;
+            lmmp_tune_verbosef(
+                &options,
+                "deployed n=%llu candidate=%llu us=%.6f mad=%.6f retries=%u stable=%d\n",
+                (unsigned long long)n, (unsigned long long)candidate, dep_us, dep_mad, dep_retries, dep_stable);
+            if (!dep_stable) {
+                row_stable = false;
+                break;
+            }
+            row_us[candidate] = dep_us;
+            row_ready[candidate] = true;
+        }
+        if (result != EXIT_SUCCESS)
+            break;
+        if (!row_stable) {
+            ++unstable_inputs;
+            lmmp_tune_progress_step(&progress, "n=%llu unstable", (unsigned long long)n);
+            continue;
+        }
+        for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; ++candidate) {
+            if (!row_ready[candidate]) {
+                fprintf(stderr, "internal error: candidate %d was not measured at n=%llu\n", candidate,
+                        (unsigned long long)n);
+                result = EXIT_FAILURE;
+                break;
+            }
+            scores[candidate] += row_us[candidate];
             ++counts[candidate];
         }
         if (result != EXIT_SUCCESS)
             break;
+        ++stable_inputs;
+        lmmp_tune_progress_step(&progress, "n=%llu", (unsigned long long)n);
     }
 
     if (result == EXIT_SUCCESS) {
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            printf("# note: candidates whose deployed subproblems reroute are measured on their bound path\n");
-            if (unstable_points > 0)
-                printf("# note: %u unstable point(s) retained in scoring\n", unstable_points);
-            lmmp_tune_recommend("MUL_TOOM22_THRESHOLD", scores, counts, CANDIDATE_MIN, CANDIDATE_MAX,
-                                (unsigned long long)saved_threshold);
-        }
+        for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; ++candidate)
+            if (counts[candidate] != 0)
+                lmmp_tune_verbosef(&options, "candidate=%d mean_us=%.6f points=%lu\n", candidate,
+                                   scores[candidate] / (double)counts[candidate], counts[candidate]);
+        lmmp_tune_verbosef(&options, "summary stable_inputs=%u unstable_inputs=%u\n", stable_inputs, unstable_inputs);
+        lmmp_tune_progress_finish(&progress);
+        lmmp_tune_result_1d recommendation =
+            lmmp_tune_compute_result_1d("MUL_TOOM22_THRESHOLD", scores, counts, CANDIDATE_MIN, CANDIDATE_MAX,
+                                        (int)saved_threshold, stable_inputs, spec.total_points);
+        lmmp_tune_print_result_1d(&recommendation);
     }
+
+    lmmp_tune_run_end(&options, &progress);
     lmmp_tune_MUL_TOOM22_THRESHOLD = saved_threshold;
     lmmp_free(storage);
     lmmp_global_deinit();
