@@ -36,8 +36,9 @@ Tune target: SQR_TOOM22_THRESHOLD.
 Dispatch: square uses the hard/basecase family below the threshold and toom2 at
 or above it. The threshold is re-read by recursive subproblems.
 Forced paths: low calls the hard square dispatcher; high calls lmmp_sqr_toom2_.
-Equivalence: both kernels keep the threshold at its saved value for subproblems,
-and the measured input range only needs one root-level comparison.
+Equivalence: the comparison changes only the root path. Both kernels keep the
+saved threshold for recursion, leaving candidate-specific subproblem timings
+unverified.
 Scoring: mean selected-path time over stable balanced inputs.
 Oracle: hard and toom2 squares must match limb for limb.
 */
@@ -184,7 +185,7 @@ int main(int argc, char** argv) {
         .total_points = POINT_COUNT,
     };
     static const char* const extra_info[] = {
-        "forced_root_equivalence=all; direct kernels keep recursive thresholds at their saved values",
+        "forced_root_equivalence=root comparison only; candidate-specific recursive timings are unverified",
         "oracle=hard and toom2 squares must match",
     };
     const lmmp_tune_app app = {

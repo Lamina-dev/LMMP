@@ -48,22 +48,30 @@ static void print_value_(bool is_double, double value) {
 }
 
 static void print_param_(const lmmp_tune_param_value* param) {
+    const char* role = param->fixed ? " (fixed)" : "";
     printf("  ");
     if (param->is_double)
-        printf("%-36s default=%.10g current=%.10g\n", param->name, param->default_value, param->current_value);
+        printf("%-36s default=%.10g current=%.10g%s\n", param->name, param->default_value, param->current_value, role);
     else
-        printf("%-36s default=%.0f current=%.0f\n", param->name, param->default_value, param->current_value);
+        printf("%-36s default=%.0f current=%.0f%s\n", param->name, param->default_value, param->current_value, role);
 }
 
 static void progress_render_(lmmp_tune_progress* progress, const char* detail, bool final) {
     if (!progress->enabled)
         return;
     const unsigned total = progress->total;
-    const unsigned done = total != 0 && progress->done > total ? total : progress->done;
-    const unsigned percent = total == 0 ? 0 : (unsigned)(100.0 * done / total + 0.5);
+    if (total == 0) {
+        fprintf(stderr, "progress   %u points", progress->done);
+        if (detail != NULL) fprintf(stderr, "  %s", detail);
+        fputc('\n', stderr);
+        fflush(stderr);
+        return;
+    }
+    const unsigned done = progress->done > total ? total : progress->done;
+    const unsigned percent = (unsigned)(100.0 * done / total + 0.5);
     if (progress->tty) {
         const int width = 28;
-        const int fill = total == 0 ? 0 : (int)((double)width * done / total);
+        const int fill = (int)((double)width * done / total);
         putc('\r', stderr);
         fputs("[", stderr);
         for (int i = 0; i < width; ++i) putc(i < fill ? '#' : '-', stderr);
@@ -74,13 +82,11 @@ static void progress_render_(lmmp_tune_progress* progress, const char* detail, b
         return;
     }
     /* 非终端输出按 10% 一档，避免重定向到日志时刷屏。 */
-    const unsigned decile = total == 0 ? 0 : percent / 10;
+    const unsigned decile = percent / 10;
     if (!final && (decile == progress->last_decile || percent >= 100))
         return;
     progress->last_decile = decile;
-    fprintf(stderr, "progress %3u%%", percent);
-    if (total != 0) fprintf(stderr, " (%u/%u)", done, total);
-    else fprintf(stderr, " (%u points)", done);
+    fprintf(stderr, "progress %3u%% (%u/%u)", percent, done, total);
     if (detail != NULL) fprintf(stderr, "  %s", detail);
     fputc('\n', stderr);
     fflush(stderr);
@@ -98,6 +104,7 @@ bool lmmp_tune_run_begin(lmmp_tune_options* options, const lmmp_tune_run_spec* s
     for (unsigned i = 0; i < spec->param_count; ++i) print_param_(&spec->params[i]);
     if (spec->candidates != NULL) printf("candidates   %s\n", spec->candidates);
     if (spec->inputs != NULL) printf("inputs       %s\n", spec->inputs);
+    if (spec->limitation != NULL) printf("limitation   %s\n", spec->limitation);
     printf("sampling     %u samples, >= %.3g ms, MAD <= %.3g%%, retries <= %u, seed=%llu\n", options->samples,
            options->min_ms, 100.0 * options->mad_limit, options->max_retry, options->seed);
     if (options->verbose_path != NULL) printf("verbose      %s\n", options->verbose_path);
@@ -114,15 +121,17 @@ bool lmmp_tune_run_begin(lmmp_tune_options* options, const lmmp_tune_run_spec* s
         fprintf(options->verbose, "# binding_mode=%s\n",
                 spec->binding_mode != NULL ? spec->binding_mode : "runtime-branch");
         for (unsigned i = 0; i < spec->param_count; ++i) {
+            const char* role = spec->params[i].fixed ? " fixed" : "";
             if (spec->params[i].is_double)
-                fprintf(options->verbose, "# parameter %s default=%.10g current=%.10g\n", spec->params[i].name,
-                        spec->params[i].default_value, spec->params[i].current_value);
+                fprintf(options->verbose, "# parameter %s default=%.10g current=%.10g%s\n", spec->params[i].name,
+                        spec->params[i].default_value, spec->params[i].current_value, role);
             else
-                fprintf(options->verbose, "# parameter %s default=%.0f current=%.0f\n", spec->params[i].name,
-                        spec->params[i].default_value, spec->params[i].current_value);
+                fprintf(options->verbose, "# parameter %s default=%.0f current=%.0f%s\n", spec->params[i].name,
+                        spec->params[i].default_value, spec->params[i].current_value, role);
         }
         if (spec->candidates != NULL) fprintf(options->verbose, "# candidates %s\n", spec->candidates);
         if (spec->inputs != NULL) fprintf(options->verbose, "# inputs %s\n", spec->inputs);
+        if (spec->limitation != NULL) fprintf(options->verbose, "# limitation %s\n", spec->limitation);
         fprintf(options->verbose, "# sampling samples=%u min_ms=%.6g mad_limit=%.6g max_retry=%u seed=%llu\n",
                 options->samples, options->min_ms, options->mad_limit, options->max_retry, options->seed);
         fflush(options->verbose);
@@ -159,13 +168,14 @@ void lmmp_tune_progress_begin(lmmp_tune_progress* progress, const char* label, u
     progress->finished = false;
     if (!progress->enabled)
         return;
-    if (progress->tty) {
+    if (total == 0) {
+        progress_render_(progress, label, false);
+    } else if (progress->tty) {
         if (label != NULL)
             fprintf(stderr, "%s\n", label);
         progress_render_(progress, label != NULL ? NULL : "starting", false);
     } else {
-        fprintf(stderr, "progress   0%%");
-        if (total != 0) fprintf(stderr, " (0/%u)", total);
+        fprintf(stderr, "progress   0%% (0/%u)", total);
         if (label != NULL) fprintf(stderr, "  %s", label);
         fputc('\n', stderr);
         fflush(stderr);
@@ -186,7 +196,8 @@ void lmmp_tune_progress_step(lmmp_tune_progress* progress, const char* detail_fo
     ++progress->done;
     const double now = bench_clock();
     const bool final = progress->total != 0 && progress->done >= progress->total;
-    if (progress->tty && !final && (now - progress->last_update) < 0.10)
+    const double interval = progress->total == 0 ? 1.0 : 0.10;
+    if ((progress->tty || progress->total == 0) && !final && now - progress->last_update < interval)
         return;
     progress->last_update = now;
     progress_render_(progress, detail[0] != '\0' ? detail : NULL, final);
@@ -196,17 +207,15 @@ void lmmp_tune_progress_step(lmmp_tune_progress* progress, const char* detail_fo
 void lmmp_tune_progress_finish(lmmp_tune_progress* progress) {
     if (!progress->enabled || progress->finished)
         return;
-    if (progress->tty) {
+    if (progress->total == 0 || progress->done >= progress->total) {
         progress_render_(progress, "done", true);
-    } else if (progress->total != 0 && progress->done < progress->total) {
-        fprintf(stderr, "progress %3u%% (%u/%u)  stopped\n",
-                (unsigned)(100.0 * progress->done / progress->total + 0.5), progress->done, progress->total);
-        fflush(stderr);
+    } else {
+        progress_render_(progress, "stopped", true);
     }
     progress->finished = true;
 }
 
-lmmp_tune_result_1d lmmp_tune_compute_result_1d_step(const char* name,
+static lmmp_tune_result_1d compute_result_1d_(const char* name,
                                                      const double* scores,
                                                      const unsigned long* counts,
                                                      int candidate_min,
@@ -214,19 +223,22 @@ lmmp_tune_result_1d lmmp_tune_compute_result_1d_step(const char* name,
                                                      int candidate_step,
                                                      int current,
                                                      unsigned stable_points,
-                                                     unsigned total_points) {
+                                                     unsigned total_points,
+                                                     double scale,
+                                                     double tolerance,
+                                                     const char* flat_metric) {
     if (candidate_step <= 0) candidate_step = 1;
-    int last = candidate_min;
-    while (last + candidate_step <= candidate_max) last += candidate_step;
     lmmp_tune_result_1d result = {.name = name,
                                   .current = (double)current,
                                   .is_double = false,
                                   .stable_points = stable_points,
                                   .total_points = total_points,
-                                  .flat_metric = "average time <= best * 1.01"};
+                                  .flat_metric = flat_metric};
     int best = candidate_min;
+    int last = candidate_min;
     bool found = false;
-    for (int candidate = candidate_min; candidate <= last; candidate += candidate_step) {
+    for (int candidate = candidate_min; candidate <= candidate_max; candidate += candidate_step) {
+        last = candidate;
         if (counts[candidate] == 0) continue;
         if (!found || scores[candidate] / (double)counts[candidate] < scores[best] / (double)counts[best]) {
             best = candidate;
@@ -240,10 +252,8 @@ lmmp_tune_result_1d lmmp_tune_compute_result_1d_step(const char* name,
     }
     result.available = true;
     result.recommended = (double)best;
-    result.flat_low = (double)best;
-    result.flat_high = (double)best;
     const double best_avg = scores[best] / (double)counts[best];
-    const double limit = best_avg * 1.01;
+    const double limit = best_avg * scale + tolerance;
     int low = best;
     int high = best;
     while (low - candidate_step >= candidate_min) {
@@ -260,6 +270,33 @@ lmmp_tune_result_1d lmmp_tune_compute_result_1d_step(const char* name,
     result.flat_high = (double)high;
     result.at_boundary = best == candidate_min || best == last;
     return result;
+}
+
+lmmp_tune_result_1d lmmp_tune_compute_result_1d_step(const char* name,
+                                                     const double* scores,
+                                                     const unsigned long* counts,
+                                                     int candidate_min,
+                                                     int candidate_max,
+                                                     int candidate_step,
+                                                     int current,
+                                                     unsigned stable_points,
+                                                     unsigned total_points) {
+    return compute_result_1d_(name, scores, counts, candidate_min, candidate_max, candidate_step, current,
+                              stable_points, total_points, 1.01, 0.0, "average time <= best * 1.01");
+}
+
+lmmp_tune_result_1d lmmp_tune_compute_result_1d_absolute(const char* name,
+                                                       const double* scores,
+                                                       const unsigned long* counts,
+                                                       int candidate_min,
+                                                       int candidate_max,
+                                                       int current,
+                                                       unsigned stable_points,
+                                                       unsigned total_points,
+                                                       double tolerance,
+                                                       const char* flat_metric) {
+    return compute_result_1d_(name, scores, counts, candidate_min, candidate_max, 1, current,
+                              stable_points, total_points, 1.0, tolerance, flat_metric);
 }
 
 lmmp_tune_result_1d lmmp_tune_compute_result_1d(const char* name,
@@ -425,12 +462,13 @@ void lmmp_tune_print_result_pair(const lmmp_tune_result_pair* result) {
 
 void lmmp_tune_print_result_text(const lmmp_tune_result_text* result) {
     printf("%s\nRESULT\n", separator);
-    if (!result->available) {
+    if (!result->available)
         printf("no recommendation\nreason       %s\n", result->reason != NULL ? result->reason : "unavailable");
-        return;
-    }
     for (unsigned i = 0; i < result->detail_count; ++i) printf("%s\n", result->details[i]);
-    printf("quality      %u/%u stable\n", result->stable_points, result->total_points);
+    if (!result->available) return;
+    printf("quality      %u/%u stable", result->stable_points, result->total_points);
+    if (result->quality_scope != NULL) printf(" (%s)", result->quality_scope);
+    putchar('\n');
     printf("%s\n", result->canonical);
 }
 

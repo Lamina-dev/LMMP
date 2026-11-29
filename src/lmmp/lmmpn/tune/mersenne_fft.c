@@ -107,7 +107,7 @@ static void mersenne_oracle(mp_ptr r, mp_size_t rn, mp_srcptr a, mp_size_t na, m
     if (i == rn) lmmp_zero(r, rn);
 }
 
-static int prepare_tuning(void* opaque) {
+static void prepare_metadata(void* opaque) {
     tune_state* state = opaque;
     mp_size_t next = lmmp_fft_next_size_(MIN_N);
     while (next <= MAX_N && state->cand_count < GRID_CAP) {
@@ -115,6 +115,11 @@ static int prepare_tuning(void* opaque) {
         state->cands[state->cand_count++] = next;
         next = lmmp_fft_next_size_(next + 1);
     }
+    state->spec->total_points = (unsigned)(2 * state->grid_count);
+}
+
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
     const mp_size_t input_stride = MAX_N + 4;
     const mp_size_t output_stride = MAX_N + 4;
     state->storage = alloc_limbs(2 * input_stride + 4 * output_stride);
@@ -133,7 +138,6 @@ static int prepare_tuning(void* opaque) {
     state->ones = state->ref + output_stride;
     for (mp_size_t i = 0; i < input_stride; ++i) state->ones[i] = ~(mp_limb_t)0;
     state->saved_threshold = lmmp_tune_MUL_MERSENNE_FFT_THRESHOLD;
-    state->spec->total_points = (unsigned)(2 * state->grid_count);
     return EXIT_SUCCESS;
 }
 
@@ -293,6 +297,7 @@ int main(int argc, char** argv) {
         .spec = &spec,
         .extra_info = extra_info,
         .extra_info_count = ARRAY_SIZE(extra_info),
+        .prepare_metadata = prepare_metadata,
         .prepare = prepare_tuning,
         .run = run_tuning,
         .cleanup = cleanup_tuning,

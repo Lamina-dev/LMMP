@@ -51,9 +51,18 @@ FUNCTION_START = re.compile(
 
 def function_span(lines, start):
     depth = 0
+    in_body = False
     for index in range(start, len(lines)):
-        depth += lines[index].count("{") - lines[index].count("}")
-        if index > start and depth == 0:
+        line = lines[index]
+        if not in_body:
+            signature, brace, _ = line.partition("{")
+            if signature.rstrip().endswith(";"):
+                return 0
+            if not brace:
+                continue
+            in_body = True
+        depth += line.count("{") - line.count("}")
+        if depth == 0:
             return index - start + 1
     return len(lines) - start
 

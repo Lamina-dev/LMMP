@@ -109,7 +109,6 @@ typedef struct {
     int best;
     int flat_low;
     int flat_high;
-    double mean_ratio;
 } product_tune_pick;
 
 static product_tune_pick product_tune_pick_result(const product_tune_scores* result,
@@ -122,11 +121,24 @@ static product_tune_pick product_tune_pick_result(const product_tune_scores* res
     /* flat 区间必须从最优点向两侧扩展，不能从 current 起步。 */
     pick.flat_low = pick.best;
     pick.flat_high = pick.best;
-    pick.mean_ratio = result->scores[pick.best] / (double)result->stable;
-    const double limit = pick.mean_ratio * 1.01;
+    const double limit = result->scores[pick.best] * 1.01;
     while (pick.flat_low > PRODUCT_TUNE_MIN && result->scores[pick.flat_low - 1] <= limit) --pick.flat_low;
     while (pick.flat_high < max_threshold && result->scores[pick.flat_high + 1] <= limit) ++pick.flat_high;
     return pick;
+}
+
+static void describe_product_shape(char* line,
+                                   size_t size,
+                                   const char* shape,
+                                   const product_tune_scores* scores,
+                                   int max_threshold,
+                                   mp_size_t current) {
+    if (scores->stable == 0) {
+        snprintf(line, size, "%s unavailable (no stable inputs)", shape);
+        return;
+    }
+    const product_tune_pick pick = product_tune_pick_result(scores, max_threshold, current);
+    snprintf(line, size, "%s best %d flat %d..%d", shape, pick.best, pick.flat_low, pick.flat_high);
 }
 
 static void trace_product_scores(const lmmp_tune_options* options,

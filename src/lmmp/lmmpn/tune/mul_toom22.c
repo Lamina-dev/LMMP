@@ -119,6 +119,7 @@ static int measure_pair_at(tune_state* state, mp_size_t n, const lmmp_tune_optio
     path_context high_context = {
         .dst = state->high, .numa = state->numa, .numb = state->numb, .n = n, .threshold = state->saved_threshold};
     lmmp_tune_mul_hard_n_(state->low, state->numa, state->numb, n);
+    bind_path(&high_context);
     lmmp_mul_toom22_(state->high, state->numa, n, state->numb, n);
     if (lmmp_cmp_(state->low, state->high, 2 * n) != 0) {
         fprintf(stderr, "mul result mismatch at n=%llu\n", (unsigned long long)n);

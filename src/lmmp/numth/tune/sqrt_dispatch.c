@@ -32,8 +32,9 @@
 
 /*
 Tune target: SQRT_INVNEWTON_K_THRESHOLD.
-Dispatch: lmmp_sqrt_ uses the Newton inverse-square-root arm when nf >= K*na and
-the divide arm otherwise. The dispatch is read once.
+Dispatch: lmmp_sqrt_ first uses base cases for nl = na + 2*nf <= 4. For larger
+nl it uses Newton inverse square root when dstr == NULL and nf >= K*na, and
+divide otherwise. Both na and nf are measured in limbs.
 Forced paths: low calls the extracted divide arm; high calls lmmp_sqrt_newton_.
 Complete-entry checks bind K=0 and K=never at every point.
 Equivalence: both backends use independent thresholds, so the extracted arms
@@ -185,17 +186,19 @@ static void cleanup_tuning(void* opaque) {
 }
 
 static int measure_point_at(tune_state* state,
-                            mp_size_t na,
+                            int na_index,
                             mp_size_t r,
                             const lmmp_tune_options* options,
                             double* low_us,
                             double* high_us,
                             bool* stable) {
+    const mp_size_t na = na_values[na_index];
     const mp_size_t nf = r * na, ns = nf + na / 2 + 1;
     fill_random(state->numa, na, (mp_limb_t)(options->seed + 8 * nf + na));
-    if ((na + r) % 3 == 1)
+    const mp_size_t shift_class = (na_index + r) % 3;
+    if (shift_class == 1)
         state->numa[na - 1] >>= 2;
-    else if ((na + r) % 3 == 2)
+    else if (shift_class == 2)
         state->numa[na - 1] >>= 32;
     arm_context low_context = {.dst = state->dst_low, .numa = state->numa, .na = na, .nf = nf, .ns = ns,
                                .work = state->work, .newton = 0};
@@ -242,11 +245,6 @@ static int measure_point_at(tune_state* state,
 }
 
 static void finish_tuning(const tune_state* state, const lmmp_tune_options* options, lmmp_tune_progress* progress) {
-    int best = 1;
-    for (int k = 2; k <= CANDIDATE_MAX; ++k)
-        if (state->counts[k] != 0 &&
-            state->excess[k] / (double)state->counts[k] < state->excess[best] / (double)state->counts[best])
-            best = k;
     for (int k = 1; k <= CANDIDATE_MAX; ++k) {
         if (state->counts[k] != 0)
             lmmp_tune_verbosef(options, "candidate=%d mean_loss=%.6f mean_us=%.6f points=%lu\n", k,
@@ -255,31 +253,10 @@ static void finish_tuning(const tune_state* state, const lmmp_tune_options* opti
     }
     lmmp_tune_verbosef(options, "summary stable=%u unstable=%u\n", state->stable_inputs, state->unstable_inputs);
     lmmp_tune_progress_finish(progress);
-    if (state->stable_inputs == 0) {
-        const lmmp_tune_result_text result = {.available = false, .reason = "no stable measurement points"};
-        lmmp_tune_print_result_text(&result);
-        return;
-    }
-    const double best_score = state->excess[best] / (double)state->counts[best];
-    int flat_low = best, flat_high = best;
-    while (flat_low > 1 && state->counts[flat_low - 1] != 0 &&
-           state->excess[flat_low - 1] / (double)state->counts[flat_low - 1] <= best_score + 0.01)
-        --flat_low;
-    while (flat_high < CANDIDATE_MAX && state->counts[flat_high + 1] != 0 &&
-           state->excess[flat_high + 1] / (double)state->counts[flat_high + 1] <= best_score + 0.01)
-        ++flat_high;
-    char recommended[96], flat[128], canonical[96];
-    snprintf(recommended, sizeof(recommended), "recommended  %d", best);
-    snprintf(flat, sizeof(flat), "flat range   %d..%d (average loss <= best + 1.00 pp)", flat_low, flat_high);
-    snprintf(canonical, sizeof(canonical), "recommended SQRT_INVNEWTON_K_THRESHOLD = %d", best);
-    const char* details[] = {recommended, flat};
-    const lmmp_tune_result_text result = {.details = details,
-                                          .detail_count = ARRAY_SIZE(details),
-                                          .canonical = canonical,
-                                          .available = true,
-                                          .stable_points = state->stable_inputs,
-                                          .total_points = valid_point_count()};
-    lmmp_tune_print_result_text(&result);
+    const lmmp_tune_result_1d result = lmmp_tune_compute_result_1d_absolute(
+        "SQRT_INVNEWTON_K_THRESHOLD", state->excess, state->counts, 1, CANDIDATE_MAX, (int)state->saved_k,
+        state->stable_inputs, valid_point_count(), 0.01, "average loss <= best + 1.00 pp");
+    lmmp_tune_print_result_1d(&result);
 }
 
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
@@ -291,7 +268,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
             if (nl <= 4 || nf < 2) continue;
             double low_us, high_us;
             bool stable;
-            if (measure_point_at(state, na, r, options, &low_us, &high_us, &stable) != EXIT_SUCCESS)
+            if (measure_point_at(state, na_index, r, options, &low_us, &high_us, &stable) != EXIT_SUCCESS)
                 return EXIT_FAILURE;
             if (!stable) {
                 ++state->unstable_inputs;
@@ -325,7 +302,8 @@ int main(int argc, char** argv) {
     const lmmp_tune_run_spec spec = {
         .program = "tune_numth_sqrt_dispatch",
         .binding_mode = "runtime-branch",
-        .consumer = "lmmp_sqrt_ newton versus divide dispatch",
+        .consumer = "lmmp_sqrt_: base cases for nl = na + 2*nf <= 4; otherwise Newton if dstr == NULL and "
+                    "nf >= SQRT_INVNEWTON_K_THRESHOLD * na, divide otherwise (na and nf in limbs)",
         .params = &parameter,
         .param_count = 1,
         .candidates = "1..48 step 1",

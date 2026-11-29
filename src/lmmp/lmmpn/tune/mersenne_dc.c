@@ -302,9 +302,11 @@ int main(int argc, char** argv) {
         .consumer = "Mersenne multiplication recursive gate and next-size tiers",
         .params = &parameter,
         .param_count = 1,
-        .candidates = "32..2040 step 8",
+        .candidates = "32..2048 step 8",
         .inputs = "2 shapes x even rn=64..2048 step 32",
         .total_points = TOTAL_POINTS,
+        .limitation = "Both paths use the same fixed rn, so the recommendation omits limb-size rounding by "
+                      "lmmp_mersenne_next_size_ and covers only the fixed-size comparison.",
     };
     static const char* const extra_info[] = {
         "recommend_basis=balanced_shape_only",

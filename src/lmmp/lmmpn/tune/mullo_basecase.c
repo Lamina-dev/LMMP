@@ -303,7 +303,7 @@ int main(int argc, char** argv) {
         .total_points = POINT_COUNT,
     };
     static const char* const extra_info[] = {
-        "forced_root_equivalence=candidate rows below the root subproblem size are measured deployed",
+        "forced_root_equivalence=candidates at or below the root subproblem size are measured with their threshold",
         "oracle=basecase, bound dc, and deployed paths must match",
     };
     const lmmp_tune_app app = {

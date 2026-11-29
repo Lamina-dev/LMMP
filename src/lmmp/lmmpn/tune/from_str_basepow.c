@@ -234,28 +234,31 @@ static void finish_tuning(const tune_state* state, const lmmp_tune_options* opti
                                          state->counts[SHAPE_CACHED], CANDIDATE_MIN, CANDIDATE_LAST,
                                          CANDIDATE_STEP, (int)state->saved_threshold, state->stable[SHAPE_CACHED],
                                          POINT_COUNT);
-    if (!uncached.available) {
-        const lmmp_tune_result_text result = {.available = false, .reason = "no stable uncached-shape points"};
-        lmmp_tune_print_result_text(&result);
-        return;
-    }
     char uncached_line[160], cached_line[160], canonical[96];
-    snprintf(uncached_line, sizeof(uncached_line), "uncached     %.0f flat %.0f..%.0f", uncached.recommended,
-             uncached.flat_low, uncached.flat_high);
     if (cached.available)
-        snprintf(cached_line, sizeof(cached_line), "cached       %.0f flat %.0f..%.0f", cached.recommended,
-                 cached.flat_low, cached.flat_high);
+        snprintf(cached_line, sizeof(cached_line), "cached       %.0f flat %.0f..%.0f (%u/%u stable)",
+                 cached.recommended, cached.flat_low, cached.flat_high, cached.stable_points, cached.total_points);
     else
-        snprintf(cached_line, sizeof(cached_line), "cached       unavailable");
-    snprintf(canonical, sizeof(canonical), "recommended FROM_STR_BASEPOW_THRESHOLD = %.0f",
-             uncached.recommended);
+        snprintf(cached_line, sizeof(cached_line), "cached       unavailable (%u/%u stable)",
+                 cached.stable_points, cached.total_points);
+    if (uncached.available) {
+        snprintf(uncached_line, sizeof(uncached_line), "uncached     %.0f flat %.0f..%.0f (%u/%u stable)",
+                 uncached.recommended, uncached.flat_low, uncached.flat_high, uncached.stable_points,
+                 uncached.total_points);
+        snprintf(canonical, sizeof(canonical), "recommended FROM_STR_BASEPOW_THRESHOLD = %.0f", uncached.recommended);
+    } else {
+        snprintf(uncached_line, sizeof(uncached_line), "uncached     unavailable (%u/%u stable)",
+                 uncached.stable_points, uncached.total_points);
+    }
     const char* details[] = {uncached_line, cached_line};
     const lmmp_tune_result_text result = {.details = details,
                                           .detail_count = ARRAY_SIZE(details),
-                                          .canonical = canonical,
-                                          .available = true,
-                                          .stable_points = state->stable[SHAPE_UNCACHED],
-                                          .total_points = POINT_COUNT};
+                                          .canonical = uncached.available ? canonical : NULL,
+                                          .available = uncached.available,
+                                          .reason = "no stable uncached-shape points",
+                                          .stable_points = uncached.stable_points,
+                                          .total_points = uncached.total_points,
+                                          .quality_scope = "primary uncached recommendation"};
     lmmp_tune_print_result_text(&result);
 }
 

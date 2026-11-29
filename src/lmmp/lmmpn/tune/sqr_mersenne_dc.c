@@ -281,7 +281,7 @@ int main(int argc, char** argv) {
         .consumer = "Mersenne square recursive gate",
         .params = &parameter,
         .param_count = 1,
-        .candidates = "32..2040 step 8",
+        .candidates = "32..2048 step 8",
         .inputs = "2 shapes x even rn=64..2048 step 32",
         .total_points = TOTAL_POINTS,
     };

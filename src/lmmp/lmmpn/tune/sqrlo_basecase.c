@@ -57,6 +57,8 @@ typedef struct {
     mp_ptr numa, low, high, ref, tp;
     double scores[CANDIDATE_MAX + 1];
     unsigned long counts[CANDIDATE_MAX + 1];
+    mp_size_t saved_threshold;
+    bool threshold_saved;
     lmmp_tune_simple_1d simple;
 } tune_state;
 
@@ -96,6 +98,8 @@ static int measure_point(void* opaque,
 
 static int prepare_tuning(void* opaque) {
     tune_state* state = opaque;
+    state->saved_threshold = lmmp_tune_SQRLO_BASECASE_THRESHOLD;
+    state->threshold_saved = true;
     const mp_size_t input_stride = MAX_N + 4;
     const mp_size_t output_stride = input_stride;
     const mp_size_t tp_stride = 2 * input_stride + 4;
@@ -117,7 +121,7 @@ static int prepare_tuning(void* opaque) {
         .candidate_min = CANDIDATE_MIN,
         .candidate_max = CANDIDATE_MAX,
         .candidate_step = 1,
-        .current = (int)lmmp_tune_SQRLO_BASECASE_THRESHOLD,
+        .current = (int)state->saved_threshold,
         .point_count = POINT_COUNT,
         .measure_point = measure_point,
     };
@@ -126,6 +130,7 @@ static int prepare_tuning(void* opaque) {
 
 static void cleanup_tuning(void* opaque) {
     tune_state* state = opaque;
+    if (state->threshold_saved) lmmp_tune_SQRLO_BASECASE_THRESHOLD = state->saved_threshold;
     if (state->storage != NULL) lmmp_free(state->storage);
 }
 
@@ -137,7 +142,7 @@ static int measure_point(void* opaque,
                          bool* stable) {
     tune_state* state = opaque;
     fill_random(state->numa, n, (mp_limb_t)(options->seed + 4 * n));
-    const mp_size_t saved_threshold = lmmp_tune_SQRLO_BASECASE_THRESHOLD;
+    const mp_size_t saved_threshold = state->saved_threshold;
     path_context low_context = {
         .dst = state->low, .numa = state->numa, .tp = state->tp, .n = n, .threshold = saved_threshold};
     path_context high_context = {

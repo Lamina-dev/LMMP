@@ -253,6 +253,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     for (int ni = 0; ni < N_COUNT; ++ni) {
         const mp_size_t n = n_grid[ni];
         fill_random(state->base_buf, n, (mp_limb_t)(options->seed + 7 * n));
+        if (state->base_buf[0] == 0) state->base_buf[0] = 1;
         for (int ei = 0; ei < EXP_COUNT; ++ei) {
             const ulong exp = exp_grid[ei];
             if (!shape_ok(exp)) {

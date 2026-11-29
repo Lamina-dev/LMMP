@@ -286,18 +286,25 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
 
 int main(int argc, char** argv) {
     tune_state state = {0};
-    const lmmp_tune_param_value parameter = {
-        .name = "INV_NEWTON_THRESHOLD",
-        .default_value = (double)INV_NEWTON_THRESHOLD,
-        .current_value = (double)lmmp_tune_INV_NEWTON_THRESHOLD,
-        .is_double = false,
+    const lmmp_tune_param_value parameters[] = {
+        {.name = "INV_NEWTON_THRESHOLD",
+         .default_value = (double)INV_NEWTON_THRESHOLD,
+         .current_value = (double)lmmp_tune_INV_NEWTON_THRESHOLD},
+        {.name = "INV_MODM_THRESHOLD",
+         .default_value = (double)INV_MODM_THRESHOLD,
+         .current_value = (double)lmmp_tune_INV_MODM_THRESHOLD,
+         .fixed = true},
+        {.name = "DIV_DIVIDE_THRESHOLD",
+         .default_value = (double)DIV_DIVIDE_THRESHOLD,
+         .current_value = (double)lmmp_tune_DIV_DIVIDE_THRESHOLD,
+         .fixed = true},
     };
     const lmmp_tune_run_spec spec = {
         .program = "tune_lmmpn_inv_newton",
         .binding_mode = "runtime-branch",
         .consumer = "inverse approximation root dispatch and Newton ladder depth",
-        .params = &parameter,
-        .param_count = 1,
+        .params = parameters,
+        .param_count = ARRAY_SIZE(parameters),
         .candidates = "5..127 step 2",
         .inputs = "n=5..128 step 1",
         .total_points = POINT_COUNT,

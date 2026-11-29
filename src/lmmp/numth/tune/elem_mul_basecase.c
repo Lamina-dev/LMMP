@@ -127,6 +127,10 @@ static int prepare_tuning(void* opaque) {
         .check = check_product,
     };
     state->current = state->baseline.threshold;
+    if (state->current < PRODUCT_TUNE_MIN || state->current > CANDIDATE_MAX) {
+        fprintf(stderr, "ELEM_MUL_BASECASE_THRESHOLD must be in [%d,%d]\n", PRODUCT_TUNE_MIN, CANDIDATE_MAX);
+        return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
 }
 
@@ -156,7 +160,6 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
         if (measure_shape(state, &shapes[i], options) != EXIT_SUCCESS) return EXIT_FAILURE;
         lmmp_tune_progress_step(progress, "shape=%s", shapes[i].name);
     }
-    lmmp_tune_progress_sync_total(progress);
     lmmp_tune_progress_finish(progress);
     double joint_scores[PRODUCT_TUNE_MAX + 1] = {0};
     unsigned stable_total = 0, unstable_total = 0;
@@ -178,10 +181,8 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     char lines[3][160];
     const char* details[3];
     for (unsigned i = 0; i < ARRAY_SIZE(shapes); ++i) {
-        const product_tune_pick pick =
-            product_tune_pick_result(&state->shape_scores[i], CANDIDATE_MAX, state->current);
-        snprintf(lines[i], sizeof(lines[i]), "%s best %d flat %d..%d", shapes[i].name, pick.best, pick.flat_low,
-                 pick.flat_high);
+        describe_product_shape(lines[i], sizeof(lines[i]), shapes[i].name, &state->shape_scores[i], CANDIDATE_MAX,
+                               state->current);
         details[i] = lines[i];
     }
     if (!joint.available) {
@@ -221,7 +222,7 @@ int main(int argc, char** argv) {
         .param_count = 1,
         .candidates = "4..161 step 1",
         .inputs = "3 factor-bit shapes x n=4..160",
-        .total_points = 3 * MAX_ELEMENTS,
+        .total_points = ARRAY_SIZE(shapes),
     };
     static const char* const extra_info[] = {
         "score=mean candidate/current ratio, equally weighted per stable input",

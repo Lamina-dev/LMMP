@@ -50,7 +50,7 @@ enum {
     NN_SCAN_DN_COUNT = 20,
     NN_SCAN_NN_COUNT = 27,
     MAX_NN = 12288,
-    MAX_POINTS = 3 * (MAX_DN - MIN_DN) / STEP_DN + NN_SCAN_DN_COUNT * NN_SCAN_NN_COUNT
+    MAX_POINTS = 3 * ((MAX_DN - MIN_DN) / STEP_DN + 1) + NN_SCAN_DN_COUNT * NN_SCAN_NN_COUNT
 };
 
 static const mp_size_t nn_scan_dn[NN_SCAN_DN_COUNT] = {8,  16, 24, 32,  40,  48,  56,  64,  80,  96,

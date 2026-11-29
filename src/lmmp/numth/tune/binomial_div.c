@@ -42,6 +42,9 @@ static const unsigned k_levels[] = {48, 56, 62, 68, 69, 70, 71, 72, 74, 80, 88, 
 
 typedef struct {
     binomial_tune_options current;
+    lmmp_tune_param_value parameters[2];
+    char candidates[64];
+    unsigned first, last;
     double scores[257];
     unsigned stable;
     unsigned unstable;
@@ -68,11 +71,22 @@ static void configure_options(lmmp_tune_options* options, void* context) {
     options->max_retry = 1;
 }
 
+static void prepare_metadata(void* opaque) {
+    tune_state* state = opaque;
+    state->parameters[0] = (lmmp_tune_param_value){.name = "BINOMIAL_DIV_K_THRESHOLD",
+                                                 .default_value = (double)BINOMIAL_DIV_K_THRESHOLD,
+                                                 .current_value = (double)state->current.div_k};
+    state->parameters[1] = (lmmp_tune_param_value){.name = "BINOMIAL_RN_BASECASE_THRESHOLD",
+                                                 .default_value = (double)BINOMIAL_RN_BASECASE_THRESHOLD,
+                                                 .current_value = (double)state->current.rn_threshold};
+    state->first = state->current.div_k < FIRST_K ? (unsigned)state->current.div_k : FIRST_K;
+    state->last = state->current.div_k > LAST_K ? (unsigned)state->current.div_k : LAST_K;
+    snprintf(state->candidates, sizeof(state->candidates), "%u..%u step 1", state->first, state->last);
+}
+
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* context) {
-    (void)context;
     tune_state* state = context;
-    const unsigned first = state->current.div_k < FIRST_K ? (unsigned)state->current.div_k : FIRST_K;
-    const unsigned last = state->current.div_k > LAST_K ? (unsigned)state->current.div_k : LAST_K;
+    const unsigned first = state->first, last = state->last;
     unsigned long counts[257] = {0};
     for (unsigned i = 0; i < ARRAY_SIZE(n_values); ++i) {
         const uint n = n_values[i], high = n / 2 < MAX_R ? n / 2 : MAX_R;
@@ -146,23 +160,13 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
 int main(int argc, char** argv) {
     tune_state state = {0};
     state.current = binomial_current();
-    const lmmp_tune_param_value parameters[] = {
-        {.name = "BINOMIAL_DIV_K_THRESHOLD",
-         .default_value = (double)BINOMIAL_DIV_K_THRESHOLD,
-         .current_value = (double)state.current.div_k,
-         .is_double = false},
-        {.name = "BINOMIAL_RN_BASECASE_THRESHOLD",
-         .default_value = (double)BINOMIAL_RN_BASECASE_THRESHOLD,
-         .current_value = (double)state.current.rn_threshold,
-         .is_double = false},
-    };
     const lmmp_tune_run_spec spec = {
         .program = "tune_numth_binomial_div",
         .binding_mode = "runtime-branch",
         .consumer = "binomial div versus factor dispatch",
-        .params = parameters,
-        .param_count = 2,
-        .candidates = "36..128 step 1",
+        .params = state.parameters,
+        .param_count = ARRAY_SIZE(state.parameters),
+        .candidates = state.candidates,
         .inputs = "11 n values x up to 14 r levels",
         .total_points = ARRAY_SIZE(n_values) * ARRAY_SIZE(k_levels),
     };
@@ -177,6 +181,7 @@ int main(int argc, char** argv) {
         .configure_options = configure_options,
         .option_fn = binomial_option,
         .option_context = &state.current,
+        .prepare_metadata = prepare_metadata,
         .run = run_tuning,
     };
     return lmmp_tune_main(argc, argv, &app, &state);

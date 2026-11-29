@@ -34,6 +34,7 @@ typedef struct {
     double default_value;
     double current_value;
     bool is_double;
+    bool fixed;
 } lmmp_tune_param_value;
 
 /** @brief 一次 tune 运行的固定元数据；运行头、进度和最终结果共用。 */
@@ -46,6 +47,7 @@ typedef struct {
     const char* candidates;
     const char* inputs;
     unsigned total_points;
+    const char* limitation;
 } lmmp_tune_run_spec;
 
 /** @brief 终端进度状态；由公共层维护，程序只需在完成一个测量点时前进一步。 */
@@ -108,6 +110,7 @@ typedef struct {
     const char* reason;
     unsigned stable_points;
     unsigned total_points;
+    const char* quality_scope;
 } lmmp_tune_result_text;
 
 /** @brief 打印运行头，打开 --verbose 指定的文件并启动进度。返回 false 表示文件打不开。 */
@@ -151,6 +154,18 @@ lmmp_tune_result_1d lmmp_tune_compute_result_1d(const char* name,
                                                 int current,
                                                 unsigned stable_points,
                                                 unsigned total_points);
+
+/** @brief 从累计评分计算一维推荐值，平坦区间采用与平均评分同单位的绝对容差。 */
+lmmp_tune_result_1d lmmp_tune_compute_result_1d_absolute(const char* name,
+                                                       const double* scores,
+                                                       const unsigned long* counts,
+                                                       int candidate_min,
+                                                       int candidate_max,
+                                                       int current,
+                                                       unsigned stable_points,
+                                                       unsigned total_points,
+                                                       double tolerance,
+                                                       const char* flat_metric);
 
 /** @brief 从二维累计评分计算联合推荐值和两条轴切片；不打印任何内容。 */
 lmmp_tune_result_pair lmmp_tune_compute_result_pair(const char* name_x,

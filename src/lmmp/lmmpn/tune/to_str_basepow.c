@@ -83,7 +83,7 @@ typedef struct {
 static int select_floor(void) {
     const mp_size_t need = TO_STR_DIVIDE_THRESHOLD > 1 ? TO_STR_DIVIDE_THRESHOLD - 1 : 1;
     int floor = CANDIDATE_MIN;
-    while (floor < (int)need && floor + CANDIDATE_STEP <= CANDIDATE_LAST) floor += CANDIDATE_STEP;
+    while (floor <= CANDIDATE_LAST && (mp_size_t)floor < need) floor += CANDIDATE_STEP;
     return floor;
 }
 
@@ -208,14 +208,15 @@ static void finish_tuning(const tune_state* state, const lmmp_tune_options* opti
     lmmp_tune_verbosef(options, "summary uncached_stable=%u cached_stable=%u\n", state->stable[SHAPE_UNCACHED],
                        state->stable[SHAPE_CACHED]);
     lmmp_tune_progress_finish(progress);
+    const int floor = select_floor();
     const lmmp_tune_result_1d uncached =
         lmmp_tune_compute_result_1d_step("TO_STR_BASEPOW_THRESHOLD", state->scores[SHAPE_UNCACHED],
-                                         state->counts[SHAPE_UNCACHED], CANDIDATE_MIN, CANDIDATE_LAST,
+                                         state->counts[SHAPE_UNCACHED], floor, CANDIDATE_LAST,
                                          CANDIDATE_STEP, (int)state->saved_threshold, state->stable[SHAPE_UNCACHED],
                                          POINT_COUNT);
     const lmmp_tune_result_1d cached =
         lmmp_tune_compute_result_1d_step("TO_STR_BASEPOW_THRESHOLD", state->scores[SHAPE_CACHED],
-                                         state->counts[SHAPE_CACHED], CANDIDATE_MIN, CANDIDATE_LAST,
+                                         state->counts[SHAPE_CACHED], floor, CANDIDATE_LAST,
                                          CANDIDATE_STEP, (int)state->saved_threshold, state->stable[SHAPE_CACHED],
                                          POINT_COUNT);
     if (!uncached.available) {
@@ -223,16 +224,10 @@ static void finish_tuning(const tune_state* state, const lmmp_tune_options* opti
         lmmp_tune_print_result_text(&result);
         return;
     }
-    int primary = (int)uncached.recommended;
-    const int floor = select_floor();
-    for (int candidate = floor; candidate <= CANDIDATE_LAST; candidate += CANDIDATE_STEP) {
-        if (state->counts[SHAPE_UNCACHED][candidate] != 0 &&
-            state->scores[SHAPE_UNCACHED][candidate] / (double)state->counts[SHAPE_UNCACHED][candidate] <
-                state->scores[SHAPE_UNCACHED][primary] / (double)state->counts[SHAPE_UNCACHED][primary])
-            primary = candidate;
-    }
+    const int primary = (int)uncached.recommended;
     char uncached_line[160], cached_line[160], canonical[96];
-    snprintf(uncached_line, sizeof(uncached_line), "uncached     %d flat floor=%d", primary, floor);
+    snprintf(uncached_line, sizeof(uncached_line), "uncached     %d flat %.0f..%.0f (floor=%d)", primary,
+             uncached.flat_low, uncached.flat_high, floor);
     if (cached.available)
         snprintf(cached_line, sizeof(cached_line), "cached       %.0f", cached.recommended);
     else

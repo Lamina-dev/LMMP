@@ -37,16 +37,18 @@ above it. The threshold is read only at the root of the deployed ladder.
 Forced paths: low calls the toom8h kernel; high calls the FFT kernel.
 Equivalence: FFT recursion is keyed by MUL_FFT_MODF_THRESHOLD and toom8h recursion
 uses its own thresholds, so all candidates share the same measured subpaths.
-Scoring: mean selected-path time over stable balanced inputs.
+Scoring: mean selected-path time over stable balanced inputs at or above
+MUL_TOOM8H_THRESHOLD.
 Oracle: toom8h and FFT products must match limb for limb.
 */
 enum {
-    MIN_N = 512,
+    MIN_N = MUL_TOOM8H_THRESHOLD,
     MAX_N = 5400,
     STEP_N = 8,
     CANDIDATE_MIN = MIN_N,
     CANDIDATE_MAX = MAX_N,
     CANDIDATE_STEP = 1,
+    LAST_N = MIN_N + (MAX_N - MIN_N) / STEP_N * STEP_N,
     POINT_COUNT = (MAX_N - MIN_N) / STEP_N + 1
 };
 
@@ -113,11 +115,11 @@ static int prepare_tuning(void* opaque) {
     state->simple = (lmmp_tune_simple_1d){
         .parameter = "MUL_FFT_THRESHOLD",
         .min_n = MIN_N,
-        .max_n = MAX_N,
+        .max_n = LAST_N,
         .step_n = STEP_N,
         .candidate_min = CANDIDATE_MIN,
         .candidate_max = CANDIDATE_MAX,
-        .candidate_step = 1,
+        .candidate_step = CANDIDATE_STEP,
         .current = (int)state->saved_threshold,
         .point_count = POINT_COUNT,
         .measure_point = measure_point,
@@ -176,6 +178,9 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
 
 int main(int argc, char** argv) {
     tune_state state = {0};
+    char candidates[64], inputs[64];
+    snprintf(candidates, sizeof(candidates), "%d..%d step %d", CANDIDATE_MIN, CANDIDATE_MAX, CANDIDATE_STEP);
+    snprintf(inputs, sizeof(inputs), "balanced n=%d..%d step %d", MIN_N, LAST_N, STEP_N);
     const lmmp_tune_param_value parameter = {
         .name = "MUL_FFT_THRESHOLD",
         .default_value = (double)MUL_FFT_THRESHOLD,
@@ -188,8 +193,8 @@ int main(int argc, char** argv) {
         .consumer = "balanced multiplication root dispatch; toom8h versus FFT",
         .params = &parameter,
         .param_count = 1,
-        .candidates = "512..5400 step 1",
-        .inputs = "balanced n=512..5400 step 8",
+        .candidates = candidates,
+        .inputs = inputs,
         .total_points = POINT_COUNT,
     };
     static const char* const extra_info[] = {

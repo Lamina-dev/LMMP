@@ -25,10 +25,13 @@
 #include <stdlib.h>
 
 static void print_info_param_(const lmmp_tune_param_value* param) {
+    const char* role = param->fixed ? " role=fixed" : "";
     if (param->is_double)
-        printf("parameter=%s default=%.10g current=%.10g\n", param->name, param->default_value, param->current_value);
+        printf("parameter=%s default=%.10g current=%.10g%s\n", param->name, param->default_value, param->current_value,
+               role);
     else
-        printf("parameter=%s default=%.0f current=%.0f\n", param->name, param->default_value, param->current_value);
+        printf("parameter=%s default=%.0f current=%.0f%s\n", param->name, param->default_value, param->current_value,
+               role);
 }
 
 static void print_info_(const lmmp_tune_run_spec* spec, const lmmp_tune_app* app) {
@@ -38,6 +41,7 @@ static void print_info_(const lmmp_tune_run_spec* spec, const lmmp_tune_app* app
     for (unsigned i = 0; i < spec->param_count; ++i) print_info_param_(&spec->params[i]);
     if (spec->candidates != NULL) printf("candidate_range=%s\n", spec->candidates);
     if (spec->inputs != NULL) printf("input_range=%s\n", spec->inputs);
+    if (spec->limitation != NULL) printf("limitation=%s\n", spec->limitation);
     printf("input_points=%u\n", spec->total_points);
     for (unsigned i = 0; i < app->extra_info_count; ++i) puts(app->extra_info[i]);
     lmmp_tune_print_env();
@@ -46,6 +50,7 @@ static void print_info_(const lmmp_tune_run_spec* spec, const lmmp_tune_app* app
 static void print_current_(const lmmp_tune_run_spec* spec) {
     for (unsigned i = 0; i < spec->param_count; ++i) {
         const lmmp_tune_param_value* param = &spec->params[i];
+        if (param->fixed) continue;
         if (param->is_double)
             lmmp_tune_print_current_double(param->name, param->default_value, param->current_value);
         else
@@ -79,6 +84,7 @@ int lmmp_tune_main(int argc, char** argv, const lmmp_tune_app* app, void* contex
 
     lmmp_set_abort_fn(lmmp_tune_abort);
     lmmp_global_init();
+    if (app->prepare_metadata != NULL) app->prepare_metadata(context);
     if (options.action == LMMP_TUNE_INFO) {
         print_info_(app->spec, app);
         lmmp_global_deinit();
