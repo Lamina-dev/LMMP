@@ -115,10 +115,13 @@ typedef struct {
 static product_tune_pick product_tune_pick_result(const product_tune_scores* result,
                                                   int max_threshold,
                                                   mp_size_t current) {
-    product_tune_pick pick = {.best = (int)current, .flat_low = (int)current, .flat_high = (int)current};
+    product_tune_pick pick = {.best = (int)current};
     for (int t = PRODUCT_TUNE_MIN; t <= max_threshold; ++t) {
         if (result->scores[t] < result->scores[pick.best]) pick.best = t;
     }
+    /* flat 区间必须从最优点向两侧扩展，不能从 current 起步。 */
+    pick.flat_low = pick.best;
+    pick.flat_high = pick.best;
     pick.mean_ratio = result->scores[pick.best] / (double)result->stable;
     const double limit = pick.mean_ratio * 1.01;
     while (pick.flat_low > PRODUCT_TUNE_MIN && result->scores[pick.flat_low - 1] <= limit) --pick.flat_low;
