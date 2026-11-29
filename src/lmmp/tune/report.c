@@ -206,14 +206,18 @@ void lmmp_tune_progress_finish(lmmp_tune_progress* progress) {
     progress->finished = true;
 }
 
-lmmp_tune_result_1d lmmp_tune_compute_result_1d(const char* name,
-                                                const double* scores,
-                                                const unsigned long* counts,
-                                                int candidate_min,
-                                                int candidate_max,
-                                                int current,
-                                                unsigned stable_points,
-                                                unsigned total_points) {
+lmmp_tune_result_1d lmmp_tune_compute_result_1d_step(const char* name,
+                                                     const double* scores,
+                                                     const unsigned long* counts,
+                                                     int candidate_min,
+                                                     int candidate_max,
+                                                     int candidate_step,
+                                                     int current,
+                                                     unsigned stable_points,
+                                                     unsigned total_points) {
+    if (candidate_step <= 0) candidate_step = 1;
+    int last = candidate_min;
+    while (last + candidate_step <= candidate_max) last += candidate_step;
     lmmp_tune_result_1d result = {.name = name,
                                   .current = (double)current,
                                   .is_double = false,
@@ -222,9 +226,8 @@ lmmp_tune_result_1d lmmp_tune_compute_result_1d(const char* name,
                                   .flat_metric = "average time <= best * 1.01"};
     int best = candidate_min;
     bool found = false;
-    for (int candidate = candidate_min; candidate <= candidate_max; ++candidate) {
-        if (counts[candidate] == 0)
-            continue;
+    for (int candidate = candidate_min; candidate <= last; candidate += candidate_step) {
+        if (counts[candidate] == 0) continue;
         if (!found || scores[candidate] / (double)counts[candidate] < scores[best] / (double)counts[best]) {
             best = candidate;
             found = true;
@@ -241,14 +244,34 @@ lmmp_tune_result_1d lmmp_tune_compute_result_1d(const char* name,
     result.flat_high = (double)best;
     const double best_avg = scores[best] / (double)counts[best];
     const double limit = best_avg * 1.01;
-    while ((int)result.flat_low > candidate_min && counts[(int)result.flat_low - 1] != 0 &&
-           scores[(int)result.flat_low - 1] / (double)counts[(int)result.flat_low - 1] <= limit)
-        result.flat_low -= 1;
-    while ((int)result.flat_high < candidate_max && counts[(int)result.flat_high + 1] != 0 &&
-           scores[(int)result.flat_high + 1] / (double)counts[(int)result.flat_high + 1] <= limit)
-        result.flat_high += 1;
-    result.at_boundary = best == candidate_min || best == candidate_max;
+    int low = best;
+    int high = best;
+    while (low - candidate_step >= candidate_min) {
+        const int candidate = low - candidate_step;
+        if (counts[candidate] == 0 || scores[candidate] / (double)counts[candidate] > limit) break;
+        low = candidate;
+    }
+    while (high + candidate_step <= last) {
+        const int candidate = high + candidate_step;
+        if (counts[candidate] == 0 || scores[candidate] / (double)counts[candidate] > limit) break;
+        high = candidate;
+    }
+    result.flat_low = (double)low;
+    result.flat_high = (double)high;
+    result.at_boundary = best == candidate_min || best == last;
     return result;
+}
+
+lmmp_tune_result_1d lmmp_tune_compute_result_1d(const char* name,
+                                                const double* scores,
+                                                const unsigned long* counts,
+                                                int candidate_min,
+                                                int candidate_max,
+                                                int current,
+                                                unsigned stable_points,
+                                                unsigned total_points) {
+    return lmmp_tune_compute_result_1d_step(name, scores, counts, candidate_min, candidate_max, 1, current,
+                                            stable_points, total_points);
 }
 
 static double pair_score_(const double* scores, const unsigned long* counts, unsigned y_count, unsigned x, unsigned y) {
@@ -398,4 +421,19 @@ void lmmp_tune_print_result_pair(const lmmp_tune_result_pair* result) {
     printf(", ");
     print_value_(result->y_is_double, result->recommended_y);
     printf(")\n");
+}
+
+void lmmp_tune_print_result_text(const lmmp_tune_result_text* result) {
+    printf("%s\nRESULT\n", separator);
+    if (!result->available) {
+        printf("no recommendation\nreason       %s\n", result->reason != NULL ? result->reason : "unavailable");
+        return;
+    }
+    for (unsigned i = 0; i < result->detail_count; ++i) printf("%s\n", result->details[i]);
+    printf("quality      %u/%u stable\n", result->stable_points, result->total_points);
+    printf("%s\n", result->canonical);
+}
+
+void lmmp_tune_progress_sync_total(lmmp_tune_progress* progress) {
+    if (progress->done != 0) progress->total = progress->done;
 }

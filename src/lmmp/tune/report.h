@@ -99,6 +99,17 @@ typedef struct {
     const char* reason;
 } lmmp_tune_result_pair;
 
+/** @brief 多维、多组或多阶段 tune 的文本结果；用于无法归约成一维/二维结果的情况。 */
+typedef struct {
+    const char* const* details;
+    unsigned detail_count;
+    const char* canonical;
+    bool available;
+    const char* reason;
+    unsigned stable_points;
+    unsigned total_points;
+} lmmp_tune_result_text;
+
 /** @brief 打印运行头，打开 --verbose 指定的文件并启动进度。返回 false 表示文件打不开。 */
 bool lmmp_tune_run_begin(lmmp_tune_options* options, const lmmp_tune_run_spec* spec, lmmp_tune_progress* progress);
 
@@ -116,6 +127,20 @@ void lmmp_tune_progress_step(lmmp_tune_progress* progress, const char* detail_fo
 
 /** @brief 结束当前进度阶段；重复调用无副作用。 */
 void lmmp_tune_progress_finish(lmmp_tune_progress* progress);
+
+/** @brief 把已完成点数设为进度总数；用于循环含跳点时先同步再结束。 */
+void lmmp_tune_progress_sync_total(lmmp_tune_progress* progress);
+
+/** @brief 从累计评分计算稀疏步长的一维推荐值和平坦带；不打印任何内容。 */
+lmmp_tune_result_1d lmmp_tune_compute_result_1d_step(const char* name,
+                                                     const double* scores,
+                                                     const unsigned long* counts,
+                                                     int candidate_min,
+                                                     int candidate_max,
+                                                     int candidate_step,
+                                                     int current,
+                                                     unsigned stable_points,
+                                                     unsigned total_points);
 
 /** @brief 从累计评分计算一维推荐值和平坦带；不打印任何内容。 */
 lmmp_tune_result_1d lmmp_tune_compute_result_1d(const char* name,
@@ -148,5 +173,8 @@ void lmmp_tune_print_result_1d(const lmmp_tune_result_1d* result);
 
 /** @brief 打印二维最终结果；固定推荐行始终写 stdout。 */
 void lmmp_tune_print_result_pair(const lmmp_tune_result_pair* result);
+
+/** @brief 打印文本结果；canonical 必须是最后一行，且只能包含推荐值本身。 */
+void lmmp_tune_print_result_text(const lmmp_tune_result_text* result);
 
 #endif

@@ -181,6 +181,17 @@ void lmmp_tune_score_point(double* scores,
                            double low_us,
                            double high_us);
 
+/** @brief 同 lmmp_tune_score_point，但候选按 candidate_step 稀疏排列。 */
+void lmmp_tune_score_point_step(double* scores,
+                                unsigned long* counts,
+                                int candidate_min,
+                                int candidate_max,
+                                int candidate_step,
+                                mp_size_t n,
+                                mp_size_t sub_n,
+                                double low_us,
+                                double high_us);
+
 /** @brief 汇总候选评分，向标准输出打印逐候选 badness、推荐值与 ±1% 平坦区间；无测量点时不推荐。 */
 void lmmp_tune_recommend(const char* name,
                          const double* scores,

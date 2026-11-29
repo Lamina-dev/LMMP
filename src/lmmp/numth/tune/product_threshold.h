@@ -24,6 +24,7 @@
 #define LMMP_NUMTH_TUNE_PRODUCT_THRESHOLD_H
 
 #include "tune/common.h"
+#include "tune/report.h"
 
 enum { PRODUCT_TUNE_MIN = 4, PRODUCT_TUNE_MAX = 161 };
 
@@ -83,9 +84,11 @@ static bool measure_product_input(const product_tune_pair* pair,
                 return false;
             }
             double measured_ratio = us / base_us;
-            printf("%s,%llu,%llu,%d,%d,%d,%.6f,%.6f,%.6f,%.4f,%.4f,%u,%d\n", input->shape, (unsigned long long)input->n,
-                   (unsigned long long)input->rn, first, last, same_path, base_us, us, measured_ratio, base_mad, mad,
-                   retries, stable);
+            lmmp_tune_verbosef(options,
+                               "point shape=%s n=%llu rn=%llu first=%d last=%d same_path=%d base_us=%.6f "
+                               "candidate_us=%.6f ratio=%.6f base_mad=%.4f candidate_mad=%.4f retries=%u stable=%d\n",
+                               input->shape, (unsigned long long)input->n, (unsigned long long)input->rn, first,
+                               last, same_path, base_us, us, measured_ratio, base_mad, mad, retries, stable);
             if (!same_path) {
                 ratio = measured_ratio;
                 row_stable &= stable;
@@ -102,28 +105,42 @@ static bool measure_product_input(const product_tune_pair* pair,
     return true;
 }
 
-static void print_product_scores(const char* name,
+typedef struct {
+    int best;
+    int flat_low;
+    int flat_high;
+    double mean_ratio;
+} product_tune_pick;
+
+static product_tune_pick product_tune_pick_result(const product_tune_scores* result,
+                                                  int max_threshold,
+                                                  mp_size_t current) {
+    product_tune_pick pick = {.best = (int)current, .flat_low = (int)current, .flat_high = (int)current};
+    for (int t = PRODUCT_TUNE_MIN; t <= max_threshold; ++t) {
+        if (result->scores[t] < result->scores[pick.best]) pick.best = t;
+    }
+    pick.mean_ratio = result->scores[pick.best] / (double)result->stable;
+    const double limit = pick.mean_ratio * 1.01;
+    while (pick.flat_low > PRODUCT_TUNE_MIN && result->scores[pick.flat_low - 1] <= limit) --pick.flat_low;
+    while (pick.flat_high < max_threshold && result->scores[pick.flat_high + 1] <= limit) ++pick.flat_high;
+    return pick;
+}
+
+static void trace_product_scores(const lmmp_tune_options* options,
+                                 const char* name,
                                  const char* shape,
                                  const product_tune_scores* result,
-                                 int max_threshold,
-                                 mp_size_t current) {
-    printf("# shape=%s stable_inputs=%u unstable_inputs=%u\n", shape, result->stable, result->unstable);
+                                 int max_threshold) {
     if (result->stable == 0) {
-        puts("# no stable inputs; recommendation withheld");
+        lmmp_tune_verbosef(options, "shape=%s no stable inputs\n", shape);
         return;
     }
-    int best = (int)current;
-    for (int t = PRODUCT_TUNE_MIN; t <= max_threshold; ++t) {
-        printf("# candidate=%d mean_ratio=%.6f\n", t, result->scores[t] / result->stable);
-        if (result->scores[t] < result->scores[best])
-            best = t;
-    }
-    double limit = result->scores[best] * 1.01;
-    int low = best, high = best;
-    while (low > PRODUCT_TUNE_MIN && result->scores[low - 1] <= limit) --low;
-    while (high < max_threshold && result->scores[high + 1] <= limit) ++high;
-    printf("# flat_within_1pct=%d..%d\n", low, high);
-    printf("recommended %s = %d\n", name, best);
+    for (int t = PRODUCT_TUNE_MIN; t <= max_threshold; ++t)
+        lmmp_tune_verbosef(options, "shape=%s candidate=%d mean_ratio=%.6f\n", shape, t,
+                           result->scores[t] / (double)result->stable);
+    lmmp_tune_verbosef(options, "shape=%s stable_inputs=%u unstable_inputs=%u\n", shape, result->stable,
+                       result->unstable);
+    (void)name;
 }
 
 #endif

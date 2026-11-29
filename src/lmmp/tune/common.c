@@ -367,6 +367,26 @@ void lmmp_tune_print_current(const char* name, unsigned long long default_value,
     printf("%s default=%llu current=%llu\n", name, default_value, current_value);
 }
 
+void lmmp_tune_score_point_step(double* scores,
+                                unsigned long* counts,
+                                int candidate_min,
+                                int candidate_max,
+                                int candidate_step,
+                                mp_size_t n,
+                                mp_size_t sub_n,
+                                double low_us,
+                                double high_us) {
+    if (candidate_step <= 0) candidate_step = 1;
+    for (int candidate = candidate_min; candidate <= candidate_max; candidate += candidate_step) {
+        if ((mp_size_t)candidate <= sub_n)
+            /* 该候选会让高路的递归子问题改走分治，与本行高路测量路径不同，
+               复用会低估其成本；此类候选须由调用方按部署路径另行实测。 */
+            continue;
+        scores[candidate] += n >= (mp_size_t)candidate ? high_us : low_us;
+        ++counts[candidate];
+    }
+}
+
 void lmmp_tune_score_point(double* scores,
                            unsigned long* counts,
                            int candidate_min,
@@ -375,14 +395,7 @@ void lmmp_tune_score_point(double* scores,
                            mp_size_t sub_n,
                            double low_us,
                            double high_us) {
-    for (int candidate = candidate_min; candidate <= candidate_max; ++candidate) {
-        if ((mp_size_t)candidate <= sub_n)
-            /* 该候选会让高路的递归子问题改走分治，与本行高路测量路径不同，
-               复用会低估其成本；此类候选须由调用方按部署路径另行实测。 */
-            continue;
-        scores[candidate] += n >= (mp_size_t)candidate ? high_us : low_us;
-        ++counts[candidate];
-    }
+    lmmp_tune_score_point_step(scores, counts, candidate_min, candidate_max, 1, n, sub_n, low_us, high_us);
 }
 
 void lmmp_tune_recommend(const char* name,
