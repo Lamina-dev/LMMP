@@ -66,12 +66,8 @@ void lmmp_divexact_by15_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
  * @warning na>0，eqsep(dst,numa)，d 为奇数，d*[dinv_hi|dinv] == 1 (mod B^2)
  * @note 计算 [numa,na]*d^(-1) mod B^na。精确整除时得到商，也可用于 Toom 的补码中间值。
  */
-void lmmp_divexact_residue_odd_1_(mp_ptr dst,
-                                  mp_srcptr numa,
-                                  mp_size_t na,
-                                  mp_limb_t d,
-                                  mp_limb_t dinv,
-                                  mp_limb_t dinv_hi);
+void lmmp_divexact_residue_odd_1_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_limb_t d,
+                                  mp_limb_t dinv, mp_limb_t dinv_hi);
 
 /**
  * @brief 将 [numa,na] 逻辑右移 shr 位，再用奇除数的预计算逆元求商，写入 [dst,na]。
@@ -86,30 +82,18 @@ void lmmp_divexact_residue_odd_1_(mp_ptr dst,
  * @note 用于 Toom 的补码中间值时，调用方按低 na*LIMB_BITS-shr 位做符号扩展。shr==0 时调用方应直接使用
  * lmmp_divexact_residue_odd_1_。
  */
-void lmmp_divexact_residue_1_(mp_ptr dst,
-                              mp_srcptr numa,
-                              mp_size_t na,
-                              mp_limb_t d,
-                              mp_limb_t dinv,
-                              mp_limb_t dinv_hi,
-                              unsigned shr);
+void lmmp_divexact_residue_1_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_limb_t d,
+                              mp_limb_t dinv, mp_limb_t dinv_hi, unsigned shr);
 
-static inline mp_limb_t lmmp_divexact_pair_product_(mp_limb_t s0,
-                                                    mp_limb_t s1,
-                                                    mp_limb_t dinv,
-                                                    mp_limb_t dinv_hi,
-                                                    mp_ptr q0) {
+static inline mp_limb_t
+lmmp_divexact_pair_product_(mp_limb_t s0, mp_limb_t s1, mp_limb_t dinv, mp_limb_t dinv_hi, mp_ptr q0) {
     mp_limb_t q1;
     _umul64to128_(s0, dinv, q0, &q1);
     return q1 + s0 * dinv_hi + s1 * dinv;
 }
 
-static inline mp_limb_t lmmp_divexact_pair_correct_(mp_ptr dst,
-                                                    mp_limb_t q0,
-                                                    mp_limb_t q1,
-                                                    mp_limb_t c,
-                                                    mp_limb_t dinv,
-                                                    mp_limb_t dinv_hi) {
+static inline mp_limb_t
+lmmp_divexact_pair_correct_(mp_ptr dst, mp_limb_t q0, mp_limb_t q1, mp_limb_t c, mp_limb_t dinv, mp_limb_t dinv_hi) {
     mp_limb_t clo, chi;
     /* 从未修正的商减去 c*d^(-1) mod B^2。 */
     _umul64to128_(c, dinv, &clo, &chi);
