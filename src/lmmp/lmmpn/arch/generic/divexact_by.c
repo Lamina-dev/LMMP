@@ -20,62 +20,71 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmpn/divexact.h"
+#include "impl/divexact.h"
 
-
-#define MODLIMB_INVERSE_3 ((mp_limb_t)0xAAAAAAAAAAAAAAAB)
+/* 表项为 c*3^(-1) mod B^2，索引是未约减的进位加 4，范围为 0 到 6。 */
+static const struct {
+    mp_limb_t lo, hi;
+    unsigned carry;
+} divexact_3_correction[7] = {
+    {0x5555555555555556, 0x5555555555555555, 2}, {0, 0, 0}, {BINVERT_3, BINVERT_3_HI, 1},
+    {0x5555555555555556, 0x5555555555555555, 2}, {0, 0, 0}, {BINVERT_3, BINVERT_3_HI, 1},
+    {0x5555555555555556, 0x5555555555555555, 2},
+};
 
 void lmmp_divexact_by3_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
-    mp_limb_t c = 0;
-    mp_limb_t l, q, s;
-    mp_size_t i = 0;
-    do {
-        s = numa[i];
-        l = s - c;
-        c = l > s;
-        q = l * MODLIMB_INVERSE_3;
-        dst[i] = q;
-        l = q + q;
-        c += l < q;
-        l += q;
-        c += l < q;
-    } while (++i < na);
+    unsigned index = 4;
+    for (; na >= 2; numa += 2, dst += 2, na -= 2) {
+        mp_limb_t s0 = numa[0], s1 = numa[1];
+        mp_limb_t lo0, hi0, lo1, hi1;
+        _umul64to128_(s0, BINVERT_3, &lo0, &hi0);
+        _umul64to128_(s1, BINVERT_3, &lo1, &hi1);
+
+        mp_limb_t clo = divexact_3_correction[index].lo;
+        mp_limb_t chi = divexact_3_correction[index].hi;
+        mp_limb_t q1 = hi0 + s0 * BINVERT_3_HI + lo1;
+        dst[0] = lo0 - clo;
+        dst[1] = q1 - chi - (lo0 < clo);
+
+        /* B == 1 (mod 3)，进位是 c-s0-s1 模 3。 */
+        mp_limb_t t0 = hi0 >> 1, t1 = hi1 >> 1;
+        unsigned r0 = (unsigned)(s0 - 3 * t0);
+        unsigned r1 = (unsigned)(s1 - 3 * t1);
+        index = divexact_3_correction[index].carry + 4 - r0 - r1;
+    }
+    if (na != 0)
+        dst[0] = numa[0] * BINVERT_3 - divexact_3_correction[index].lo;
 }
 
-#define MODLIMB_INVERSE_9 ((mp_limb_t)0x8E38E38E38E38E39)
+static inline void divexact_by_odd_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv, mp_limb_t dinv_hi) {
+    mp_limb_t c = 0;
+    for (; na >= 2; numa += 2, dst += 2, na -= 2) {
+        mp_limb_t q0, s1 = numa[1];
+        mp_limb_t q1 = lmmp_divexact_pair_product_(numa[0], s1, dinv, dinv_hi, &q0);
+        mp_limb_t c0 = lmmp_divexact_pair_carry_(q1, s1, d);
+        lmmp_divexact_pair_correct_(dst, q0, q1, c, dinv, dinv_hi);
+
+        /* 在未修正的商得到的进位上加 c/B^2 mod d，消除商修正到下一组进位的依赖。
+           B^(-2) 分别同余于 -2（模 9）和 1（模 15）。 */
+        if (d == 9) {
+            unsigned t = (unsigned)(c0 + 18 - 2 * c);
+            /* 8 == -1 (mod 9)，拆开后 r 在 -3 到 7 之间。 */
+            int r = (int)(t & 7) - (int)(t >> 3);
+            c = (mp_limb_t)(r + (r < 0 ? 9 : 0));
+        } else {
+            c += c0;
+            if (c >= 15)
+                c -= 15;
+        }
+    }
+    if (na != 0)
+        dst[0] = (numa[0] - c) * dinv;
+}
 
 void lmmp_divexact_by9_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
-    mp_limb_t c = 0;
-    mp_limb_t l, q, s, t, carry;
-    mp_size_t i = 0;
-    do {
-        s = numa[i];
-        l = s - c;
-        c = l > s;
-        q = l * MODLIMB_INVERSE_9;
-        dst[i] = q;
-        // carry from 9*q = (q<<3) + q
-        t = q << 3;
-        carry = (q >> (LIMB_BITS - 3)) + ((t + q) < t);
-        c += carry;
-    } while (++i < na);
+    divexact_by_odd_(dst, numa, na, 9, BINVERT_9, BINVERT_9_HI);
 }
 
-#define MODLIMB_INVERSE_15 ((mp_limb_t)0xEEEEEEEEEEEEEEEF)
-
 void lmmp_divexact_by15_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
-    mp_limb_t c = 0;
-    mp_limb_t l, q, s, t, carry;
-    mp_size_t i = 0;
-    do {
-        s = numa[i];
-        l = s - c;
-        c = l > s;
-        q = l * MODLIMB_INVERSE_15;
-        dst[i] = q;
-        // carry from 15*q = (q<<4) - q
-        t = q << 4;
-        carry = (q >> (LIMB_BITS - 4)) - (t < q);
-        c += carry;
-    } while (++i < na);
+    divexact_by_odd_(dst, numa, na, 15, BINVERT_15, BINVERT_15_HI);
 }
