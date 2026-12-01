@@ -237,10 +237,44 @@ TEST_CASE("numth/divexact", divexact_unbalanced_preinv) {
     }
 }
 
+TEST_CASE("numth/divexact", divexact_unbalanced_mersenne_wrap) {
+    const mp_size_t lengths[] = {102, 640};
+    const mp_limb_t sent = 0x5a5af00dcafebeefull;
+    for (size_t i = 0; i < ARRAY_SIZE(lengths); ++i) {
+        mp_size_t dn = lengths[i];
+        mp_size_t qn = 3 * dn - 1;
+        mp_size_t nn = dn + qn - 1;
+        mp_ptr d = alloc_limbs(dn);
+        mp_ptr q = alloc_limbs(qn);
+        mp_ptr np = alloc_limbs(nn);
+        mp_ptr dst = alloc_limbs(qn + 1);
+
+        /* 前两个商块都长 dn limb 且全 1，故乘积高段为 B^dn-2。 */
+        memset(d, 0xff, dn * sizeof(*d));
+        memset(q, 0xff, (qn - 1) * sizeof(*q));
+        q[qn - 1] = 0;
+        lmmp_mul_(np, q, qn - 1, d, dn);
+
+        dst[qn] = sent;
+        lmmp_divexact_(dst, np, nn, d, dn);
+        TEST_CHECK_EQ(memcmp(dst, q, qn * sizeof(*q)), 0);
+        TEST_CHECK_EQ(dst[qn], sent);
+
+        lmmp_mul_(np, q, qn - 1, d, dn);
+        const mp_limb_t next = np[qn];
+        lmmp_divexact_(np, np, nn, d, dn);
+        TEST_CHECK_EQ(memcmp(np, q, qn * sizeof(*q)), 0);
+        TEST_CHECK_EQ(np[qn], next);
+
+        lmmp_free(dst); lmmp_free(np); lmmp_free(q); lmmp_free(d);
+    }
+}
+
 void test_divexact(void) {
     TEST_RUN("numth/divexact", divexact_1);
     TEST_RUN("numth/divexact", divexact_2);
     TEST_RUN("numth/divexact", divexact_basecase_divide_cross);
     TEST_RUN("numth/divexact", divexact_near_equal);
     TEST_RUN("numth/divexact", divexact_unbalanced_preinv);
+    TEST_RUN("numth/divexact", divexact_unbalanced_mersenne_wrap);
 }
