@@ -432,7 +432,7 @@ void lmmp_divexact_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_srcptr restrict d
             lmmp_copy(tp, np, nn);
             lmmp_divexact_basecase_(dst, tp, nn, dp, dn);
             TEMP_FREE;
-        } else if ((qn == dn || qn - 1 == dn) && dn <= DIVEXACT_BIDIRECTIONAL_MAX_DN) {
+        } else if ((qn == dn || qn - 1 == dn) && dn <= DIVEXACT_BIDIRECTIONAL_THRESHOLD) {
             lmmp_divexact_bidirectional_(dst, np, nn, dp, dn);
         } else if (qn <= dn) {
             TEMP_DECL;
