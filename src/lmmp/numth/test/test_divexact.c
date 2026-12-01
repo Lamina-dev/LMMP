@@ -23,6 +23,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "cases.h"
+#include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
 #include <string.h>
@@ -116,6 +117,38 @@ TEST_CASE("numth/divexact", divexact_2) {
 
             lmmp_free(q); lmmp_free(d); lmmp_free(np); lmmp_free(dst); lmmp_free(dinv);
         }
+    }
+}
+
+TEST_CASE("numth/divexact", divexact_divide_mersenne) {
+    const mp_size_t threshold = LMMP_MAX(3, DIVEXACT_DIVIDE_MODM_THRESHOLD);
+    const mp_size_t sizes[] = {threshold - 1, threshold, threshold + 1, 4096, 4097};
+    const mp_limb_t canary = UINT64_C(0x5a5af00dcafebeef);
+    for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {
+        const mp_size_t qn = sizes[i], dn = qn + 1, nn = dn + qn - 1;
+        mp_ptr dp = alloc_limbs(dn), qp = alloc_limbs(qn);
+        mp_ptr np = alloc_limbs(nn + 1), dst = alloc_limbs(qn + 1);
+        memset(dp, 0xff, qn * sizeof(*dp));
+        dp[qn] = 1;
+        lmmp_zero(qp, qn);
+        qp[qn - 1] = 1;
+
+        // m == qn 时梅森余数为零，qp[0] 决定是否恢复低段进位。
+        for (mp_limb_t low = 0; low <= 1; ++low) {
+            qp[0] = low;
+            lmmp_mul_(np, dp, dn, qp, qn);
+            TEST_CHECK_EQ(np[nn], 0u);
+            dst[qn] = canary;
+            lmmp_divexact_divide_(dst, np, nn, dp, dn);
+            TEST_CHECK_EQ(memcmp(dst, qp, qn * sizeof(*qp)), 0);
+            TEST_CHECK_EQ(dst[qn], canary);
+
+            np[nn] = canary;
+            lmmp_divexact_(np, np, nn, dp, dn);
+            TEST_CHECK_EQ(memcmp(np, qp, qn * sizeof(*qp)), 0);
+            TEST_CHECK_EQ(np[nn], canary);
+        }
+        lmmp_free(dp); lmmp_free(qp); lmmp_free(np); lmmp_free(dst);
     }
 }
 
@@ -288,6 +321,7 @@ TEST_CASE("numth/divexact", divexact_unbalanced_mersenne_wrap) {
 void test_divexact(void) {
     TEST_RUN("numth/divexact", divexact_1);
     TEST_RUN("numth/divexact", divexact_2);
+    TEST_RUN("numth/divexact", divexact_divide_mersenne);
     TEST_RUN("numth/divexact", divexact_basecase_divide_cross);
     TEST_RUN("numth/divexact", divexact_near_equal);
     TEST_RUN("numth/divexact", divexact_unbalanced_preinv);

@@ -26,6 +26,10 @@
 #include "lmmp/numth.h"
 #include "mparam.h"
 
+#if defined(LMMP_TUNE)
+#include "tune/kernels.h"
+#endif
+
 static inline void lmmp_mullo_n_(
     mp_ptr    restrict  dst,
     mp_srcptr restrict numa,
@@ -46,27 +50,43 @@ void lmmp_divexact_divide_(mp_ptr restrict dst, mp_srcptr restrict np, mp_size_t
     lmmp_param_assert(nn >= dn);
     lmmp_param_assert((dp[0] & 1) != 0);
 
-    mp_size_t qn = nn - dn + 1;
+    const mp_size_t qn = nn - dn + 1;
     lmmp_param_assert(qn <= dn);
-    mp_size_t rn = qn - qn / 2;
-    qn = qn / 2;
+    const mp_size_t hn = qn / 2;
+    const mp_size_t ln = qn - hn;
 
     TEMP_DECL;
-    mp_ptr restrict dinv = TALLOC_TYPE(rn, mp_limb_t);
-    mp_ptr restrict tp = TALLOC_TYPE(3 * rn, mp_limb_t);
-    lmmp_binvert_n_dc_(dinv, dp, rn, tp);
-    lmmp_mullo_n_(dst, np, dinv, rn, tp);
-    if (qn == 0) {
+    mp_ptr restrict dinv = TALLOC_TYPE(ln, mp_limb_t);
+    mp_ptr restrict tp = TALLOC_TYPE(3 * ln, mp_limb_t);
+    lmmp_binvert_n_dc_(dinv, dp, ln, tp);
+    lmmp_mullo_n_(dst, np, dinv, ln, tp);
+    if (hn == 0) {
         TEMP_FREE;
         return;
     }
 
-    lmmp_debug_assert(3 * rn >= qn + rn);
-    lmmp_mul_(tp, dp, qn + rn, dst, rn);
-
-    // 即使存在错位，高位的np也一定可以将其约减去，因此无需进行任何处理
-    lmmp_sub_n_(tp, np + rn, tp + rn, qn);
-    lmmp_mullo_n_(dst + rn, tp, dinv, qn, tp + rn);
+    const mp_size_t pn = qn + ln;
+    const mp_size_t m = qn >= DIVEXACT_DIVIDE_MODM_THRESHOLD ? lmmp_fft_next_size_(qn) : pn;
+    int carry = 0;
+    if (m < pn) {
+#if defined(LMMP_TUNE)
+        ++lmmp_tune_divexact_divide_modm_hits;
+#endif
+        /*
+          P = [dp,qn]*[dst,ln] = U + T*B^m，U < B^m，T <= B^ln-2（m >= qn）。
+          R = U + T - e*(B^m-1)，e 为 0 或 1。T+e < B^ln，因此低 ln limb
+          的进位等于 (R mod B^ln) < [np,ln]，其中 [np,ln] = U mod B^ln。
+          从 [tp+ln,hn] 减去该进位即得 P 的中段。先相减，再将进位加回差值。
+        */
+        lmmp_mul_mersenne_(tp, m, dp, qn, dst, ln);
+        carry = lmmp_cmp_(tp, np, ln) < 0;
+    } else {
+        lmmp_mul_(tp, dp, qn, dst, ln);
+    }
+    lmmp_sub_n_(tp, np + ln, tp + ln, hn);
+    if (carry)
+        lmmp_add_1_(tp, tp, hn, 1);
+    lmmp_mullo_n_(dst + ln, tp, dinv, hn, tp + ln);
     TEMP_FREE;
 }
 

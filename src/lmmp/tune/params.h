@@ -58,6 +58,7 @@ LMMP_API extern mp_size_t lmmp_tune_TO_STR_DIVIDE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_RESIDUE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_BASECASE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_BIDIRECTIONAL_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_DIVIDE_MODM_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_MERSENNE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_MERSENNE_CACHE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD;

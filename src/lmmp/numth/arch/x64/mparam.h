@@ -85,6 +85,8 @@
 #define DIVEXACT_BASECASE_THRESHOLD 96
 // 近平衡精确除法使用双向求商的除数长度上限
 #define DIVEXACT_BIDIRECTIONAL_THRESHOLD 1024
+// 分治精确除法改用梅森乘法恢复乘积中段的商长下限
+#define DIVEXACT_DIVIDE_MODM_THRESHOLD 160
 // divexact mu 主循环中，使用梅森变换的阈值
 #define DIVEXACT_MERSENNE_THRESHOLD 64
 // divexact mu 主循环中，使用梅森缓存变换的阈值

@@ -48,6 +48,9 @@ LMMP_API void lmmp_tune_sqr_hard_n_(mp_ptr dst, mp_srcptr numa, mp_size_t n);
 /** @brief 记录 lmmp_divexact_1_ 最近一次调用是否走 residue 分支。 */
 LMMP_API extern bool lmmp_tune_divexact_1_used_residue;
 
+/** @brief lmmp_divexact_divide_ 进入梅森乘法分支的累计次数。 */
+LMMP_API extern mp_limb_t lmmp_tune_divexact_divide_modm_hits;
+
 /** @brief lmmp_cbrt_ 进入牛顿分支的累计次数（仅 tune 构建导出）。 */
 LMMP_API extern mp_limb_t lmmp_tune_cbrt_newton_hits;
 
