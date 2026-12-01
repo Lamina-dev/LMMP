@@ -29,7 +29,7 @@
     精确除法性能：lmmp_divexact_ 公共入口，尺寸全部落在 basecase 档
     （dn < DIVEXACT_BASECASE_THRESHOLD，对 nn 无限制）。
 
-    输入构造 n = q*d（q、d 顶 limb 置位），确保整除且商规模确定；
+    输入构造 n = q*d，显式设置除数的最高位，确保整除且商的写入长度确定。
     计时前用 memcmp 校验 dst == q。
 */
 
@@ -51,7 +51,7 @@ static DivexactCtx make_divexact_ctx(mp_size_t nn, mp_size_t dn, mp_limb_t seed)
     c.np = alloc_limbs(nn);
     c.dst = alloc_limbs(c.qn + 1);
     lmmp_seed_random_(c.q, c.qa, seed, 1);
-    lmmp_seed_random_(c.d, dn, seed * 3 + 1, 1);
+    fill_random(c.d, dn, seed * 3 + 1);
     c.d[0] |= 1;
     /* lmmp_mul_ 要求 na >= nb：窄窗形态商短于除数，需交换 */
     if (c.qa >= dn)

@@ -176,6 +176,36 @@ TEST_CASE("numth/divexact", divexact_basecase_divide_cross) {
     }
 }
 
+TEST_CASE("numth/divexact", divexact_near_equal) {
+    const mp_size_t dn = 128;
+    const mp_limb_t sent = UINT64_C(0x5a5af00dcafebeef);
+    mp_ptr d = alloc_limbs(dn);
+    mp_ptr q = alloc_limbs(dn + 1);
+    mp_ptr np = alloc_limbs(2 * dn + 1);
+    mp_ptr dst = alloc_limbs(dn + 2);
+    memset(d, 0xff, dn * sizeof(*d));
+    d[dn - 1] = 1;
+    for (mp_size_t qn = dn; qn <= dn + 1; ++qn) {
+        const mp_size_t nn = dn + qn - 1;
+        // 低段各 limb 均为 B-1，截断除法多算 1 时，减低段最高位会向高段借位。
+        memset(q, 0xff, qn * sizeof(*q));
+        q[qn - 1] = 1;
+        lmmp_mul_(np, q, qn, d, dn);
+        TEST_CHECK_EQ(np[nn], 0u);
+
+        dst[qn] = sent;
+        lmmp_divexact_(dst, np, nn, d, dn);
+        TEST_CHECK_EQ(memcmp(dst, q, qn * sizeof(*q)), 0);
+        TEST_CHECK_EQ(dst[qn], sent);
+
+        const mp_limb_t next = np[qn];
+        lmmp_divexact_(np, np, nn, d, dn);
+        TEST_CHECK_EQ(memcmp(np, q, qn * sizeof(*q)), 0);
+        TEST_CHECK_EQ(np[qn], next);
+    }
+    lmmp_free(dst); lmmp_free(np); lmmp_free(q); lmmp_free(d);
+}
+
 TEST_CASE("numth/divexact", divexact_unbalanced_preinv) {
     u64 seed = 0x0a0b0c0d0e0f0102ull;
     const mp_size_t dn_values[] = {1, 2, 3, 10, 30};
@@ -211,5 +241,6 @@ void test_divexact(void) {
     TEST_RUN("numth/divexact", divexact_1);
     TEST_RUN("numth/divexact", divexact_2);
     TEST_RUN("numth/divexact", divexact_basecase_divide_cross);
+    TEST_RUN("numth/divexact", divexact_near_equal);
     TEST_RUN("numth/divexact", divexact_unbalanced_preinv);
 }

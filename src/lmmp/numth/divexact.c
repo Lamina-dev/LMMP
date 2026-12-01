@@ -204,7 +204,11 @@ static void lmmp_divexact_mu_run_(
         }
     }
     lmmp_sub_nc_(rp + dn - in, np, H + dn - in, qn - (dn - in), cy);
-    lmmp_mullo_n_(qp, rp, dinv, qn, work);
+    if (use_lcache && qn == in) {
+        lmmp_mullo_fft_cache_(qp, rp, work, &lctx);
+    } else {
+        lmmp_mullo_n_(qp, rp, dinv, qn, work);
+    }
 
     if (mflag == 1)
         lmmp_fft_gr_cache_free_(&mctx);
@@ -375,11 +379,39 @@ void lmmp_divexact_divide_(mp_ptr restrict dst, mp_srcptr restrict np, mp_size_t
     TEMP_FREE;
 }
 
+static void lmmp_divexact_bidirectional_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_srcptr restrict dp, mp_size_t dn) {
+    const mp_size_t qn = nn - dn + 1;
+    const mp_size_t hn = qn / 2;
+    const mp_size_t ln = qn - hn;
+    const mp_size_t cut = dn > hn + 2 ? dn - hn - 2 : 0;
+    const mp_size_t skip = cut + ln - 1;
+
+    TEMP_DECL;
+    const int inplace = dst == np;
+    mp_ptr restrict tp = TALLOC_TYPE(4 * ln + (inplace ? ln : 0), mp_limb_t);
+    mp_ptr dinv = tp + 3 * ln;
+    mp_ptr lp = inplace ? dinv + ln : dst;
+    lmmp_binvert_n_dc_(dinv, dp, ln, tp);
+    lmmp_mullo_n_(lp, np, dinv, ln, tp);
+
+    /* D' = floor(D/B^cut)。截断 D 时，D' >= B^(hn+1)，而 Q/B^(ln-1) < B^(hn+1)，
+       所以 D 的截断使放大一位的商增加不到 1。截断 N 与除法向下取整可合并。
+       [tp, hn+1] = B*Qh + lp[ln-1] + δ，δ=[0|1]。先减去 lp[ln-1] 再去掉低位。 */
+    lmmp_div_(tp, NULL, np + skip, nn - skip, dp + cut, dn - cut);
+    const mp_limb_t borrow = lmmp_sub_1_(tp, tp, hn + 1, lp[ln - 1]);
+    lmmp_debug_assert(borrow == 0 && tp[0] <= 1);
+    if (inplace)
+        lmmp_copy(dst, lp, ln);
+    lmmp_copy(dst + ln, tp + 1, hn);
+    TEMP_FREE;
+}
+
 void lmmp_divexact_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_srcptr restrict dp, mp_size_t dn) {
     lmmp_param_assert(dst != NULL && np != NULL && dp != NULL);
     lmmp_param_assert(dn > 0);
     lmmp_param_assert(nn >= dn);
     lmmp_param_assert((dp[0] & 1) != 0);
+    lmmp_param_assert(dp[dn - 1] > 0);
 
     if (dn == 1) {
         mp_limb_t dinv = lmmp_binvert_ulong_(dp[0]);
@@ -400,7 +432,9 @@ void lmmp_divexact_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_srcptr restrict d
             lmmp_copy(tp, np, nn);
             lmmp_divexact_basecase_(dst, tp, nn, dp, dn);
             TEMP_FREE;
-        } else if (qn < dn) {
+        } else if ((qn == dn || qn - 1 == dn) && dn <= DIVEXACT_BIDIRECTIONAL_MAX_DN) {
+            lmmp_divexact_bidirectional_(dst, np, nn, dp, dn);
+        } else if (qn <= dn) {
             TEMP_DECL;
             mp_ptr restrict tp;
             if (dst == np) {
