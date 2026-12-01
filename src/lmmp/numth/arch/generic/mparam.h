@@ -63,6 +63,10 @@
 // binvert 分派斜率阈值（定点 1/256）：n/na >= 阈值/256 时走线性递推不平衡算法，
 // 否则高位补零走平衡牛顿
 #define BINVERT_UNBALANCE_SLOPE_THRESHOLD 320
+// binvert 平衡牛顿第一乘改用拆乘的 n 的阈值
+#define BINVERT_N_DC_SPLIT_THRESHOLD 8
+// binvert 平衡牛顿第一乘改用梅森乘法的 n 的阈值
+#define BINVERT_N_DC_MODM_THRESHOLD 257
 // REDC 归约的 q*m 高半积中，使用梅森变换的阈值
 #define REDC_MERSENNE_THRESHOLD 72
 // REDC 归约的 basecase 阈值

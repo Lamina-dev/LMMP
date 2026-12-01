@@ -20,12 +20,12 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "mparam.h"
-#include "impl/tmp_alloc.h"
 #include "impl/inlines.h"
 #include "impl/mul_cache.h"
+#include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 
 /**
  * @brief 计算 [dst,n] = [xp,n]*[ap,n] div B^n
@@ -104,6 +104,55 @@ unbalanced:
 */
 
 
+/*
+牛顿迭代只需要 A*xlo 的中段 [h,n)，低 h limb 恒为 1，是废段。按 n 分三档取中段：
+- 小尺寸全积：tp 布局 prod [0,n+h) + scratch [n+h,n+h+2k)，共 n+h+2k。
+- 中档拆乘：A = A0 + B^h*A1，
+  中段 = (floor(A0*xlo/B^h) + A1*xlo) mod B^k。
+  全积只算 A0*xlo（2h limb），A1*xlo 只取低 k limb，省掉高半乘积的废段。
+  tp 布局：prod [0,2h) + lo [2h,2h+k) + scratch [2h+k,2h+3k)，共 2h+3k。
+  低半积长度 k <= h，直接把 xlo 当 k limb 操作数传入（mullo 只读前 k limb，
+  高位不参与），无需截断拷贝。当层用量不超过原全积布局 n+h+2k。
+- 大尺寸梅森：P = A*xlo < B^(n+h)，取 m >= n，T = floor(P/B^m) <= B^h-2，
+  折叠项 1+T < B^h 不进位到 [h,n)，余数中段即所求。m > n 时余数必非零直接取；
+  m == n 时余数规范为零当且仅当 A 全 1 且 xlo 全 1（此时真中段全 1），对余数
+  做 m limb 有界减 1：非零时只动低 h 段，零时回绕成全 1、中段恰为真值。
+  tp 布局：余数 [0,m) + scratch [m,m+2k)，共 m+2k。
+三档当层用量均不超过 n+h+2k（梅森模长取整达到全积长度时改用 n），与原布局相同，
+调用方仍按 5*(n+1)/2 供给；递归子调用复用 tp 前段。
+*/
+
+static inline void binvert_step_full_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_size_t h, mp_ptr tp) {
+    lmmp_mul_(tp, numa, n, dst, h);
+    lmmp_mullo_n_(dst + h, dst, tp + h, n - h, tp + n + h);
+}
+
+static inline void binvert_step_split_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_size_t h, mp_ptr tp) {
+    mp_size_t k = n - h;
+    mp_ptr lo = tp + 2 * h;
+    mp_ptr scratch = lo + k;
+    lmmp_mul_n_(tp, numa, dst, h);
+    lmmp_mullo_n_(lo, numa + h, dst, k, scratch);
+    (void)lmmp_add_n_(lo, tp + h, lo, k);
+    lmmp_mullo_n_(dst + h, dst, lo, k, scratch);
+}
+
+static inline void binvert_step_modm_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_size_t h, mp_ptr tp) {
+    mp_size_t m = lmmp_mersenne_next_size_(n);
+    if (m >= n + h)
+        m = n;
+    lmmp_mul_mersenne_(tp, m, numa, n, dst, h);
+    if (m == n)
+        (void)lmmp_sub_1_(tp, tp, m, 1);
+    lmmp_mullo_n_(dst + h, dst, tp + h, n - h, tp + m);
+}
+
+static inline void binvert_negate_high_(mp_ptr xhi, mp_size_t k) {
+    /* 高段为零时，取反加一的进位须停在 k limb 处。 */
+    lmmp_not_(xhi, xhi, k);
+    (void)lmmp_add_1_(xhi, xhi, k, 1);
+}
+
 void lmmp_binvert_n_dc_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t n, mp_ptr restrict tp) {
     lmmp_param_assert(dst != NULL && tp != NULL);
     lmmp_param_assert(numa != NULL && n > 0);
@@ -116,47 +165,16 @@ void lmmp_binvert_n_dc_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t 
         lmmp_binvert_3_(dst, numa);
     } else if (n == 4) {
         lmmp_binvert_4_(dst, numa);
-    } else if (n % 2 == 0) {
-        mp_size_t halfn = n / 2;
-
-#define xlo     (dst)             // [dst,           halfn]
-#define xhi     (dst + halfn)     // [dst+halfn,     halfn]
-#define prod    (tp)              // [tp,          3*halfn]
-#define scratch (tp + 3 * halfn)  // [tp+3*halfn,  2*halfn]
-//      ________________________________________________________________
-// tp : |_________________________5*(n+1)/2____________________________|
-//      |         prod (3*halfn)          |      scratch (2*halfn)     |
-
-        lmmp_binvert_n_dc_(xlo, numa, halfn, tp);
-        lmmp_mul_(prod, numa, n, xlo, halfn);
-        lmmp_mullo_n_(xhi, xlo, prod + halfn, halfn, scratch);
-        lmmp_not_(xhi, xhi, halfn);
-        lmmp_inc(xhi);
-#undef xlo
-#undef xhi
-#undef prod
-#undef scratch
     } else {
-        mp_size_t halfn = n / 2 + 1;
-        mp_size_t ahin = n - halfn;
-
-#define xlo     (dst)              // [dst,            halfn]
-#define xhi     (dst + halfn)      // [dst+halfn,       ahin]
-#define prod    (tp)               // [tp,           n+halfn]
-#define scratch (tp + n + halfn)   // [tp+n+halfn,    2*ahin]
-//      ________________________________________________________________
-// tp : |_________________________5*(n+1)/2____________________________|
-//      |   prod (n+halfn)   |        scratch (2*ahin)     | remaining |
-
-        lmmp_binvert_n_dc_(xlo, numa, halfn, tp);
-        lmmp_mul_(prod, numa, n, xlo, halfn);
-        lmmp_mullo_n_(xhi, xlo, prod + halfn, ahin, scratch);
-        lmmp_not_(xhi, xhi, ahin);
-        lmmp_inc(xhi);
-#undef xlo
-#undef xhi
-#undef prod
-#undef scratch
+        mp_size_t h = (n + 1) / 2;
+        lmmp_binvert_n_dc_(dst, numa, h, tp);
+        if (n < BINVERT_N_DC_SPLIT_THRESHOLD)
+            binvert_step_full_(dst, numa, n, h, tp);
+        else if (n < BINVERT_N_DC_MODM_THRESHOLD)
+            binvert_step_split_(dst, numa, n, h, tp);
+        else
+            binvert_step_modm_(dst, numa, n, h, tp);
+        binvert_negate_high_(dst + h, n - h);
     }
 }
 
@@ -267,3 +285,27 @@ void lmmp_binvert_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na, m
     }
     TEMP_FREE;
 }
+
+#if defined(LMMP_TUNE)
+#include "tune/kernels.h"
+
+/* 调优薄封装：给定已算好的低半逆元 [dst,h]，执行 lmmp_binvert_n_dc_ 单层的某一档，
+   产出高半 [dst+h,k]。复用生产入口的单层运算，供调优程序逐节点计时。 */
+LMMP_API void lmmp_tune_bn_split_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_ptr tp) {
+    mp_size_t h = (n + 1) / 2;
+    binvert_step_split_(dst, numa, n, h, tp);
+    binvert_negate_high_(dst + h, n - h);
+}
+
+LMMP_API void lmmp_tune_bn_full_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_ptr tp) {
+    mp_size_t h = (n + 1) / 2;
+    binvert_step_full_(dst, numa, n, h, tp);
+    binvert_negate_high_(dst + h, n - h);
+}
+
+LMMP_API void lmmp_tune_bn_modm_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_ptr tp) {
+    mp_size_t h = (n + 1) / 2;
+    binvert_step_modm_(dst, numa, n, h, tp);
+    binvert_negate_high_(dst + h, n - h);
+}
+#endif
