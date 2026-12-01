@@ -23,6 +23,8 @@
 #ifndef LMMP_TUNE_KERNELS_H
 #define LMMP_TUNE_KERNELS_H
 
+#include <stdbool.h>
+
 #include "lmmp/lmmp.h"
 
 #ifdef __cplusplus
@@ -42,6 +44,9 @@ LMMP_API void lmmp_tune_mul_hard_n_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, 
  * @note 同 lmmp_tune_mul_hard_n_。
  */
 LMMP_API void lmmp_tune_sqr_hard_n_(mp_ptr dst, mp_srcptr numa, mp_size_t n);
+
+/** @brief 记录 lmmp_divexact_1_ 最近一次调用是否走 residue 分支。 */
+LMMP_API extern bool lmmp_tune_divexact_1_used_residue;
 
 /** @brief lmmp_cbrt_ 进入牛顿分支的累计次数（仅 tune 构建导出）。 */
 LMMP_API extern mp_limb_t lmmp_tune_cbrt_newton_hits;

@@ -79,6 +79,8 @@
 #define HGCD_MODMUL_CACHE_THRESHOLD 7200
 // hgcd 矩阵应用模乘的低档：朴素调整改走梅森乘法（分发入口，不缓存）
 #define HGCD_MODMUL_THRESHOLD 7200
+// 单 limb 精确除法改用每次求 2 limb 商的被除数长度阈值
+#define DIVEXACT_RESIDUE_THRESHOLD 16
 // 精确除法中，除数小于此阈值时使用朴素法
 #define DIVEXACT_BASECASE_THRESHOLD 62
 // 近平衡精确除法使用双向求商的除数长度上限

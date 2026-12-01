@@ -37,18 +37,26 @@ TEST_CASE("numth/divexact", divexact_1) {
     u64 seed = 0x1111222233334444ull;
     for (mp_size_t n = 1; n <= 120; ++n) {
         for (int iter = 0; iter < 8; ++iter) {
-            u64 d = xorshift64(&seed) | 1;
+            u64 d = xorshift64(&seed);
+            if (iter % 2 == 0)
+                d >>= 1;
+            else
+                d |= (mp_limb_t)1 << (LIMB_BITS - 1);
+            d |= 1;
             u64 dinv = lmmp_binvert_ulong_(d);
             mp_limb_t iv[2];
             lmmp_mullh_(d, dinv, iv);
             TEST_CHECK_EQ(iv[0], 1ull);  // d*dinv ≡ 1 (mod B)：低 limb 为 1 即可
 
-            // np = q*d 保留进位 limb（hi!=0 时为 n+1 limb 积，恰覆盖
-            // 顶 limb 非零形态；偶数迭代压制 q 顶位使两种形态都出现）
-            mp_ptr q = alloc_limbs(n), np = alloc_limbs(n + 1), dst = alloc_limbs(n + 1);
+            // 构造 [np,nn] = [q,n]*d，交替覆盖有无最高位进位的两种形态。
+            mp_ptr q = alloc_limbs(n), np = alloc_limbs(n + 2), dst = alloc_limbs(n + 1);
             random_limbs_with_top(q, n, &seed, false);
-            if (iter % 2 == 0) q[n - 1] >>= 1;  // 半数迭代强制 hi==0 形态
+            if (iter % 2 == 0)
+                q[n - 1] = 1;
+            else
+                q[n - 1] |= (mp_limb_t)1 << (LIMB_BITS - 1);
             u64 hi = lmmp_mul_1_(np, q, n, d);
+            TEST_CHECK_EQ(hi != 0, iter % 2 != 0);
             mp_size_t nn = n;
             if (hi) np[n] = hi, nn = n + 1;
             // 哨兵：nn==n 时被调只写 n limb（dst[n] 须原样），nn>n 时
@@ -73,6 +81,13 @@ TEST_CASE("numth/divexact", divexact_1) {
                 TEST_CHECK_EQ(q2[n], 0ull);
             else
                 TEST_CHECK_EQ(q2[n], sent);
+
+            np[nn] = sent;
+            lmmp_divexact_1_(np, np, nn, d, dinv);
+            TEST_CHECK_EQ(memcmp(np, q, n * sizeof(*q)), 0);
+            if (nn > n)
+                TEST_CHECK_EQ(np[n], 0ull);
+            TEST_CHECK_EQ(np[nn], sent);
 
             lmmp_free(q); lmmp_free(np); lmmp_free(dst); lmmp_free(q2);
         }
