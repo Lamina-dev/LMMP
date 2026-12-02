@@ -40,7 +40,17 @@ function(lmmp_configure refresh)
 
     lmmp_output_key("${PROFILE_LMMP_OUTPUT_DIR}" unused)
     string(SHA256 toolchain "${PROFILE_LMMP_GENERATOR}\n${PROFILE_LMMP_COMPILER_DIR}")
-    string(SHA256 signature "${toolchain}\n${initial}")
+    file(GLOB target_sources RELATIVE "${LMMP_SOURCE}"
+        "${LMMP_SOURCE}/src/lmmp/*/test/main.c"
+        "${LMMP_SOURCE}/src/lmmp/*/perf/*.c"
+        "${LMMP_SOURCE}/src/lmmp/*/tune/*.c"
+        "${LMMP_SOURCE}/example/lmmp/example*.cpp")
+    set(target_definitions "")
+    foreach(path IN ITEMS CMakeLists.txt src/lmmp/CMakeLists.txt example/lmmp/CMakeLists.txt)
+        file(SHA256 "${LMMP_SOURCE}/${path}" hash)
+        string(APPEND target_definitions "${hash}\n")
+    endforeach()
+    string(SHA256 signature "${toolchain}\n${initial}\n${target_sources}\n${target_definitions}")
     set(previous "")
     set(previous_toolchain "")
     if(EXISTS "${tree}/lmmp-configured.txt")
@@ -276,7 +286,7 @@ endfunction()
 function(lmmp_compile)
     lmmp_output_key("${PROFILE_LMMP_OUTPUT_DIR}" key)
     lmmp_shared_outputs("${key}" "${LMMP_NAME}" shared)
-    if(shared)
+    if(NOT shared STREQUAL "")
         string(JOIN ", " shared ${shared})
         message("Warning: output directory is shared with ${shared}. Files with the same name can be overwritten.")
     endif()
@@ -296,7 +306,50 @@ function(lmmp_build)
     lmmp_compile(${targets})
 endfunction()
 
-function(lmmp_run selector)
+function(lmmp_execute_program executable index)
+    if(index GREATER_EQUAL CMAKE_ARGC)
+        execute_process(COMMAND "${executable}" COMMAND_ERROR_IS_FATAL ANY)
+        return()
+    endif()
+
+    # execute_process 会把与其关键字同名的参数识别为命令选项。
+    if(CMAKE_HOST_WIN32)
+        set(arguments "")
+        while(index LESS CMAKE_ARGC)
+            set(arg "${CMAKE_ARGV${index}}")
+            # 双引号前的反斜杠加倍并转义引号，末尾的反斜杠也加倍。
+            string(REGEX REPLACE [=[(\\*)"]=] [=[\1\1\\"]=] arg "${arg}")
+            string(REGEX REPLACE [=[(\\+)$]=] [=[\1\1]=] arg "${arg}")
+            string(APPEND arguments " \"${arg}\"")
+            math(EXPR index "${index} + 1")
+        endwhile()
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+            "LMMP_RUN_EXECUTABLE=${executable}" "LMMP_RUN_ARGUMENTS=${arguments}"
+            powershell.exe -NoLogo -NoProfile -NonInteractive -Command [=[
+$ErrorActionPreference = 'Stop'
+$info = [System.Diagnostics.ProcessStartInfo]::new()
+$info.FileName = $env:LMMP_RUN_EXECUTABLE
+$info.Arguments = $env:LMMP_RUN_ARGUMENTS
+$info.UseShellExecute = $false
+$info.EnvironmentVariables.Remove('LMMP_RUN_EXECUTABLE')
+$info.EnvironmentVariables.Remove('LMMP_RUN_ARGUMENTS')
+$process = [System.Diagnostics.Process]::Start($info)
+$process.WaitForExit()
+exit $process.ExitCode
+]=] COMMAND_ERROR_IS_FATAL ANY)
+    else()
+        string(REPLACE "'" "'\\''" program "${executable}")
+        set(command "exec '${program}'")
+        while(index LESS CMAKE_ARGC)
+            string(REPLACE "'" "'\\''" arg "${CMAKE_ARGV${index}}")
+            string(APPEND command " '${arg}'")
+            math(EXPR index "${index} + 1")
+        endwhile()
+        execute_process(COMMAND /bin/sh -c "${command}" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+endfunction()
+
+function(lmmp_run selector first_arg)
     lmmp_select_targets(targets "${selector}")
     list(LENGTH targets count)
     if(NOT count EQUAL 1)
@@ -324,7 +377,7 @@ function(lmmp_run selector)
             set(ENV{PATH} "${bin};$ENV{PATH}")
         endif()
     endif()
-    execute_process(COMMAND "${executable}" ${ARGN} COMMAND_ERROR_IS_FATAL ANY)
+    lmmp_execute_program("${executable}" "${first_arg}")
 endfunction()
 
 function(lmmp_test module)

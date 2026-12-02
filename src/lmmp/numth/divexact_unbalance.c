@@ -135,7 +135,7 @@ static void lmmp_divexact_mu_run_(
         if (shorter < dn)
             m = shorter;
     }
-    int use_lcache = in >= MULLO_DC_THRESHOLD;
+    int use_lcache = (ms_mode == 2);
     fft_gr_cache mctx;
     int mflag = 0;
     fft_mullo_cache lctx;
