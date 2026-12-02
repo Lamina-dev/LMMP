@@ -51,13 +51,11 @@ void lmmp_trialdiv_table_free_(void);
  * @param dinv 除数的逆元（d*dinv==1 mod 2^64）
  * @param r2 蒙域预处理（r2=B^2 mod d）
  * @param base 蒙域预处理（base=B mod d）
- * @param mi 蒙域预处理（mi=-dinv mod 2^64）
- * @warning na>0, numa!=NULL, d%2==1, d<2^63, d*dinv==1 mod 2^64,
- *          dinv+mi==0 (mod B), r2=B^2 mod d, base=B mod d
+ * @warning na>0, numa!=NULL, d%2==1, d*dinv==1 mod 2^64, r2=B^2 mod d, base=B mod d
  * @return [numa,na] mod d
  */
 mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv,
-                             mp_limb_t r2, mp_limb_t base, mp_limb_t mi);
+                             mp_limb_t r2, mp_limb_t base);
 
 /**
  * @brief 8 条链并行的取模：r = [numa,na] mod d。[numa,na] 去掉最低 na mod 8 个 limb 后
@@ -68,13 +66,11 @@ mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
  * @param dinv 除数的逆元（d*dinv==1 mod 2^64）
  * @param r2 蒙域预处理（r2=B^2 mod d）
  * @param base 蒙域预处理（base=B mod d）
- * @param mi 蒙域预处理（mi=-dinv mod 2^64）
- * @warning na>0, numa!=NULL, d%2==1, d<2^63, d*dinv==1 mod 2^64,
- *          dinv+mi==0 (mod B), r2=B^2 mod d, base=B mod d
+ * @warning na>0, numa!=NULL, d%2==1, d*dinv==1 mod 2^64, r2=B^2 mod d, base=B mod d
  * @return [numa,na] mod d
  */
 mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv,
-                             mp_limb_t r2, mp_limb_t base, mp_limb_t mi);
+                             mp_limb_t r2, mp_limb_t base);
 
 // 3,5,7,11的余数掩码表
 extern const mp_limb_t r35711_mask_map[19];

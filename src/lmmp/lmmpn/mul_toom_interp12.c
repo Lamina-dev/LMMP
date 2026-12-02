@@ -20,7 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmpn/divexact.h"
+#include "impl/divexact.h"
 #include "lmmpn/toom_interp.h"
 
 
@@ -32,14 +32,7 @@
         lmmp_dec_1((dst) + (ns) - 1, __cy);                                                   \
     } while (0)
 
-#define BINVERT_9_ ((mp_limb_t)0x8E38E38E38E38E39)
-#define BINVERT_255_ ((mp_limb_t)0xFEFEFEFEFEFEFEFF)
-#define BINVERT_2835_ ((mp_limb_t)0x938CC70553E3771B)
-#define BINVERT_42525_ ((mp_limb_t)0xE7B40D449F314C35)
-
-void lmmp_toom_interp12_(
-    mp_ptr dst, mp_ptr r1, mp_ptr r3, mp_ptr r5, mp_size_t n, mp_size_t spt, int half, mp_ptr tp
-) {
+void lmmp_toom_interp12_(mp_ptr dst, mp_ptr r1, mp_ptr r3, mp_ptr r5, mp_size_t n, mp_size_t spt, int half, mp_ptr tp) {
     mp_limb_t cy, cy2;
     mp_size_t n3, n3p1;
     n3 = 3 * n;
@@ -83,12 +76,12 @@ void lmmp_toom_interp12_(
 
     lmmp_submul_1_(r4, r5, n3p1, 257);
     /* 随后除以 2835*4，操作数可能为负（补码） */
-    lmmp_divexact_odd_pi_(r4, r4, n3p1, 2835, BINVERT_2835_, 2);
+    lmmp_divexact_residue_1_(r4, r4, n3p1, 2835, BINVERT_2835, BINVERT_2835_HI, 2);
     if ((r4[n3] & (LIMB_MAX << (LIMB_BITS - 3))) != 0)
         r4[n3] |= LIMB_MAX << (LIMB_BITS - 2);
 
     lmmp_addmul_1_(r5, r4, n3p1, 60);
-    lmmp_divexact_odd_pi_(r5, r5, n3p1, 255, BINVERT_255_, 0);
+    lmmp_divexact_residue_odd_1_(r5, r5, n3p1, 255, BINVERT_255, BINVERT_255_HI);
 
     cy = lmmp_submul_1_(r2, r3, n3p1, (mp_limb_t)1 << 5);
     lmmp_debug_assert(cy == 0);
@@ -97,11 +90,11 @@ void lmmp_toom_interp12_(
     lmmp_debug_assert(cy == 0);
     cy = lmmp_submul_1_(r1, r3, n3p1, (mp_limb_t)1 << 9);
     lmmp_debug_assert(cy == 0);
-    lmmp_divexact_odd_pi_(r1, r1, n3p1, 42525, BINVERT_42525_, 0);
+    lmmp_divexact_residue_odd_1_(r1, r1, n3p1, 42525, BINVERT_42525, BINVERT_42525_HI);
 
     cy = lmmp_submul_1_(r2, r1, n3p1, 225);
     lmmp_debug_assert(cy == 0);
-    lmmp_divexact_odd_pi_(r2, r2, n3p1, 9, BINVERT_9_, 2);
+    lmmp_divexact_residue_1_(r2, r2, n3p1, 9, BINVERT_9, BINVERT_9_HI, 2);
 
     cy = lmmp_sub_n_(r3, r3, r2, n3p1);
     lmmp_debug_assert(cy == 0);

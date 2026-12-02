@@ -24,50 +24,33 @@
 #include "lmmp/lmmpn.h"
 #include "impl/longlong.h"
 #include "impl/trialdiv.h"
+#include "numth/redc.h"
 
 LMMP_VECT_CONSERVATIVE
 
-
-#define MONT63_MAX ((ulong)(0x7fffffffffffffff))
-
-/**
- * @brief 蒙域约化 REDC
- * @warning m<2^63
- */
-static inline ulong mont63_reduce(u128 t, ulong m, ulong m_inv) {
-    // m < 2^63 时 k*m + t < 2^127，无 129 位溢出
-    ulong k = _u128low(t) * m_inv;
-    u128 sum = (u128)k * m + t;
-    ulong hi = _u128high(sum);
-    return hi >= m ? hi - m : hi;
+/* 合并段 acc 与一个 <d 的项相加，和可达 2d-2，d 接近 B 时溢出 64 位。
+   s<acc 捕获第 129 位，此时真和 >=B>d，与 s>=d 一样减 d（回绕即真值）。 */
+static inline ulong add_mod(ulong acc, ulong x, ulong d) {
+    ulong s = acc + x;
+    return (s < acc || s >= d) ? s - d : s;
 }
 
-/**
- * @brief 蒙域乘：a*b*R^-1 mod m（R=B）
- */
-static inline ulong mont63_mul(ulong a, ulong b, ulong m, ulong m_inv) {
-    return mont63_reduce((u128)a * b, m, m_inv);
-}
-
-mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv, mp_limb_t r2,
-                             mp_limb_t base, mp_limb_t mi) {
+mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv, mp_limb_t r2, mp_limb_t base) {
     lmmp_param_assert(na > 0);
     lmmp_param_assert(numa != NULL);
     lmmp_param_assert(d % 2 == 1);
-    lmmp_param_assert(d <= MONT63_MAX);
     lmmp_param_assert(dinv * d == 1);
-    lmmp_param_assert(dinv + mi == 0);
     lmmp_param_assert(base < d);
     lmmp_param_assert(r2 < d);
 
     mp_size_t L = na >> 2, t = na & 3;
     ulong bw = r2, wm = base;
     for (mp_size_t ee = L; ee; ee >>= 1) {
-        if (ee & 1) wm = mont63_mul(wm, bw, d, mi);
-        bw = mont63_mul(bw, bw, d, mi);
+        if (ee & 1) wm = mont1_mul(wm, bw, d, dinv);
+        bw = mont1_mul(bw, bw, d, dinv);
     }
     ulong bt = r2; /* mont(B^t)：t=0 时终段有 if(t) 守卫 */
-    for (mp_size_t k = 1; k < t; ++k) bt = mont63_mul(bt, r2, d, mi);
+    for (mp_size_t k = 1; k < t; ++k) bt = mont1_mul(bt, r2, d, dinv);
 
     const mp_limb_t *p0 = numa + t,         *p1 = numa + t + L, *p2 = numa + t + 2 * L,
                     *p3 = numa + t + 3 * L,  *e = numa + t + L;
@@ -99,37 +82,31 @@ mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
     }
     ulong cj[4] = {c0, c1, c2, c3}, wT = wm, acc = 0;
     for (int j = 0; j < 3; ++j) {
-        acc += mont63_mul(cj[j], wm, d, mi);
-        acc = acc >= d ? acc - d : acc;
-        wm = mont63_mul(wm, wT, d, mi);
+        acc = add_mod(acc, mont1_mul(cj[j], wm, d, dinv), d);
+        wm = mont1_mul(wm, wT, d, dinv);
     }
-    acc += mont63_mul(cj[3], wm, d, mi);
-    acc = acc >= d ? acc - d : acc;
-    acc += cb; /* 最低 t 个 limb 那一项，权重 B^t*w^0 */
-    acc = acc >= d ? acc - d : acc;
-    if (t) acc = mont63_mul(acc, bt, d, mi); /* ×B^t：N ≡ -B^t*acc */
+    acc = add_mod(acc, mont1_mul(cj[3], wm, d, dinv), d);
+    acc = add_mod(acc, cb, d); /* 最低 t 个 limb 那一项，权重 B^t*w^0 */
+    if (t) acc = mont1_mul(acc, bt, d, dinv); /* ×B^t：N ≡ -B^t*acc */
     return acc ? d - acc : 0;
 }
 
-mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv, mp_limb_t r2,
-                             mp_limb_t base, mp_limb_t mi) {
+mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv, mp_limb_t r2, mp_limb_t base) {
     lmmp_param_assert(na > 0);
     lmmp_param_assert(numa != NULL);
     lmmp_param_assert(d % 2 == 1);
-    lmmp_param_assert(d <= MONT63_MAX);
     lmmp_param_assert(dinv * d == 1);
-    lmmp_param_assert(dinv + mi == 0);
     lmmp_param_assert(base < d);
     lmmp_param_assert(r2 < d);
 
     mp_size_t L = na >> 3, t = na & 7;
     ulong bw = r2, wm = base;
     for (mp_size_t ee = L; ee; ee >>= 1) {
-        if (ee & 1) wm = mont63_mul(wm, bw, d, mi);
-        bw = mont63_mul(bw, bw, d, mi);
+        if (ee & 1) wm = mont1_mul(wm, bw, d, dinv);
+        bw = mont1_mul(bw, bw, d, dinv);
     }
     ulong bt = r2; /* mont(B^t)：t=0 时终段有 if(t) 守卫 */
-    for (mp_size_t k = 1; k < t; ++k) bt = mont63_mul(bt, r2, d, mi);
+    for (mp_size_t k = 1; k < t; ++k) bt = mont1_mul(bt, r2, d, dinv);
 
     const mp_limb_t *p0 = numa + t,         *p1 = numa + t + L,     *p2 = numa + t + 2 * L,
                     *p3 = numa + t + 3 * L, *p4 = numa + t + 4 * L, *p5 = numa + t + 5 * L,
@@ -178,14 +155,11 @@ mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
     }
     ulong cj[8] = {c0, c1, c2, c3, c4, c5, c6, c7}, wT = wm, acc = 0;
     for (int j = 0; j < 7; ++j) {
-        acc += mont63_mul(cj[j], wm, d, mi);
-        acc = acc >= d ? acc - d : acc;
-        wm = mont63_mul(wm, wT, d, mi);
+        acc = add_mod(acc, mont1_mul(cj[j], wm, d, dinv), d);
+        wm = mont1_mul(wm, wT, d, dinv);
     }
-    acc += mont63_mul(cj[7], wm, d, mi);
-    acc = acc >= d ? acc - d : acc;
-    acc += cb; /* 最低 t 个 limb 那一项，权重 B^t*w^0 */
-    acc = acc >= d ? acc - d : acc;
-    if (t) acc = mont63_mul(acc, bt, d, mi); /* ×B^t：N ≡ -B^t*acc */
+    acc = add_mod(acc, mont1_mul(cj[7], wm, d, dinv), d);
+    acc = add_mod(acc, cb, d); /* 最低 t 个 limb 那一项，权重 B^t*w^0 */
+    if (t) acc = mont1_mul(acc, bt, d, dinv); /* ×B^t：N ≡ -B^t*acc */
     return acc ? d - acc : 0;
 }

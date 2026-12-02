@@ -204,7 +204,7 @@ LMMP_API void lmmp_divexact_divide_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_s
  * @param nn 被除数的 limb 长度
  * @param dp 除数指针（长度为 dn 个limb）
  * @param dn 结除数的 limb 长度
- * @warning dp[0]%2==1, nn>=dn>0, dst!=NULL, np!=NULL, dp!=NULL, eqsep(dst,np), sep([dst|np],dp)
+ * @warning dp[0]%2==1, dp[dn-1]>0, nn>=dn>0, dst!=NULL, np!=NULL, dp!=NULL, eqsep(dst,np), sep([dst|np],dp)
  */
 LMMP_API void lmmp_divexact_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_srcptr dp, mp_size_t dn);
 

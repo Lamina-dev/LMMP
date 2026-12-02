@@ -38,9 +38,9 @@
      预旋转 D' 变换跨块复用）
    档位在 lmmp_divexact_mu_run_ 入口读一次、无自递归 ⟹ 绑定全网格干净、
    sub_n=0。部分乘积宽度 m>=dn+1，经 Hensel 已知低段恢复高 dn limb（推导见
-   numth/divexact.c 的 mu_run_ 头注释），B/C 可行性无条件。每点经完整
-   lmmp_divexact_ 入口三路
-   测量（根分派阈值绑 DIVEXACT_BASECASE_THRESHOLD=1 结构化跳过 basecase；
+   numth/divexact.c 的 mu_run_ 头注释），B/C 可行性无条件。每点直调
+   lmmp_divexact_unbalance_，使两种形状均进入 mu 主循环
+   （根分派可能对近平衡形状使用双向求商；
    binvert(dinv) 与块内 mullo 三路共同、对称计时）；输入构造与 oracle 同
    tune_numth_divexact。评分：DIVEXACT_MERSENNE 轴配 DIVEXACT_MERSENNE_CACHE
    默认、后者轴配前者默认各一维 + 按部署选择式
@@ -67,7 +67,6 @@ typedef struct {
 
 static void bind_thresholds(void* opaque) {
     measure_context* context = opaque;
-    lmmp_tune_DIVEXACT_BASECASE_THRESHOLD = 1;
     lmmp_tune_DIVEXACT_MERSENNE_THRESHOLD = context->bind_mrs;
     lmmp_tune_DIVEXACT_MERSENNE_CACHE_THRESHOLD = context->bind_cache;
 }
@@ -79,7 +78,7 @@ static void reset_output(void* opaque) {
 
 static mp_limb_t call_entry(void* opaque) {
     measure_context* context = opaque;
-    lmmp_divexact_(context->dst, context->np, context->nn, context->dp, context->dn);
+    lmmp_divexact_unbalance_(context->dst, context->np, context->nn, context->dp, context->dn, NULL);
     return context->dst[0] ^ context->dst[context->nn - context->dn] ^ context->np[0];
 }
 
@@ -109,20 +108,20 @@ static void recommend_stepped(const char* name, const double* scores, const unsi
     printf("recommended %s = %d\n", name, best);
 }
 
-/* 按绑定强制跑完整入口并与构造商 q 互比（oracle 锚点） */
+/* 按绑定强制走不平衡路径，再与构造商 q 对拍 */
 static int check_rung(measure_context* context, mp_srcptr q, mp_size_t qa, mp_size_t bind_mrs, mp_size_t bind_cache) {
     context->bind_mrs = bind_mrs;
     context->bind_cache = bind_cache;
     bind_thresholds(context);
     lmmp_zero(context->dst, context->nn - context->dn + 2);
-    lmmp_divexact_(context->dst, context->np, context->nn, context->dp, context->dn);
+    call_entry(context);
     return lmmp_cmp_(context->dst, q, qa) == 0 && context->dst[qa] == 0;
 }
 
 static void print_info(void) {
     printf("program=tune_numth_divexact_modm\n");
     printf("parameters=DIVEXACT_MERSENNE_THRESHOLD,DIVEXACT_MERSENNE_CACHE_THRESHOLD (mu block-product ladder)\n");
-    printf("consumer=lmmp_divexact_mu_run_ dp*qp block loop (via lmmp_divexact_ unbalance rung)\n");
+    printf("consumer=lmmp_divexact_mu_run_ dp*qp block loop (via lmmp_divexact_unbalance_)\n");
     printf("binding_mode=runtime-branch\n");
     printf("default_mrs=%llu default_cache=%llu\n", (unsigned long long)DIVEXACT_MERSENNE_THRESHOLD,
            (unsigned long long)DIVEXACT_MERSENNE_CACHE_THRESHOLD);
@@ -184,7 +183,6 @@ int main(int argc, char** argv) {
     unsigned long cache_counts[CACHE_CAND_MAX + 1] = {0};
     const mp_size_t saved_mrs = lmmp_tune_DIVEXACT_MERSENNE_THRESHOLD;
     const mp_size_t saved_cache = lmmp_tune_DIVEXACT_MERSENNE_CACHE_THRESHOLD;
-    const mp_size_t saved_bc = lmmp_tune_DIVEXACT_BASECASE_THRESHOLD;
     unsigned stable_points = 0, unstable_points = 0;
 
     printf("# program=tune_numth_divexact_modm\n");
@@ -193,7 +191,7 @@ int main(int argc, char** argv) {
     printf("# default_mrs=%llu default_cache=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
            (unsigned long long)DIVEXACT_MERSENNE_THRESHOLD, (unsigned long long)DIVEXACT_MERSENNE_CACHE_THRESHOLD,
            options.seed, options.samples, options.min_ms, options.mad_limit);
-    printf("# rungs: A=plain B=mersenne-dispatch C=fft-cache; per-point forced binding via full entry, root gate pinned off\n");
+    printf("# rungs: A=plain B=mersenne-dispatch C=fft-cache; per-point forced binding via lmmp_divexact_unbalance_\n");
     printf("# MULLO_DC keeps default (in<=3dn/4+1<%llu, mullo cache always off); MUL/SQR_MERSENNE_* unbound\n",
            (unsigned long long)lmmp_tune_MULLO_DC_THRESHOLD);
     lmmp_tune_print_env_comment();
@@ -326,7 +324,6 @@ int main(int argc, char** argv) {
     }
     lmmp_tune_DIVEXACT_MERSENNE_THRESHOLD = saved_mrs;
     lmmp_tune_DIVEXACT_MERSENNE_CACHE_THRESHOLD = saved_cache;
-    lmmp_tune_DIVEXACT_BASECASE_THRESHOLD = saved_bc;
     lmmp_free(storage);
     lmmp_global_deinit();
     return result;

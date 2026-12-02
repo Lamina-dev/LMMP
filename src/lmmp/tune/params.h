@@ -55,7 +55,10 @@ LMMP_API extern mp_size_t lmmp_tune_FROM_STR_BASEPOW_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_FROM_STR_DIVIDE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_TO_STR_BASEPOW_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_TO_STR_DIVIDE_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_RESIDUE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_BASECASE_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_BIDIRECTIONAL_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_DIVIDE_MODM_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_MERSENNE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_MERSENNE_CACHE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD;
@@ -78,6 +81,8 @@ LMMP_API extern mp_size_t lmmp_tune_BINOMIAL_DIV_K_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_POW_1_EXP_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_POW_WIN2_EXP_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_POW_WIN2_N_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_BINVERT_N_DC_SPLIT_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_BINVERT_N_DC_MODM_THRESHOLD;
 
 #ifdef __cplusplus
 }

@@ -19,7 +19,7 @@
 #  SPDX-License-Identifier: LGPL-3.0-or-later
 
 function(lmmp_read_option_catalog output_variable)
-    set(_catalog_file "${CMAKE_CURRENT_LIST_DIR}/config.options")
+    set(_catalog_file "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/config.options")
     if(NOT EXISTS "${_catalog_file}")
         message(FATAL_ERROR "LMMP option catalog not found: ${_catalog_file}")
     endif()

@@ -63,6 +63,10 @@
 // binvert 分派斜率阈值（定点 1/256）：n/na >= 阈值/256 时走线性递推不平衡算法，
 // 否则高位补零走平衡牛顿
 #define BINVERT_UNBALANCE_SLOPE_THRESHOLD 320
+// binvert 平衡牛顿第一乘改用拆乘的 n 的阈值
+#define BINVERT_N_DC_SPLIT_THRESHOLD 8
+// binvert 平衡牛顿第一乘改用梅森乘法的 n 的阈值
+#define BINVERT_N_DC_MODM_THRESHOLD 257
 // REDC 归约的 q*m 高半积中，使用梅森变换的阈值
 #define REDC_MERSENNE_THRESHOLD 72
 // REDC 归约的 basecase 阈值
@@ -75,8 +79,14 @@
 #define HGCD_MODMUL_CACHE_THRESHOLD 7200
 // hgcd 矩阵应用模乘的低档：朴素调整改走梅森乘法（分发入口，不缓存）
 #define HGCD_MODMUL_THRESHOLD 7200
+// 单 limb 精确除法改用每次求 2 limb 商的被除数长度阈值
+#define DIVEXACT_RESIDUE_THRESHOLD 16
 // 精确除法中，除数小于此阈值时使用朴素法
 #define DIVEXACT_BASECASE_THRESHOLD 96
+// 近平衡精确除法使用双向求商的除数长度上限
+#define DIVEXACT_BIDIRECTIONAL_THRESHOLD 1024
+// 分治精确除法改用梅森乘法恢复乘积中段的商长下限
+#define DIVEXACT_DIVIDE_MODM_THRESHOLD 160
 // divexact mu 主循环中，使用梅森变换的阈值
 #define DIVEXACT_MERSENNE_THRESHOLD 64
 // divexact mu 主循环中，使用梅森缓存变换的阈值
@@ -84,9 +94,9 @@
 // 使用梅森乘法计算高位的阈值
 #define MULHI_MERSENNE_THRESHOLD 519
 // 试除法分派阈值：nn 达到此值使用 chunk-4 方法
-#define TRIALDIV_PREINV_THRESHOLD 12
+#define TRIALDIV_PREINV_THRESHOLD 10
 // 试除法分派阈值：nn 达到此值起用 chunk-8 方法
-#define TRIALDIV_K8_THRESHOLD 192
+#define TRIALDIV_K8_THRESHOLD 128
 
 #define ODD_FACTORIAL_SIZE 25
 #define NPR_SHORT_LIMIT (0xffff)

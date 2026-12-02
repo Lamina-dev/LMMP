@@ -28,80 +28,16 @@
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "numth/is_prime.h"
-
-/*
-mont63 只能用于小于 2^63 的数，否则会溢出导致计算结果不正确
-mont64 可以用于任意大小的数，但由于考虑了溢出的情况，所以速度理论上会慢一些（并未详细测试）
-*/
-#define MONT63_MAX ((ulong)(0x7fffffffffffffff))
-
-static inline ulong mont64_reduce(u128 t, ulong m, ulong m_inv) {
-    // sum = k*m + t < 2^129，第 129 位 c 由 128 位回绕捕获
-    ulong k = _u128low(t) * m_inv;
-    u128 km = (u128)k * m;
-    u128 sum = km + t;
-    uint c = sum < km;
-    ulong hi = _u128high(sum);
-    if (c) return hi - m;  // 2^128 + hi - m 的低 128 位高位即结果
-    return hi >= m ? hi - m : hi;
-}
-
-static inline ulong mont_R2(ulong m) {
-    mp_bitcnt_t shift = 0;
-    clz_shl_u64(m, m, shift);
-    return _bpow_preinv_(m, shift, 2, lmmp_inv_1_(m));
-}
-
-static inline ulong mont64_R2(ulong m) {
-    return mont_R2(m);
-}
-
-static inline ulong to_mont64(ulong x, ulong R2, ulong m, ulong m_inv) {
-    return mont64_reduce((u128)x * R2, m, m_inv);
-}
-
-static inline ulong mont64_mul(ulong a, ulong b, ulong m, ulong m_inv) {
-    return mont64_reduce((u128)a * b, m, m_inv);
-}
-
-static inline ulong mont63_reduce(u128 t, ulong m, ulong m_inv) {
-    // m < 2^63 时 k*m + t < 2^127，无 129 位溢出
-    ulong k = _u128low(t) * m_inv;
-    u128 sum = (u128)k * m + t;
-    ulong hi = _u128high(sum);
-    return hi >= m ? hi - m : hi;
-}
-
-static inline ulong mont63_R2(ulong m) {
-    return mont_R2(m);
-}
-
-static inline ulong to_mont63(ulong x, ulong R2, ulong m, ulong m_inv) {
-    return mont63_reduce((u128)x * R2, m, m_inv);
-}
-
-static inline ulong mont63_mul(ulong a, ulong b, ulong m, ulong m_inv) {
-    return mont63_reduce((u128)a * b, m, m_inv);
-}
+#include "numth/redc.h"
 
 /*
     强伪素数第二阶段检查：v = b^d（蒙域）已算出。
     one/m_1 为蒙域的 1 与 m-1。
 */
-static inline int sprp_check63(ulong v, ulong t, ulong m, ulong m_inv, ulong one, ulong m_1) {
+static inline int sprp_check(ulong v, ulong t, ulong m, ulong m_inv, ulong one, ulong m_1) {
     if (v == one || v == m_1) return 1;
     for (t--; t > 0; t--) {
-        v = mont63_mul(v, v, m, m_inv);
-        if (v == m_1) return 1;
-        if (v == one) return 0;
-    }
-    return 0;
-}
-
-static inline int sprp_check64(ulong v, ulong t, ulong m, ulong m_inv, ulong one, ulong m_1) {
-    if (v == one || v == m_1) return 1;
-    for (t--; t > 0; t--) {
-        v = mont64_mul(v, v, m, m_inv);
+        v = mont1_mul(v, v, m, m_inv);
         if (v == m_1) return 1;
         if (v == one) return 0;
     }
@@ -113,141 +49,84 @@ static inline int sprp_check64(ulong v, ulong t, ulong m, ulong m_inv, ulong one
    base_j = 2^(2^j)*B 不变量，结果恒在蒙域；平方链与 v 乘链相互独立，
    乱序执行可重叠。
 */
-static inline ulong powmod2_63(ulong d, ulong R2, ulong m, ulong m_inv) {
-    ulong v = to_mont63(1, R2, m, m_inv);
-    ulong base = to_mont63(2, R2, m, m_inv);
+static inline ulong powmod_base2(ulong d, ulong R2, ulong m, ulong m_inv) {
+    ulong v = mont1_redc(R2, m, m_inv);
+    ulong base = mont1_mul(2, R2, m, m_inv);
     while (1) {
-        if (d & 1) v = mont63_mul(v, base, m, m_inv);
+        if (d & 1) v = mont1_mul(v, base, m, m_inv);
         d >>= 1;
         if (d == 0) break;
-        base = mont63_mul(base, base, m, m_inv);
+        base = mont1_mul(base, base, m, m_inv);
     }
     return v;
 }
 
-static inline ulong powmod2_64(ulong d, ulong R2, ulong m, ulong m_inv) {
-    ulong v = to_mont64(1, R2, m, m_inv);
-    ulong base = to_mont64(2, R2, m, m_inv);
-    while (1) {
-        if (d & 1) v = mont64_mul(v, base, m, m_inv);
-        d >>= 1;
-        if (d == 0) break;
-        base = mont64_mul(base, base, m, m_inv);
-    }
-    return v;
-}
-
-static void powmod_win3_63(ulong *pv, ulong bm, ulong d, int ebits, ulong m, ulong m_inv) {
+static void powmod_win3(ulong *pv, ulong bm, ulong d, int ebits, ulong m, ulong m_inv) {
     ulong w[8], v = bm;
     int bit = ebits - 2;
     w[1] = bm;
-    w[2] = mont63_mul(bm, bm, m, m_inv);
-    w[3] = mont63_mul(w[2], bm, m, m_inv);
-    w[4] = mont63_mul(w[2], w[2], m, m_inv);
-    w[5] = mont63_mul(w[4], bm, m, m_inv);
-    w[6] = mont63_mul(w[3], w[3], m, m_inv);
-    w[7] = mont63_mul(w[6], bm, m, m_inv);
+    w[2] = mont1_mul(bm, bm, m, m_inv);
+    w[3] = mont1_mul(w[2], bm, m, m_inv);
+    w[4] = mont1_mul(w[2], w[2], m, m_inv);
+    w[5] = mont1_mul(w[4], bm, m, m_inv);
+    w[6] = mont1_mul(w[3], w[3], m, m_inv);
+    w[7] = mont1_mul(w[6], bm, m, m_inv);
     while (bit >= 2) {
-        v = mont63_mul(v, v, m, m_inv);
-        v = mont63_mul(v, v, m, m_inv);
-        v = mont63_mul(v, v, m, m_inv);
+        v = mont1_mul(v, v, m, m_inv);
+        v = mont1_mul(v, v, m, m_inv);
+        v = mont1_mul(v, v, m, m_inv);
         {
             uint idx = (uint)(d >> (bit - 2)) & 7;
-            if (idx) v = mont63_mul(v, w[idx], m, m_inv);
+            if (idx) v = mont1_mul(v, w[idx], m, m_inv);
         }
         bit -= 3;
     }
     for (; bit >= 0; bit--) {
-        v = mont63_mul(v, v, m, m_inv);
-        if ((d >> bit) & 1) v = mont63_mul(v, bm, m, m_inv);
+        v = mont1_mul(v, v, m, m_inv);
+        if ((d >> bit) & 1) v = mont1_mul(v, bm, m, m_inv);
     }
     *pv = v;
 }
 
-static void powmod2_win3_63(ulong *pv1, ulong *pv2, ulong bm1, ulong bm2, ulong d, int ebits, ulong m, ulong m_inv) {
+static void powmod2_win3(ulong *pv1, ulong *pv2, ulong bm1, ulong bm2, ulong d, int ebits, ulong m, ulong m_inv) {
     ulong w1[8], w2[8], v1 = bm1, v2 = bm2;
     int bit = ebits - 2;
     w1[1] = bm1;
-    w1[2] = mont63_mul(bm1, bm1, m, m_inv);
-    w1[3] = mont63_mul(w1[2], bm1, m, m_inv);
-    w1[4] = mont63_mul(w1[2], w1[2], m, m_inv);
-    w1[5] = mont63_mul(w1[4], bm1, m, m_inv);
-    w1[6] = mont63_mul(w1[3], w1[3], m, m_inv);
-    w1[7] = mont63_mul(w1[6], bm1, m, m_inv);
+    w1[2] = mont1_mul(bm1, bm1, m, m_inv);
+    w1[3] = mont1_mul(w1[2], bm1, m, m_inv);
+    w1[4] = mont1_mul(w1[2], w1[2], m, m_inv);
+    w1[5] = mont1_mul(w1[4], bm1, m, m_inv);
+    w1[6] = mont1_mul(w1[3], w1[3], m, m_inv);
+    w1[7] = mont1_mul(w1[6], bm1, m, m_inv);
     w2[1] = bm2;
-    w2[2] = mont63_mul(bm2, bm2, m, m_inv);
-    w2[3] = mont63_mul(w2[2], bm2, m, m_inv);
-    w2[4] = mont63_mul(w2[2], w2[2], m, m_inv);
-    w2[5] = mont63_mul(w2[4], bm2, m, m_inv);
-    w2[6] = mont63_mul(w2[3], w2[3], m, m_inv);
-    w2[7] = mont63_mul(w2[6], bm2, m, m_inv);
+    w2[2] = mont1_mul(bm2, bm2, m, m_inv);
+    w2[3] = mont1_mul(w2[2], bm2, m, m_inv);
+    w2[4] = mont1_mul(w2[2], w2[2], m, m_inv);
+    w2[5] = mont1_mul(w2[4], bm2, m, m_inv);
+    w2[6] = mont1_mul(w2[3], w2[3], m, m_inv);
+    w2[7] = mont1_mul(w2[6], bm2, m, m_inv);
     while (bit >= 2) {
-        v1 = mont63_mul(v1, v1, m, m_inv);
-        v2 = mont63_mul(v2, v2, m, m_inv);
-        v1 = mont63_mul(v1, v1, m, m_inv);
-        v2 = mont63_mul(v2, v2, m, m_inv);
-        v1 = mont63_mul(v1, v1, m, m_inv);
-        v2 = mont63_mul(v2, v2, m, m_inv);
+        v1 = mont1_mul(v1, v1, m, m_inv);
+        v2 = mont1_mul(v2, v2, m, m_inv);
+        v1 = mont1_mul(v1, v1, m, m_inv);
+        v2 = mont1_mul(v2, v2, m, m_inv);
+        v1 = mont1_mul(v1, v1, m, m_inv);
+        v2 = mont1_mul(v2, v2, m, m_inv);
         {
             uint idx = (uint)(d >> (bit - 2)) & 7;
             if (idx) {
-                v1 = mont63_mul(v1, w1[idx], m, m_inv);
-                v2 = mont63_mul(v2, w2[idx], m, m_inv);
+                v1 = mont1_mul(v1, w1[idx], m, m_inv);
+                v2 = mont1_mul(v2, w2[idx], m, m_inv);
             }
         }
         bit -= 3;
     }
     for (; bit >= 0; bit--) {
-        v1 = mont63_mul(v1, v1, m, m_inv);
-        v2 = mont63_mul(v2, v2, m, m_inv);
+        v1 = mont1_mul(v1, v1, m, m_inv);
+        v2 = mont1_mul(v2, v2, m, m_inv);
         if ((d >> bit) & 1) {
-            v1 = mont63_mul(v1, bm1, m, m_inv);
-            v2 = mont63_mul(v2, bm2, m, m_inv);
-        }
-    }
-    *pv1 = v1;
-    *pv2 = v2;
-}
-
-static void powmod2_win3_64(ulong *pv1, ulong *pv2, ulong bm1, ulong bm2, ulong d, int ebits, ulong m, ulong m_inv) {
-    ulong w1[8], w2[8], v1 = bm1, v2 = bm2;
-    int bit = ebits - 2;
-    w1[1] = bm1;
-    w1[2] = mont64_mul(bm1, bm1, m, m_inv);
-    w1[3] = mont64_mul(w1[2], bm1, m, m_inv);
-    w1[4] = mont64_mul(w1[2], w1[2], m, m_inv);
-    w1[5] = mont64_mul(w1[4], bm1, m, m_inv);
-    w1[6] = mont64_mul(w1[3], w1[3], m, m_inv);
-    w1[7] = mont64_mul(w1[6], bm1, m, m_inv);
-    w2[1] = bm2;
-    w2[2] = mont64_mul(bm2, bm2, m, m_inv);
-    w2[3] = mont64_mul(w2[2], bm2, m, m_inv);
-    w2[4] = mont64_mul(w2[2], w2[2], m, m_inv);
-    w2[5] = mont64_mul(w2[4], bm2, m, m_inv);
-    w2[6] = mont64_mul(w2[3], w2[3], m, m_inv);
-    w2[7] = mont64_mul(w2[6], bm2, m, m_inv);
-    while (bit >= 2) {
-        v1 = mont64_mul(v1, v1, m, m_inv);
-        v2 = mont64_mul(v2, v2, m, m_inv);
-        v1 = mont64_mul(v1, v1, m, m_inv);
-        v2 = mont64_mul(v2, v2, m, m_inv);
-        v1 = mont64_mul(v1, v1, m, m_inv);
-        v2 = mont64_mul(v2, v2, m, m_inv);
-        {
-            uint idx = (uint)(d >> (bit - 2)) & 7;
-            if (idx) {
-                v1 = mont64_mul(v1, w1[idx], m, m_inv);
-                v2 = mont64_mul(v2, w2[idx], m, m_inv);
-            }
-        }
-        bit -= 3;
-    }
-    for (; bit >= 0; bit--) {
-        v1 = mont64_mul(v1, v1, m, m_inv);
-        v2 = mont64_mul(v2, v2, m, m_inv);
-        if ((d >> bit) & 1) {
-            v1 = mont64_mul(v1, bm1, m, m_inv);
-            v2 = mont64_mul(v2, bm2, m, m_inv);
+            v1 = mont1_mul(v1, bm1, m, m_inv);
+            v2 = mont1_mul(v2, bm2, m, m_inv);
         }
     }
     *pv1 = v1;
@@ -269,22 +148,22 @@ LMMP_NOINLINE bool lmmp_is_prime_ulong_notrial_(ulong n) {
         if (n % bases[1] == 0)
             return false;
 
-        ulong m_inv = -lmmp_binvert_ulong_(n);
-        ulong R2 = mont63_R2(n);
-        ulong one = to_mont63(1, R2, n, m_inv);
-        ulong m_1 = to_mont63(n - 1, R2, n, m_inv);
+        ulong m_inv = lmmp_binvert_ulong_(n);
+        ulong R2 = mont1_R2(n);
+        ulong one = mont1_redc(R2, n, m_inv);
+        ulong m_1 = mont1_mul(n - 1, R2, n, m_inv);
 
         ulong d;
         ulong t;
         ctz_shr_u64(d, n - 1, t);
         int eb = lmmp_limb_bits_(d);
 
-        ulong v2 = powmod2_63(d, R2, n, m_inv);
-        if (!sprp_check63(v2, t, n, m_inv, one, m_1)) return false;
+        ulong v2 = powmod_base2(d, R2, n, m_inv);
+        if (!sprp_check(v2, t, n, m_inv, one, m_1)) return false;
 
         ulong v;
-        powmod_win3_63(&v, to_mont63(bases[1], R2, n, m_inv), d, eb, n, m_inv);
-        return sprp_check63(v, t, n, m_inv, one, m_1);
+        powmod_win3(&v, mont1_mul(bases[1], R2, n, m_inv), d, eb, n, m_inv);
+        return sprp_check(v, t, n, m_inv, one, m_1);
     } else {
         ushort bases[3];
         ulong bbmask = dj_base64[((0x3AC69A35UL * n) & 0xFFFFFFFFUL) >> 18];
@@ -299,46 +178,26 @@ LMMP_NOINLINE bool lmmp_is_prime_ulong_notrial_(ulong n) {
         if (n % bases[2] == 0)
             return n == bases[2];
 
-        ulong one = 1;
-        ulong m_1 = n - 1;
-        ulong m_inv = -lmmp_binvert_ulong_(n);
+        ulong m_inv = lmmp_binvert_ulong_(n);
+        ulong R2 = mont1_R2(n);
+        ulong one = mont1_redc(R2, n, m_inv);
+        ulong m_1 = mont1_mul(n - 1, R2, n, m_inv);
 
         ulong d;
         ulong t;
         ctz_shr_u64(d, n - 1, t);
         int eb = lmmp_limb_bits_(d);
 
-        if (n <= MONT63_MAX) {
-            ulong R2 = mont63_R2(n);
-            one = to_mont63(one, R2, n, m_inv);
-            m_1 = to_mont63(m_1, R2, n, m_inv);
+        ulong v2 = powmod_base2(d, R2, n, m_inv);
+        if (!sprp_check(v2, t, n, m_inv, one, m_1)) return false;
 
-            ulong v2 = powmod2_63(d, R2, n, m_inv);
-            if (!sprp_check63(v2, t, n, m_inv, one, m_1)) return false;
-
-            /* 双基底交错 + 3 位窗口 */
-            ulong bm1 = to_mont63(bases[1], R2, n, m_inv);
-            ulong bm2 = to_mont63(bases[2], R2, n, m_inv);
-            ulong v1, v2_;
-            powmod2_win3_63(&v1, &v2_, bm1, bm2, d, eb, n, m_inv);
-            if (!sprp_check63(v1, t, n, m_inv, one, m_1)) return false;
-            return sprp_check63(v2_, t, n, m_inv, one, m_1);
-        } else {
-            ulong R2 = mont64_R2(n);
-            one = to_mont64(one, R2, n, m_inv);
-            m_1 = to_mont64(m_1, R2, n, m_inv);
-
-            ulong v2 = powmod2_64(d, R2, n, m_inv);
-            if (!sprp_check64(v2, t, n, m_inv, one, m_1)) return false;
-
-            /* 双基底交错 + 3 位窗口 */
-            ulong bm1 = to_mont64(bases[1], R2, n, m_inv);
-            ulong bm2 = to_mont64(bases[2], R2, n, m_inv);
-            ulong v1, v2_;
-            powmod2_win3_64(&v1, &v2_, bm1, bm2, d, eb, n, m_inv);
-            if (!sprp_check64(v1, t, n, m_inv, one, m_1)) return false;
-            return sprp_check64(v2_, t, n, m_inv, one, m_1);
-        }
+        /* 双基底交错 + 3 位窗口 */
+        ulong bm1 = mont1_mul(bases[1], R2, n, m_inv);
+        ulong bm2 = mont1_mul(bases[2], R2, n, m_inv);
+        ulong v1, v2_;
+        powmod2_win3(&v1, &v2_, bm1, bm2, d, eb, n, m_inv);
+        if (!sprp_check(v1, t, n, m_inv, one, m_1)) return false;
+        return sprp_check(v2_, t, n, m_inv, one, m_1);
     }
 }
 

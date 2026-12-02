@@ -29,19 +29,19 @@
 #include "impl/tmp_alloc.h"
 #include "impl/trialdiv.h"
 
-#define MAX_T ((ulong)0x7fffffffffff)
+#define MAX_T ((ulong)0xffffffffffff)
 
 /* 块数的理论上限：全部奇素数的乘积不到 2^94548（θ(65535) < 65535），而每个
- * 满块的积都不小于 2^47，所以满块至多 2011 个，再加最后一个乘不满的块，总共
- * 不会超过 2012 个。容量翻倍时以它封顶，绝不给出超出这个数的空间 */
-#define TRIALDIV_BLK_MAX ((ushort)2012)
+ * 满块的积都不小于 2^48，所以满块至多 1970 个，再加最后一个乘不满的块，总共
+ * 不会超过 1971 个。容量翻倍时以它封顶，绝不给出超出这个数的空间 */
+#define TRIALDIV_BLK_MAX ((ushort)1971)
 
 /**
  * 块内字段分三组、各组只初始化到 [0,bn_x)，其余首次使用时才初始化，纯小 nn 负载不付 chunk
  * 组预处理、纯大 nn 负载不付 preinv 组预处理：
- *   打包组   t/p0/pn        建块即得
- *   preinv 组 k/inv         首个 preinv 函数调用覆盖到该块时算
- *   chunk 组  dinv/r2/base/mi  首个 chunk 函数调用覆盖到该块时算
+ *   打包组     t/p0/pn        建块即得
+ *   preinv 组 k/inv          首个 preinv 函数调用覆盖到该块时算
+ *   chunk  组 dinv/r2/base   首个 chunk 函数调用覆盖到该块时算
  */
 typedef struct trialdiv_blk {
     ulong t;     // 素数块积，也即除数
@@ -49,7 +49,6 @@ typedef struct trialdiv_blk {
     ulong dinv;  // chunk 组：t*dinv==1 mod B
     ulong r2;    // chunk 组：B^2 mod t
     ulong base;  // chunk 组：B mod t
-    ulong mi;    // chunk 组：-dinv mod B
     ushort p0;   // 打包组：块首素数在 prime_short_table 的下标
     ushort pn;   // 打包组：块内素数个数
     uchar k;     // preinv 组：lmmp_leading_zeros_(t)
@@ -125,9 +124,9 @@ static void trialdiv_init_inv_(ushort n) {
 }
 
 /**
- * @brief 给 [bn_chunk,n) 的块补算 chunk 函数要用的 dinv、mi、r2、base
+ * @brief 给 [bn_chunk,n) 的块补算 chunk 函数要用的 dinv、r2、base
  * @param n 要补到的块数，不超过 bn
- * @note dinv 是 t 模 2^64 的逆元，mi 就是它的相反数；r2 与 base 共享一次
+ * @note dinv 是 t 模 2^64 的正逆元；r2 与 base 共享一次
  *       inv_1_ 未填的块顺手存进 preinv 组字段并推进其已初始化位置（已填的块直接复用），
  *       后续 preinv 函数免再算。已经算过的块不会再算
  */
@@ -135,7 +134,6 @@ static void trialdiv_init_chunk_(ushort n) {
     for (ushort i = G.bn_chunk; i < n; ++i) {
         trialdiv_blk* b = &G.blks[i];
         b->dinv = lmmp_binvert_ulong_(b->t);
-        b->mi = -b->dinv;
         ulong m = b->t;
         mp_bitcnt_t k = 0;
         clz_shl_u64(m, m, k);
@@ -160,11 +158,11 @@ static mp_limb_t trialdiv_preinv_(mp_srcptr np, mp_size_t nn, const trialdiv_blk
 }
 
 static mp_limb_t trialdiv_chunk4_(mp_srcptr np, mp_size_t nn, const trialdiv_blk* b) {
-    return lmmp_mod_4chunk_1_(np, nn, b->t, b->dinv, b->r2, b->base, b->mi);
+    return lmmp_mod_4chunk_1_(np, nn, b->t, b->dinv, b->r2, b->base);
 }
 
 static mp_limb_t trialdiv_chunk8_(mp_srcptr np, mp_size_t nn, const trialdiv_blk* b) {
-    return lmmp_mod_8chunk_1_(np, nn, b->t, b->dinv, b->r2, b->base, b->mi);
+    return lmmp_mod_8chunk_1_(np, nn, b->t, b->dinv, b->r2, b->base);
 }
 
 bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {

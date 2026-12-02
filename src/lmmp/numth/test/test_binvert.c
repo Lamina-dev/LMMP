@@ -23,6 +23,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "cases.h"
+#include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
 #include <string.h>
@@ -80,7 +81,11 @@ TEST_CASE("numth/binvert", binvert_2_3_4) {
 
 TEST_CASE("numth/binvert", binvert_n_dc) {
     u64 seed = 0x0f1e2d3c4b5a6978ull;
-    const mp_size_t n_values[] = {1, 2, 3, 4, 5, 10, 20, 40, 80, 120};
+    const mp_size_t split = BINVERT_N_DC_SPLIT_THRESHOLD;
+    const mp_size_t modm = BINVERT_N_DC_MODM_THRESHOLD;
+    const mp_size_t n_values[] = {1, 2, 3, 4, 5, 10, 20, 40, 80, 120,
+                                  split - 1, split, split + 1, modm - 1, modm, modm + 1,
+                                  512, 768, 1024, 2048, 4095, 4096, 4097, 8192};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
         mp_size_t n = n_values[n_index];
         mp_ptr a = alloc_limbs(n), inv = alloc_limbs(n), tp = alloc_limbs((5 * n + 5) / 2);
@@ -88,6 +93,46 @@ TEST_CASE("numth/binvert", binvert_n_dc) {
         a[0] |= 1;
         lmmp_binvert_n_dc_(inv, a, n, tp);
         verify_inverse(a, n, inv, n);
+        lmmp_free(a); lmmp_free(inv); lmmp_free(tp);
+    }
+}
+
+TEST_CASE("numth/binvert", binvert_n_dc_oob) {
+    // 回归：高段取负前为零（not 后全 FF）时，无长度 lmmp_inc 的进位曾越过
+    // 输出第 n 个 limb（越界写 dst[n]）。a=[1,0,...,0] 时各级中段恒为零，
+    // 每一层取负都触发该形状；输出与 tp 后各放两个金丝雀 limb。
+    const mp_size_t n_values[] = {5, 6, 7, 8, 9, 10, 16, 384, 385, 4096, 4097};
+    for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
+        mp_size_t n = n_values[n_index];
+        mp_ptr a = alloc_limbs(n);
+        mp_ptr inv = alloc_limbs(n + 2), tp = alloc_limbs((5 * n + 5) / 2 + 2);
+        lmmp_zero(a, n);
+        a[0] = 1;
+        inv[n] = inv[n + 1] = 12345;
+        tp[(5 * n + 5) / 2] = tp[(5 * n + 5) / 2 + 1] = 12345;
+        lmmp_binvert_n_dc_(inv, a, n, tp);
+        // a=1 的逆元就是 1
+        TEST_CHECK_EQ(inv[0], 1ull);
+        for (mp_size_t i = 1; i < n; ++i) TEST_CHECK_EQ(inv[i], 0ull);
+        TEST_CHECK_EQ(inv[n], 12345ull);
+        TEST_CHECK_EQ(inv[n + 1], 12345ull);
+        TEST_CHECK_EQ(tp[(5 * n + 5) / 2], 12345ull);
+        TEST_CHECK_EQ(tp[(5 * n + 5) / 2 + 1], 12345ull);
+        lmmp_free(a); lmmp_free(inv); lmmp_free(tp);
+    }
+    // 全 1 输入覆盖 m==n 的零余数，以及 m>n 时直接取中段的路径。
+    const mp_size_t modm = BINVERT_N_DC_MODM_THRESHOLD;
+    const mp_size_t ones_values[] = {modm, lmmp_mersenne_next_size_(modm), 4096, 8192};
+    for (size_t i = 0; i < ARRAY_SIZE(ones_values); ++i) {
+        mp_size_t n = ones_values[i];
+        mp_ptr a = alloc_limbs(n), inv = alloc_limbs(n + 1), tp = alloc_limbs((5 * n + 5) / 2 + 1);
+        for (mp_size_t j = 0; j < n; ++j) a[j] = ~(mp_limb_t)0;
+        inv[n] = 12345;
+        tp[(5 * n + 5) / 2] = 12345;
+        lmmp_binvert_n_dc_(inv, a, n, tp);
+        verify_inverse(a, n, inv, n);
+        TEST_CHECK_EQ(inv[n], 12345ull);
+        TEST_CHECK_EQ(tp[(5 * n + 5) / 2], 12345ull);
         lmmp_free(a); lmmp_free(inv); lmmp_free(tp);
     }
 }
@@ -225,6 +270,7 @@ void test_binvert(void) {
     TEST_RUN("numth/binvert", binvert_uint_ulong);
     TEST_RUN("numth/binvert", binvert_2_3_4);
     TEST_RUN("numth/binvert", binvert_n_dc);
+    TEST_RUN("numth/binvert", binvert_n_dc_oob);
     TEST_RUN("numth/binvert", binvert_near_balanced);
     TEST_RUN("numth/binvert", bninv_power2_top_limb);
     TEST_RUN("numth/binvert", binvert_unbalanced_variants);

@@ -22,9 +22,9 @@
 // void lmmp_divexact_by3_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
 // void lmmp_divexact_by9_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
 // void lmmp_divexact_by15_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
-
 //
 //   dst=x0, numa=x1, na=x2
+
 #include "lmmp_asm.h"
 
 .text
@@ -35,73 +35,61 @@
 .globl ASM_GSYM(lmmp_divexact_by3_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_by3_):
-    movz    x8, #0xAAAA, lsl #48
-    movk    x8, #0xAAAA, lsl #32        // INV3 = 3^(-1) mod B
-    movk    x8, #0xAAAA, lsl #16
-    movk    x8, #0xAAAB
-    mov     x10, #0                     // c = 0
-    ands    x17, x2, #3                 // remainder limbs first
-    b.eq    Lby3_groups
+    mov     x3, #0xAAAAAAAAAAAAAAAA
+    mov     x4, #0xAAAAAAAAAAAAAAAA
+    movk    x4, #0xAAAB
+    adr     x5, Lby3_table
+    add     x17, x5, #56
+    add     x15, x5, #112
+    mov     w6, #4
+    mov     w16, #3
+    subs    x2, x2, #2
+    b.lo    Lby3_tail
 
-Lby3_scalar:
-    ldr     x9, [x1], #8                // s
-    subs    x12, x9, x10                // l = s - c, C = !borrow
-    mul     x14, x12, x8                // q = l * INV3
-    str     x14, [x0], #8
-    lsr     x15, x14, #63               // u = [q >= 2^63]
-    cinc    x15, x15, lo                // u + borrow
-    cmp     x12, x14                    // lo = [l < q]
-    cinc    x10, x15, lo                // c' = borrow + u + [l < q]
-    subs    x17, x17, #1
-    b.ne    Lby3_scalar
-
-Lby3_groups:
-    lsr     x2, x2, #2                  // 4 limbs per group
-    cbz     x2, Lby3_ret
-
-.p2align 2
+.p2align 4
 Lby3_loop:
-    ldp     x3, x4, [x1]                // s0, s1
-    subs    x12, x3, x10
-    mul     x14, x12, x8
-    str     x14, [x0]
-    lsr     x15, x14, #63
-    cinc    x15, x15, lo
-    cmp     x12, x14
-    cinc    x10, x15, lo
+    ldp     x8, x9, [x1], #16
+    umulh   x10, x8, x4
+    mul     x11, x8, x4
+    umulh   x12, x9, x4
+    mul     x13, x9, x4
+    madd    x13, x8, x3, x13
+    add     x13, x13, x10                // x13:x11 = [numa,2]*d^(-1) mod B^2
 
-    subs    x12, x4, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #8]
-    lsr     x15, x14, #63
-    cinc    x15, x15, lo
-    cmp     x12, x14
-    cinc    x10, x15, lo
+    lsr     x10, x10, #1
+    lsr     x12, x12, #1
+    msub    x8, x10, x16, x8             // s0 mod 3
+    msub    x9, x12, x16, x9             // s1 mod 3
+    add     w8, w8, w9
+    ldr     x9, [x5, x6, lsl #3]
+    ldr     x14, [x17, x6, lsl #3]
+    ldr     x6, [x15, x6, lsl #3]        // 4 + c
+    sub     w6, w6, w8
+    subs    x11, x11, x9
+    sbc     x13, x13, x14
+    stp     x11, x13, [x0], #16
+    subs    x2, x2, #2
+    b.hs    Lby3_loop
 
-    ldp     x3, x4, [x1, #16]           // s2, s3
-    subs    x12, x3, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #16]
-    lsr     x15, x14, #63
-    cinc    x15, x15, lo
-    cmp     x12, x14
-    cinc    x10, x15, lo
-
-    subs    x12, x4, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #24]
-    lsr     x15, x14, #63
-    cinc    x15, x15, lo
-    cmp     x12, x14
-    cinc    x10, x15, lo
-
-    add     x1, x1, #32
-    add     x0, x0, #32
-    subs    x2, x2, #1
-    b.ne    Lby3_loop
-
-Lby3_ret:
+Lby3_tail:
+    tbz     w2, #0, Lby3_done
+    ldr     x8, [x1]
+    ldr     x9, [x5, x6, lsl #3]
+    mul     x8, x8, x4
+    sub     x8, x8, x9
+    str     x8, [x0]
+Lby3_done:
     ret
+
+// x10:x11 = [numa,2]*d^(-1) mod B^2.
+.macro PAIR_PRODUCT
+    ldp     x8, x9, [x1], #16
+    umulh   x10, x8, x4
+    mul     x11, x8, x4
+    mul     x12, x9, x4
+    madd    x10, x8, x3, x10
+    add     x10, x10, x12
+.endm
 
 // ======================================
 // lmmp_divexact_by9_
@@ -109,72 +97,98 @@ Lby3_ret:
 .globl ASM_GSYM(lmmp_divexact_by9_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_by9_):
-    movz    x8, #0x8E38, lsl #48
-    movk    x8, #0xE38E, lsl #32        // INV9 = 9^(-1) mod B
-    movk    x8, #0x38E3, lsl #16
-    movk    x8, #0x8E39
-    mov     x10, #0
-    ands    x17, x2, #3
-    b.eq    Lby9_groups
+    movz    x3, #0x38E3, lsl #48
+    movk    x3, #0x8E38, lsl #32
+    movk    x3, #0xE38E, lsl #16
+    movk    x3, #0x38E3
+    movz    x4, #0x8E38, lsl #48
+    movk    x4, #0xE38E, lsl #32
+    movk    x4, #0x38E3, lsl #16
+    movk    x4, #0x8E39
+    mov     w5, #9
+    mov     x7, xzr
+    subs    x2, x2, #4
+    b.lo    Lby9_tail
 
-Lby9_scalar:
-    ldr     x9, [x1], #8
-    subs    x12, x9, x10
-    mul     x14, x12, x8
-    str     x14, [x0], #8
-    lsr     x15, x14, #61               // hi = q >> 61
-    cinc    x15, x15, lo                // hi + borrow
-    cmp     x12, x14                    // lo = [l < q]
-    cinc    x10, x15, lo
-    subs    x17, x17, #1
-    b.ne    Lby9_scalar
-
-Lby9_groups:
-    lsr     x2, x2, #2
-    cbz     x2, Lby9_ret
-
-.p2align 2
+.p2align 4
 Lby9_loop:
-    ldp     x3, x4, [x1]
-    subs    x12, x3, x10
-    mul     x14, x12, x8
-    str     x14, [x0]
-    lsr     x15, x14, #61
-    cinc    x15, x15, lo
-    cmp     x12, x14
-    cinc    x10, x15, lo
+    PAIR_PRODUCT
+    mul     x12, x10, x5
+    umulh   x14, x10, x5
+    cmp     x9, x12
+    cinc    x14, x14, lo                 // carry with c=0
+    umulh   x13, x7, x4
+    mul     x12, x7, x4
+    madd    x13, x7, x3, x13
+    subs    x11, x11, x12
+    sbc     x10, x10, x13
+    // c' = (x14 - 2*c) mod 9; 8 == -1 (mod 9).
+    sub     w15, w14, w7, lsl #1
+    add     w15, w15, #18
+    and     w7, w15, #7
+    subs    w7, w7, w15, lsr #3
+    add     w15, w7, #9
+    csel    w7, w7, w15, hs
+    stp     x11, x10, [x0], #16
 
-    subs    x12, x4, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #8]
-    lsr     x15, x14, #61
-    cinc    x15, x15, lo
-    cmp     x12, x14
-    cinc    x10, x15, lo
+    PAIR_PRODUCT
+    mul     x12, x10, x5
+    umulh   x14, x10, x5
+    cmp     x9, x12
+    cinc    x14, x14, lo                 // carry with c=0
+    umulh   x13, x7, x4
+    mul     x12, x7, x4
+    madd    x13, x7, x3, x13
+    subs    x11, x11, x12
+    sbc     x10, x10, x13
+    // c' = (x14 - 2*c) mod 9; 8 == -1 (mod 9).
+    sub     w15, w14, w7, lsl #1
+    add     w15, w15, #18
+    and     w7, w15, #7
+    subs    w7, w7, w15, lsr #3
+    add     w15, w7, #9
+    csel    w7, w7, w15, hs
+    stp     x11, x10, [x0], #16
+    subs    x2, x2, #4
+    b.hs    Lby9_loop
 
-    ldp     x3, x4, [x1, #16]
-    subs    x12, x3, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #16]
-    lsr     x15, x14, #61
-    cinc    x15, x15, lo
-    cmp     x12, x14
-    cinc    x10, x15, lo
-
-    subs    x12, x4, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #24]
-    lsr     x15, x14, #61
-    cinc    x15, x15, lo
-    cmp     x12, x14
-    cinc    x10, x15, lo
-
-    add     x1, x1, #32
-    add     x0, x0, #32
-    subs    x2, x2, #1
-    b.ne    Lby9_loop
-
-Lby9_ret:
+Lby9_tail:
+    tbz     w2, #1, Lby9_one
+    tbz     w2, #0, Lby9_two
+    PAIR_PRODUCT
+    mul     x12, x10, x5
+    umulh   x14, x10, x5
+    cmp     x9, x12
+    cinc    x14, x14, lo                 // carry with c=0
+    umulh   x13, x7, x4
+    mul     x12, x7, x4
+    madd    x13, x7, x3, x13
+    subs    x11, x11, x12
+    sbc     x10, x10, x13
+    // c' = (x14 - 2*c) mod 9; 8 == -1 (mod 9).
+    sub     w15, w14, w7, lsl #1
+    add     w15, w15, #18
+    and     w7, w15, #7
+    subs    w7, w7, w15, lsr #3
+    add     w15, w7, #9
+    csel    w7, w7, w15, hs
+    stp     x11, x10, [x0], #16
+Lby9_one:
+    tbz     w2, #0, Lby9_done
+    ldr     x8, [x1]
+    sub     x8, x8, x7
+    mul     x8, x8, x4
+    str     x8, [x0]
+Lby9_done:
+    ret
+Lby9_two:
+    PAIR_PRODUCT
+    umulh   x13, x7, x4
+    mul     x12, x7, x4
+    madd    x13, x7, x3, x13
+    subs    x11, x11, x12
+    sbc     x10, x10, x13
+    stp     x11, x10, [x0], #16
     ret
 
 // ======================================
@@ -183,75 +197,93 @@ Lby9_ret:
 .globl ASM_GSYM(lmmp_divexact_by15_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_by15_):
-    movz    x8, #0xEEEE, lsl #48
-    movk    x8, #0xEEEE, lsl #32        // INV15 = 15^(-1) mod B
-    movk    x8, #0xEEEE, lsl #16
-    movk    x8, #0xEEEF
-    mov     x10, #0
-    ands    x17, x2, #3
-    b.eq    Lby15_groups
+    mov     x3, #0xEEEEEEEEEEEEEEEE
+    mov     x4, #0xEEEEEEEEEEEEEEEE
+    movk    x4, #0xEEEF
+    mov     w5, #15
+    mov     x7, xzr
+    subs    x2, x2, #4
+    b.lo    Lby15_tail
 
-Lby15_scalar:
-    ldr     x9, [x1], #8
-    subs    x12, x9, x10                // l = s - c, C = !borrow
-    mul     x14, x12, x8                // q = l * INV15
-    str     x14, [x0], #8
-    add     x16, x12, x14               // w = l + q = 16q mod B
-    lsr     x15, x14, #60               // hi = q >> 60
-    cinc    x15, x15, lo                // hi + borrow
-    cmp     x16, x14                    // C = [w >= q]
-    sbc     x10, x15, xzr               // c' = hi + borrow - [w < q]
-    subs    x17, x17, #1
-    b.ne    Lby15_scalar
-
-Lby15_groups:
-    lsr     x2, x2, #2
-    cbz     x2, Lby15_ret
-
-.p2align 2
+.p2align 4
 Lby15_loop:
-    ldp     x3, x4, [x1]
-    subs    x12, x3, x10
-    mul     x14, x12, x8
-    str     x14, [x0]
-    add     x16, x12, x14               // w = l + q
-    lsr     x15, x14, #60
-    cinc    x15, x15, lo
-    cmp     x16, x14
-    sbc     x10, x15, xzr
+    PAIR_PRODUCT
+    mul     x12, x10, x5
+    umulh   x14, x10, x5
+    cmp     x9, x12
+    cinc    x14, x14, lo                 // carry with c=0
+    umulh   x13, x7, x4
+    mul     x12, x7, x4
+    madd    x13, x7, x3, x13
+    subs    x11, x11, x12
+    sbc     x10, x10, x13
+    // c' = (x14 + c) mod 15.
+    add     w15, w14, w7
+    subs    w7, w15, #15
+    csel    w7, w7, w15, hs
+    stp     x11, x10, [x0], #16
 
-    subs    x12, x4, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #8]
-    add     x16, x12, x14               // w = l + q
-    lsr     x15, x14, #60
-    cinc    x15, x15, lo
-    cmp     x16, x14
-    sbc     x10, x15, xzr
+    PAIR_PRODUCT
+    mul     x12, x10, x5
+    umulh   x14, x10, x5
+    cmp     x9, x12
+    cinc    x14, x14, lo                 // carry with c=0
+    umulh   x13, x7, x4
+    mul     x12, x7, x4
+    madd    x13, x7, x3, x13
+    subs    x11, x11, x12
+    sbc     x10, x10, x13
+    // c' = (x14 + c) mod 15.
+    add     w15, w14, w7
+    subs    w7, w15, #15
+    csel    w7, w7, w15, hs
+    stp     x11, x10, [x0], #16
+    subs    x2, x2, #4
+    b.hs    Lby15_loop
 
-    ldp     x3, x4, [x1, #16]
-    subs    x12, x3, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #16]
-    add     x16, x12, x14               // w = l + q
-    lsr     x15, x14, #60
-    cinc    x15, x15, lo
-    cmp     x16, x14
-    sbc     x10, x15, xzr
-
-    subs    x12, x4, x10
-    mul     x14, x12, x8
-    str     x14, [x0, #24]
-    add     x16, x12, x14               // w = l + q
-    lsr     x15, x14, #60
-    cinc    x15, x15, lo
-    cmp     x16, x14
-    sbc     x10, x15, xzr
-
-    add     x1, x1, #32
-    add     x0, x0, #32
-    subs    x2, x2, #1
-    b.ne    Lby15_loop
-
-Lby15_ret:
+Lby15_tail:
+    tbz     w2, #1, Lby15_one
+    tbz     w2, #0, Lby15_two
+    PAIR_PRODUCT
+    mul     x12, x10, x5
+    umulh   x14, x10, x5
+    cmp     x9, x12
+    cinc    x14, x14, lo                 // carry with c=0
+    umulh   x13, x7, x4
+    mul     x12, x7, x4
+    madd    x13, x7, x3, x13
+    subs    x11, x11, x12
+    sbc     x10, x10, x13
+    // c' = (x14 + c) mod 15.
+    add     w15, w14, w7
+    subs    w7, w15, #15
+    csel    w7, w7, w15, hs
+    stp     x11, x10, [x0], #16
+Lby15_one:
+    tbz     w2, #0, Lby15_done
+    ldr     x8, [x1]
+    sub     x8, x8, x7
+    mul     x8, x8, x4
+    str     x8, [x0]
+Lby15_done:
     ret
+Lby15_two:
+    PAIR_PRODUCT
+    umulh   x13, x7, x4
+    mul     x12, x7, x4
+    madd    x13, x7, x3, x13
+    subs    x11, x11, x12
+    sbc     x10, x10, x13
+    stp     x11, x10, [x0], #16
+    ret
+
+.p2align 3
+Lby3_table:
+    // c*d^(-1) mod B^2, low limbs followed by high limbs.
+    .quad 0x5555555555555556, 0, 0xAAAAAAAAAAAAAAAB, 0x5555555555555556, 0, 0xAAAAAAAAAAAAAAAB, 0x5555555555555556
+    .quad 0x5555555555555555, 0, 0xAAAAAAAAAAAAAAAA, 0x5555555555555555, 0, 0xAAAAAAAAAAAAAAAA, 0x5555555555555555
+    .quad 6, 4, 5, 6, 4, 5, 6          // 4 + c
+
+#ifdef __ELF__
+.section .note.GNU-stack,"",%progbits
+#endif
