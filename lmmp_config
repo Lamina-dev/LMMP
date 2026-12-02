@@ -1,0 +1,2 @@
+#!/bin/sh
+exec cmake -P "$(dirname "$0")/cmake/lmmp/lmmp_config.cmake" -- "$@"

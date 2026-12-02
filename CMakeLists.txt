@@ -34,14 +34,14 @@ if(CMAKE_GENERATOR MATCHES "^Visual Studio")
     message(FATAL_ERROR
         "The '${CMAKE_GENERATOR}' generator always builds with the MSVC toolchain and "
         "ignores CMAKE_C_COMPILER / LMMP_COMPILER_DIR, but MSVC is not supported. "
-        "Configure with cmake/lmmp/config.cmake and LMMP_GENERATOR=Ninja. "
+        "Configure with lmmp_config or pass -G Ninja to CMake. "
         "The generator is cached per build directory: "
         "reconfigure into a fresh directory after switching.")
 endif()
 if(CMAKE_GENERATOR MATCHES "Multi-Config" OR CMAKE_CONFIGURATION_TYPES)
     message(FATAL_ERROR
         "Multi-config generators are not supported by LMMP. Configure with Ninja, "
-        "MinGW Makefiles, or Unix Makefiles through cmake/lmmp/config.cmake.")
+        "MinGW Makefiles, or Unix Makefiles.")
 endif()
 
 # 编译器在首次配置时固化进构建树（CMake 缓存），同树切换会静默沿用旧编译器，
@@ -112,7 +112,7 @@ if(MSVC OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     message(FATAL_ERROR
         "MSVC toolchain is not supported (C compiler: ${CMAKE_C_COMPILER}, "
         "id '${CMAKE_C_COMPILER_ID}'). Use a GNU/Clang toolchain and configure "
-        "LMMP_COMPILER_DIR through cmake/lmmp/config.cmake.")
+        "LMMP_COMPILER_DIR through lmmp_config or CMake.")
 endif()
 
 # ==============================================================================
@@ -256,9 +256,9 @@ function(lmmp_resolve_group_profile group output_variable)
 endfunction()
 
 function(lmmp_catalog_target target type module profile source default_state)
-    # One record per line: target|type|module|profile|source|default-state
+    # One record per line: target|type|module|profile|source|default-state|binary
     set_property(GLOBAL APPEND PROPERTY LMMP_TARGET_CATALOG
-        "${target}|${type}|${module}|${profile}|${source}|${default_state}")
+        "${target}|${type}|${module}|${profile}|${source}|${default_state}|$<TARGET_FILE:${target}>")
 endfunction()
 
 function(lmmp_target_setup target group)
@@ -479,6 +479,5 @@ message(STATUS "  tests:     ${_lmmp_test_count} (LMMP_BUILD_TESTS=${LMMP_BUILD_
 message(STATUS "  examples:  ${_lmmp_example_count} (LMMP_BUILD_EXAMPLES=${LMMP_BUILD_EXAMPLES})")
 message(STATUS "  perf:      ${_lmmp_perf_count} (build explicitly)")
 message(STATUS "  tune:      ${_lmmp_tune_count} (build explicitly)")
-message(STATUS "Inspect targets:")
-message(STATUS "  cmake -P cmake/lmmp/config.cmake -- list targets -B ${PROJECT_BINARY_DIR}")
+message(STATUS "Target catalog: ${PROJECT_BINARY_DIR}/lmmp-targets.txt")
 message(STATUS "=====================================")

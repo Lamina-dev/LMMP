@@ -2,7 +2,6 @@
 # Format: category|name|type|default|description
 # Types: path, bool, string, enum(...), build-type
 
-build|LMMP_BUILD_DIR|path|build|Build tree directory used by the configuration tool
 build|LMMP_GENERATOR|enum(Ninja,MinGW Makefiles,Unix Makefiles)|Ninja|CMake generator
 build|LMMP_BUILD_TYPE|enum(Debug,Release,RelWithDebInfo,MinSizeRel)|Release|Default build profile for target groups
 build|LMMP_LIBRARY_BUILD_TYPE|build-type|inherit|Build profile for library targets, inherit uses LMMP_BUILD_TYPE
