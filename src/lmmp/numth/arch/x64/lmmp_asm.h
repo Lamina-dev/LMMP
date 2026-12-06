@@ -50,4 +50,8 @@
 #endif
 #endif
 
+#ifdef __ELF__
+.section .note.GNU-stack,"",@progbits
+#endif
+
 #endif /* LMMP_X64_ASM_H */

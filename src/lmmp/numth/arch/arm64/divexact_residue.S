@@ -174,7 +174,3 @@ Lshift_one:
     mul     x8, x8, x4
     str     x8, [x0]
     ret
-
-#ifdef __ELF__
-.section .note.GNU-stack,"",%progbits
-#endif

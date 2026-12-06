@@ -30,4 +30,8 @@
 #define ASM_GSYM(s) s
 #endif
 
+#ifdef __ELF__
+.section .note.GNU-stack,"",%progbits
+#endif
+
 #endif /* LMMP_ARM64_ASM_H */

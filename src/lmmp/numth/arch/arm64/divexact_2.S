@@ -86,7 +86,3 @@ Ltail_odd:
 Lsmall:
     mov     x3, xzr                     // c0 = 0
     b       Ltail
-
-#ifdef __ELF__
-.section .note.GNU-stack,"",%progbits
-#endif

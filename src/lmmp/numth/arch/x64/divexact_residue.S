@@ -366,7 +366,3 @@ Lshift_ret:
     pop     rbx
 #endif
     ret
-
-#ifdef __ELF__
-.section .note.GNU-stack,"",@progbits
-#endif

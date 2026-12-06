@@ -158,7 +158,3 @@ Lsmall_odd:
     mov     [rx0], rax
     mov     [rx0+8], r9
     ret
-
-#ifdef __ELF__
-.section .note.GNU-stack,"",@progbits
-#endif
