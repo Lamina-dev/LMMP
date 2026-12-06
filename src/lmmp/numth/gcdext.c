@@ -384,7 +384,8 @@ mp_size_t lmmp_gcdext_hgcd_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dst
                     + (n0 + 2)        /* S 暂存 */
                     + (2 * n0 + 4) * 2 /* 导出 nb/yt */
                     + (2 * n0 + 8) * 2; /* 尾组合积 p1/p2 */
-    mp_ptr wbuf = ALLOC_TYPE(wsz, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr wbuf = TALLOC_TYPE(wsz, mp_limb_t);
     mp_ptr wa = wbuf;
     mp_ptr wb = wbuf + (n0 + 1);
     mp_ptr sa = wbuf + 2 * (n0 + 1);
@@ -424,7 +425,7 @@ mp_size_t lmmp_gcdext_hgcd_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dst
                     *tn = 0;
                 }
             }
-            lmmp_free(wbuf);
+            TEMP_FREE;
             return vn;
         }
         lmmp_copy(wa, vp, vn);
@@ -685,7 +686,7 @@ mp_size_t lmmp_gcdext_hgcd_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dst
         lmmp_gcdext_emit_(dstg, dsts, sn, dstt, tn, gb, gn, sp, sun, suneg, sw, up, un, vp, vn, nb,
                           yt, p1b);
     }
-    lmmp_free(wbuf);
+    TEMP_FREE;
     return gn;
 }
 
@@ -738,10 +739,10 @@ mp_size_t lmmp_modinv_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr mp, mp_
         return 1;
     }
 
-    TEMP_B_DECL;
-    mp_ptr r = BALLOC_TYPE(mn, mp_limb_t);
-    mp_ptr g = BALLOC_TYPE(mn, mp_limb_t);
-    mp_ptr s = BALLOC_TYPE(mn + 1, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr r = TALLOC_TYPE(mn, mp_limb_t);
+    mp_ptr g = TALLOC_TYPE(mn, mp_limb_t);
+    mp_ptr s = TALLOC_TYPE(mn + 1, mp_limb_t);
     /* lmmp_div_ 要求 na>=nb：un<mn 时 u<m，余数即 u 自身 */
     mp_size_t rn;
     if (un < mn) {
@@ -754,13 +755,13 @@ mp_size_t lmmp_modinv_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr mp, mp_
     while (rn > 0 && r[rn - 1] == 0)
         --rn;
     if (rn == 0) {
-        TEMP_B_FREE;
+        TEMP_FREE;
         return 0; // m | u 且 m > 1：无逆
     }
     mp_ssize_t sn;
     mp_size_t gn = lmmp_gcdext_(g, s, &sn, NULL, NULL, r, rn, mp, mn);
     if (gn != 1 || g[0] != 1) {
-        TEMP_B_FREE;
+        TEMP_FREE;
         return 0;
     }
     /* s*r = 1 (mod m) → s*u = 1 (mod m)。s<0 时逆元 = m - |s|（|s| <= m/2
@@ -778,6 +779,6 @@ mp_size_t lmmp_modinv_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr mp, mp_
         --snn;
     lmmp_debug_assert(snn > 0);
     lmmp_copy(dst, s, snn);
-    TEMP_B_FREE;
+    TEMP_FREE;
     return snn;
 }

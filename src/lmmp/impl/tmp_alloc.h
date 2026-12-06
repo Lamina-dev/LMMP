@@ -24,180 +24,71 @@
 #define __LMMP_TMP_ALLOC_H__
 
 #include "lmmp/lmmp.h"
-#include <stdio.h>
+#include <stdbool.h>
+
+LMMP_NORETURN void lmmp_mem_oom(size_t bytes);
+
+static inline size_t lmmp_alloc_bytes(size_t count, size_t width) {
+    if (width == 0 || count > SIZE_MAX / width)
+        lmmp_mem_oom(SIZE_MAX);
+    return count * width;
+}
 
 typedef struct {
-    void* stack_begin; // 栈内存起始地址
-    void* stack_end;   // 栈内存结束地址
-    void* stack_top;   // 栈内存当前指针位置
-    void* pool_begin;  // 缓冲池起始地址
-    void* pool_top;    // 缓冲池当前指针位置
-    size_t remain;     // 缓冲池剩余内存字节数
-    size_t capacity;   // 缓冲池容量（初始化后不变）
-} lmmp_memory_ctx;
+    void* data;
+    size_t capacity;
+    size_t available;
+} lmmp_hardware_buffer_t;
 
-extern LMMP_THREAD_LOCAL lmmp_memory_ctx lmmp_tmpmem_ctx;
-extern LMMP_THREAD_LOCAL lmmp_heap_allocator_t global_heap;
+/**
+ * @brief 为有固定上限的缓冲区提供至少 bytes 字节的可用空间。
+ * @warning 首次使用前将 buffer 清零。0<bytes<=capacity。同一缓冲区的 capacity 保持固定。
+ *          首次申请、扩容和释放均在所属线程执行。
+ * @return 返回缓冲区起点。扩容保留起点和已有数据，新提供的空间初始为零。
+ */
+void* lmmp_grow_hardware_buffer(lmmp_hardware_buffer_t* buffer, size_t bytes, size_t capacity);
 
-typedef struct {
-    void* stack_marker; // 栈内存标记
-    void* pool_marker;  // 缓冲池标记
-    void* heap_marker;  // 堆内存标记
-} lmmp_alloc_marker;
+/**
+ * @brief 释放整个定容缓冲区并清空状态。允许释放零初始化的缓冲区。
+ */
+void lmmp_free_hardware_buffer(lmmp_hardware_buffer_t* buffer);
 
-static inline void* lmmp_temp_heap_alloc_(lmmp_alloc_marker* pmarker, size_t size) {
-    /*
-     * pmarker->heap_marker is a head pointer to a linked list of allocated memory blocks.
-     * Each allocated block has a header of size HSIZE, which is used to store the
-     * next pointer of the block. The actual data starts at (mp_byte_t*)p + offset.
-     */
-    // 在经过缓冲池后，size已经对齐至LMMP_MAX_ALIGN
-    // size = LMMP_ROUND_UP_MULTIPLE(size, LMMP_MAX_ALIGN);
-#define HSIZE sizeof(void*)
-    const size_t offset = LMMP_ROUND_UP_MULTIPLE(HSIZE, LMMP_MAX_ALIGN);
-#undef HSIZE
-    void* p = global_heap.alloc(size + offset);
-    /* 默认分配器为裸 malloc，失败返回 NULL；OOM 须无条件中止（对齐
-       lmmp_alloc 契约），否则下面的链表头写入即空指针崩溃 */
-    if (p == NULL) {
-#if LMMP_DEBUG_MEMORY_CHECK == 1
-        char msg[128];
-        snprintf(msg, sizeof(msg), "Memory allocation failure (trying to allocate: %zu bytes)", size);
-        lmmp_abort(LMMP_ERROR_MEMORY_ALLOC_FAILURE, msg, __func__, __LINE__);
-#else
-        lmmp_abort(LMMP_ERROR_MEMORY_ALLOC_FAILURE, "Memory allocation failure", __func__, __LINE__);
+/**
+ * @brief 直接从操作系统取得初始为零的内存。
+ */
+void* lmmp_alloc_hardware(size_t bytes);
+
+/**
+ * @brief 归还 OS 直配的内存，bytes 为申请时的字节数。
+ */
+void lmmp_free_hardware(void* data, size_t bytes);
+
+struct lmmp_temp_block;
+
+typedef struct lmmp_temp_marker {
+    struct lmmp_temp_marker* parent;
+    struct lmmp_temp_block* overflow;
+    size_t used, spilled;
+    bool active;
+} lmmp_temp_marker_t;
+
+void lmmp_temp_init(void);
+void lmmp_temp_deinit(void);
+void* lmmp_temp_alloc(lmmp_temp_marker_t* marker, size_t bytes);
+void lmmp_temp_release(lmmp_temp_marker_t* marker);
+
+/**
+ * @brief 申请需要独立于 TEMP 作用域归还的工作区。
+ * @note 工作区须由申请的线程归还。
+ */
+void* lmmp_temp_alloc_independent(size_t bytes);
+void lmmp_temp_free_independent(void* ptr);
+
+#define TEMP_INDEPENDENT_TYPE(n, type) ((type*)lmmp_temp_alloc_independent(lmmp_alloc_bytes((n), sizeof(type))))
+
+// 作用域首次申请时入栈，退出时按嵌套顺序归还。提前返回也须归还。
+#define TEMP_DECL lmmp_temp_marker_t __lmmp_marker_ = {0}
+#define TALLOC_TYPE(n, type) ((type*)lmmp_temp_alloc(&__lmmp_marker_, lmmp_alloc_bytes((n), sizeof(type))))
+#define TEMP_FREE lmmp_temp_release(&__lmmp_marker_)
+
 #endif
-    }
-    *(void**)p = pmarker->heap_marker;
-    pmarker->heap_marker = p;
-    return (mp_byte_t*)p + offset;
-}
-
-static inline void lmmp_temp_heap_free_(lmmp_alloc_marker* pmarker) {
-    /*
-     *  Free all allocated memory blocks in the linked list pointed to by pmarker->heap_marker.
-     */
-    while (pmarker->heap_marker != NULL) {
-        void* next = *(void**)(pmarker->heap_marker);
-        global_heap.free(pmarker->heap_marker);
-        pmarker->heap_marker = next;
-    }
-}
-
-static inline void* lmmp_temp_stack_alloc_(lmmp_alloc_marker* pmarker, size_t size) {
-    /*
-     * On the first call, pmarker->stack_marker is a null pointer.
-     * We will use pmarker->stack_marker to record the stack frame at this time.
-     * When allocating memory subsequently, we will not modify pmarker->stack_marker.
-     * Until all stack memory is finally released, we will move to the initial stack position at once,
-     * which is the position recorded by pmarker->stack_marker.
-     */
-    mp_byte_t* p = (mp_byte_t*)(lmmp_tmpmem_ctx.stack_top);
-    size_t offset = LMMP_ROUND_UP_MULTIPLE(size, LMMP_MAX_ALIGN);
-    mp_byte_t* new_top = p + offset;
-    /* 越界检查无条件保留：越过后将静默破坏相邻堆，宁可中止 */
-    if (new_top > (mp_byte_t*)(lmmp_tmpmem_ctx.stack_end)) {
-#if LMMP_DEBUG_STACK_OVERFLOW_CHECK == 1
-        char msg[128];
-        snprintf(msg, sizeof(msg), "Stack overflow (trying to allocate: %zu bytes, stack remaining: %zu bytes)", offset,
-                 (size_t)((mp_byte_t*)lmmp_tmpmem_ctx.stack_end - (mp_byte_t*)lmmp_tmpmem_ctx.stack_top));
-        lmmp_abort(LMMP_ERROR_MEMORY_ALLOC_FAILURE, msg, __func__, __LINE__);
-#else
-        lmmp_abort(LMMP_ERROR_MEMORY_ALLOC_FAILURE, "Stack overflow", __func__, __LINE__);
-#endif
-    }
-    lmmp_tmpmem_ctx.stack_top = new_top;
-    if (pmarker->stack_marker == NULL)
-        pmarker->stack_marker = p;
-    return p;
-}
-
-static inline void lmmp_temp_stack_free_(lmmp_alloc_marker* pmarker) {
-    // pmarker->stack_marker is not NULL
-    lmmp_tmpmem_ctx.stack_top = pmarker->stack_marker;
-}
-
-static inline void* lmmp_temp_pool_alloc_(lmmp_alloc_marker* pmarker, size_t size) {
-    mp_byte_t* p = (mp_byte_t*)(lmmp_tmpmem_ctx.pool_top);
-    size_t offset = LMMP_ROUND_UP_MULTIPLE(size, LMMP_MAX_ALIGN);
-    size_t remaining = lmmp_tmpmem_ctx.remain;
-    if (remaining < 2 * offset) {
-        // 保证pool留有一个offset的空间，使得递归后子问题也尽可能分配到pool中，避免递归时子问题分配到堆上
-        return lmmp_temp_heap_alloc_(pmarker, offset);
-    } else {
-        mp_byte_t* new_top = p + offset;
-        lmmp_tmpmem_ctx.remain -= offset;
-        lmmp_tmpmem_ctx.pool_top = new_top;
-        if (pmarker->pool_marker == NULL)
-            pmarker->pool_marker = p;
-        return p;
-    }
-}
-
-static inline void lmmp_temp_pool_free_(lmmp_alloc_marker* pmarker) {
-    // pmarker->pool_marker is not NULL
-    size_t freed = (mp_byte_t*)(lmmp_tmpmem_ctx.pool_top) - (mp_byte_t*)(pmarker->pool_marker);
-    lmmp_tmpmem_ctx.remain += freed;
-    lmmp_tmpmem_ctx.pool_top = pmarker->pool_marker;
-}
-
-// 临时内存标记声明：用于跟踪临时内存分配
-#define TEMP_DECL                                          \
-    lmmp_alloc_marker __lmmp_marker_ = {NULL, NULL, NULL}; \
-    int __lmmp_temp_decl_guard_ = 0 // if TEMP_DECL without TEMP_FREE, compiler will warn this
-
-#define TEMP_B_DECL                                        \
-    lmmp_alloc_marker __lmmp_marker_ = {NULL, NULL, NULL}; \
-    int __lmmp_temp_b_decl_guard_ = 0 // if TEMP_B_DECL without TEMP_B_FREE, compiler will warn this
-
-#define TEMP_S_DECL                                        \
-    lmmp_alloc_marker __lmmp_marker_ = {NULL, NULL, NULL}; \
-    int __lmmp_temp_s_decl_guard_ = 0 // if TEMP_S_DECL without TEMP_S_FREE, compiler will warn this
-
-/*
-不可将此值设置的过大，如想设置此值更大，请将内部栈大小相应增大
-*/
-#define TEMP_SALLOC_THRESHOLD 0x7f00  // 小内存分配阈值（小于等于该值的内存可能分配在内部栈上）
-
-// 栈内存分配：使用lmmp_temp_stack_alloc_在栈上分配n字节内存（小内存）
-#define TEMP_SALLOC(n) lmmp_temp_stack_alloc_(&__lmmp_marker_, (n))
-// 缓冲池分配：使用lmmp_temp_pool_alloc_优先在pool上分配n字节内存（大内存）
-#define TEMP_BALLOC(n) lmmp_temp_pool_alloc_(&__lmmp_marker_, (n))
-// 临时内存分配：小内存用栈，大内存用堆
-#define TEMP_TALLOC(n) ((n) <= TEMP_SALLOC_THRESHOLD ? TEMP_SALLOC(n) : TEMP_BALLOC(n))
-// 类型化栈内存分配：分配n个type类型的栈内存
-#define SALLOC_TYPE(n, type) ((type*)TEMP_SALLOC((n) * sizeof(type)))
-// 类型化堆内存分配：分配n个type类型的堆内存
-#define BALLOC_TYPE(n, type) ((type*)TEMP_BALLOC((n) * sizeof(type)))
-// 类型化临时内存分配：智能选择栈/堆分配n个type类型内存
-#define TALLOC_TYPE(n, type) ((type*)TEMP_TALLOC((n) * sizeof(type)))
-// 临时内存释放：释放所有通过TEMP_XALLOC系列函数分配的临时内存
-#define TEMP_FREE                                   \
-    do {                                            \
-        (void)__lmmp_temp_decl_guard_;              \
-        lmmp_temp_heap_free_(&__lmmp_marker_);      \
-        if (__lmmp_marker_.stack_marker != NULL)    \
-            lmmp_temp_stack_free_(&__lmmp_marker_); \
-        if (__lmmp_marker_.pool_marker != NULL)     \
-            lmmp_temp_pool_free_(&__lmmp_marker_);  \
-    } while (0)
-#define TEMP_B_FREE                                \
-    do {                                           \
-        (void)__lmmp_temp_b_decl_guard_;           \
-        lmmp_temp_heap_free_(&__lmmp_marker_);     \
-        if (__lmmp_marker_.pool_marker != NULL)    \
-            lmmp_temp_pool_free_(&__lmmp_marker_); \
-    } while (0)
-#define TEMP_S_FREE                                 \
-    do {                                            \
-        (void)__lmmp_temp_s_decl_guard_;            \
-        if (__lmmp_marker_.stack_marker != NULL)    \
-            lmmp_temp_stack_free_(&__lmmp_marker_); \
-    } while (0)
-
-// 类型化内存分配：分配n个type类型的内存（堆）
-#define ALLOC_TYPE(n, type) ((type*)lmmp_alloc((size_t)(n) * sizeof(type)))
-// 类型化内存重分配：将p指向的内存重分配为new_size个type类型
-#define REALLOC_TYPE(p, new_size, type) ((type*)lmmp_realloc((p), (new_size) * sizeof(type)))
-
-#endif /* __LMMP_TMP_ALLOC_H__ */

@@ -240,7 +240,7 @@ void lmmp_mul_toom93_unbalance_(
     lmmp_param_assert(nb >= 17);
 
     TEMP_DECL;
-    mp_limb_t* restrict ws = SALLOC_TYPE(nb, mp_limb_t);
+    mp_limb_t* restrict ws = TALLOC_TYPE(nb, mp_limb_t);
     toom93_context_t ctx;
     ctx.numb = numb;
     ctx.n = 1 + ((nb - 1) / 3);
@@ -249,8 +249,8 @@ void lmmp_mul_toom93_unbalance_(
     /* 首块 (3nb,nb) 的切分不变量（由 nb>=17 隐含，保留显式守卫） */
     lmmp_param_assert(0 < ctx.s && ctx.s <= ctx.n);
     lmmp_param_assert(0 < ctx.t && ctx.t <= ctx.n);
-    ctx.scratch = BALLOC_TYPE(12 * ctx.n + 6, mp_limb_t);
-    ctx.bp = BALLOC_TYPE(10 * ctx.n + 10, mp_limb_t);
+    ctx.scratch = TALLOC_TYPE(12 * ctx.n + 6, mp_limb_t);
+    ctx.bp = TALLOC_TYPE(10 * ctx.n + 10, mp_limb_t);
 
     toom93_cache_init_(dst, numa, &ctx);
     dst += 3 * nb;

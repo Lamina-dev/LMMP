@@ -27,16 +27,12 @@
 
 
 typedef struct prime_int {
-    lmmp_bitset_p restrict map;  // mod-30 位图（1 为素数，字节 b 位 s 代表数 30b+res8[s]）
-    uint map_size;               // 位图字容量
+    lmmp_hardware_buffer_t storage;  // mod-30 位图（1 为素数，字节 b 位 s 代表数 30b+res8[s]）
+    uint map_size;               // 已填充的位图字数
     uint max;                    // 位图记录的最大值
 } prime_int;
 
-static LMMP_THREAD_LOCAL prime_int global_prime_int_table = {
-    .map      = NULL,
-    .map_size = 0,
-    .max      = 0
-};
+static LMMP_THREAD_LOCAL prime_int global_prime_int_table;
 
 #define G global_prime_int_table
 
@@ -128,15 +124,9 @@ void lmmp_prime_int_table_init_(uint n) {
     uint old_max = G.max;
     uint new_size = prime_table_words(n);
 
-    if (G.map == NULL) {
-        G.map = ALLOC_TYPE(new_size, lmmp_bitset_t);
-    } else {
-        G.map = REALLOC_TYPE(G.map, new_size, lmmp_bitset_t);
-    }
-    G.map_size = new_size;
-    G.max = n;
-
-    uchar* restrict p = (uchar*)G.map;
+    // 按 uint 全域定容，扩展时保留旧位图的地址。
+    const size_t limit = (size_t)prime_table_words(MP_UINT_MAX) * sizeof(lmmp_bitset_t);
+    uchar* restrict p = lmmp_grow_hardware_buffer(&G.storage, (size_t)new_size * sizeof(lmmp_bitset_t), limit);
     uint limit_idx = wheel_leq_idx(n); // 有效位上界（含），对应 <= n 的最大 wheel 数
     uint skip_num = 0, skip_to = 0;    // 扩容时旧区域之后的第一个 wheel 数及其位下标
     if (old_max != 0) {
@@ -177,7 +167,8 @@ void lmmp_prime_int_table_init_(uint n) {
      *            （否则每次标记吃满 load 延迟；旧奇数编码常量步长没有这个开销）。
      *            跨段/跳过旧区域后由 idx&7 经 dpos 重建环内相位
      */
-    uchar* restrict blk = ALLOC_TYPE((size_t)max_idx * 44, uchar);
+    TEMP_DECL;
+    uchar* restrict blk = TALLOC_TYPE((size_t)max_idx * 44, uchar);
     uint* restrict next = (uint*)blk;
     uint* restrict ds = (uint*)(blk + 4 * (size_t)max_idx);
     uchar* restrict dpos = blk + 36 * (size_t)max_idx;
@@ -252,13 +243,15 @@ void lmmp_prime_int_table_init_(uint n) {
             break;
         w = wend;
     }
-    lmmp_free(blk);
+    TEMP_FREE;
 
     if (old_max == 0) {
         // 首次修正：1 不是素数；7、11 是素数（预筛基表将其自身当倍数抹除）。
         // 13..29 未被任何 >= 13*13 的标记触碰，自然保留
         p[0] = 0xFE;
     }
+    G.map_size = new_size;
+    G.max = n;
 }
 
 int lmmp_is_prime_table_(uint p) {
@@ -277,14 +270,16 @@ int lmmp_is_prime_table_(uint p) {
         if (s == 0xFF)
             return 0; // p > 65536 且被 3 或 5 整除，必为合数
         uint idx = 8 * (p / 30) + s;
-        return (int)((((const uchar*)G.map)[idx >> 3] >> (idx & 7)) & 1);
+        const uchar* map = G.storage.data;
+        return (map[idx >> 3] >> (idx & 7)) & 1;
     }
 }
 
 void lmmp_prime_cache_init_(prime_cache_t* cache, uint n) {
     lmmp_param_assert(n > 2);
     lmmp_param_assert(n <= G.max);
-    cache->pp = ALLOC_TYPE(PRIME_CACHE_SIZE, uint);
+    cache->marker = (lmmp_temp_marker_t){0};
+    cache->pp = lmmp_temp_alloc(&cache->marker, lmmp_alloc_bytes(PRIME_CACHE_SIZE, sizeof(uint)));
     cache->size = 0;
     cache->start_idx = 0;
     cache->end_num = n;
@@ -300,6 +295,7 @@ void lmmp_prime_cache_init_(prime_cache_t* cache, uint n) {
     }
 
 void lmmp_prime_cache_next_(prime_cache_t* cache) {
+    const lmmp_bitset_t* map = G.storage.data;
     uint size = 0;
     ulong idx = cache->start_idx;
 
@@ -314,10 +310,10 @@ void lmmp_prime_cache_next_(prime_cache_t* cache) {
         lmmp_bitset_t m0, m1, m2, m3;
         uintp begin = cache->pp;
         for (uint i = 0; i < PRIME_CACHE_BLOCK_NUM / 4; ++i) {
-            m0 = G.map[idx + 0];
-            m1 = G.map[idx + 1];
-            m2 = G.map[idx + 2];
-            m3 = G.map[idx + 3];
+            m0 = map[idx + 0];
+            m1 = map[idx + 1];
+            m2 = map[idx + 2];
+            m3 = map[idx + 3];
             ulong base = idx * 240; // 每字 8 字节 = 240 个数
             DEC_WORD(m0, base)
             base += 240;
@@ -340,11 +336,11 @@ void lmmp_prime_cache_next_(prime_cache_t* cache) {
         lmmp_bitset_t m;
         uintp begin = cache->pp;
         for (uint i = (uint)idx; i < cache->end_idx; ++i) {
-            m = G.map[i];
+            m = map[i];
             ulong base = (ulong)i * 240;
             DEC_WORD(m, base)
         }
-        m = G.map[cache->end_idx] & last_mask;
+        m = map[cache->end_idx] & last_mask;
         ulong base = (ulong)cache->end_idx * 240;
         DEC_WORD(m, base)
         lmmp_debug_assert(size <= PRIME_CACHE_SIZE);
@@ -361,7 +357,7 @@ void lmmp_prime_cache_next_(prime_cache_t* cache) {
 #undef set_not_prime
 
 void lmmp_prime_cache_free_(prime_cache_t* cache) {
-    lmmp_free(cache->pp);
+    lmmp_temp_release(&cache->marker);
     cache->pp = NULL;
 }
 
@@ -386,8 +382,7 @@ ushort lmmp_prime_cnt16_(ushort n) {
 }
 
 void lmmp_prime_int_table_free_(void) {
-    lmmp_free(G.map);
-    G.map = NULL;
+    lmmp_free_hardware_buffer(&G.storage);
     G.max = 0;
     G.map_size = 0;
 }

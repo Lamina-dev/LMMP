@@ -217,67 +217,6 @@ STATIC_ASSERT(sizeof(void*) == 8, "64-bit architecture required");
 #endif
 
 
-/*
- LMMP 内存分配函数指针类型：
- 1. heap_alloc : 堆内存分配器
- 2. heap_free : 堆内存释放器
- 3. realloc : 堆内存重新分配器
-
- 默认使用 malloc、free、realloc 实现。
- 如果你需要传入自定义的分配器，为了避免重复处理，且由于LMMP内部几乎不直接
- 通过指定的指针来进行内存分配，所以为了避免不必要的错误处理，建议遵循一下的行为：
- 1. 传给free的指针应可以为NULL
- 2. malloc(size)可以假定size>0，若size为0，可以是未定义行为，可以直接中断。
- 3. realloc(p, size)可以假定size>0，若size为0，可以是未定义行为，可以直接中断。
- 4. realloc/malloc(p, size)若内存耗尽，或者无空闲块，可以返回NULL，代表分配失败。
- */
-
-typedef void* (*lmmp_heap_alloc_fn)(size_t size);
-typedef void  (*lmmp_heap_free_fn )(void*  ptr);
-typedef void* (*lmmp_realloc_fn   )(void*  ptr, size_t size);
-
-typedef struct {
-    lmmp_heap_alloc_fn   alloc;
-    lmmp_heap_free_fn     free;
-    lmmp_realloc_fn    realloc;
-} lmmp_heap_allocator_t;
-
-/**
- * @brief 设置 LMMP 全局堆内存分配函数
- * @param heap 新的堆内存分配器，可以为NULL，此时会直接返回，而不进行任何操作。
- * @warning 由于所有共享内存都采用堆内存分配。因此，传入新的堆分配器将会首先调用
- *          lmmp_global_deinit 函数，释放所有共享内存，以保证老旧的堆资源被释放。
- *          然后将会自动调用 lmmp_global_init 函数，重新分配所有线程局部内存。
- *          同时，为保证内存不泄露，将会对堆计数器和栈顶以及缓冲池顶进行检查。
- *          若此时堆栈分配计数器不为 0，或当前栈帧不在栈底，都会触发lmmp_abort函数，
- *          并输出相应的错误信息。
- * @note 堆分配器是线程局部的，因此，创建新线程时，如有需要，请自行设置新的堆分配器。
- *       同时也请自行保证分配器和释放器相匹配。
- */
-LMMP_API void lmmp_set_heap_allocator(const lmmp_heap_allocator_t* heap);
-
-/**
- * @brief LMMP 全局栈释放函数（通常不需要手动调用）
- * @warning 请注意调用此函数后，访问之前的分配的栈空间将会导致未定义行为。在定义了
- *          LMMP_DEBUG_MEMORY_LEAK 宏时，会检查默认栈是否为空，
- *          则会触发lmmp_abort函数。
- * @note 如果此后再使用栈内存，请调用 lmmp_stack_init 函数，以重置栈空间。
- * @return 返回0表示成功释放，返回-1表示已经释放（并非错误）。
- */
-LMMP_API int lmmp_stack_deinit(void);
-
-/**
- * @brief LMMP 全局栈初始化函数（通常不需要手动调用）
- * @note 初始化默认栈，并分配大小为size的额外内存池。如果已经初始化，
- *       则会直接返回-1，表示已经初始化（并非错误），且不进行任何其他操作。
- *       lmmp_global_init 函数会自动调用此函数，分配的额外缓冲池大小为 LMMP_POOL_SIZE 的大小
- *       （默认为512kb），无需手动调用。
- *       如果你想手动设置缓冲池的大小，可以先调用 lmmp_stack_deinit 函数，再调用此函数，将 POOL_SIZE
- *       设置为你想要的值。同时你也可以禁用缓冲池（即size为0），此时不会分配额外缓冲池。
- * @return 返回0表示成功初始化，返回-1表示已经初始化（并非错误）。
- */
-LMMP_API int lmmp_stack_init(size_t size);
-
 typedef enum {
     LMMP_ERROR_ASSERT_FAILURE = 1,
     LMMP_ERROR_DEBUG_ASSERT_FAILURE = 2,
@@ -332,16 +271,11 @@ LMMP_API lmmp_abort_fn lmmp_set_abort_fn(lmmp_abort_fn func);
  *        4. MEMORY_ALLOC_FAILURE （枚举值为4）为内存分配失败退出。在使用堆分配器时，申请内存失败，导致触发此错误。
  *             此类型错误不受明确的宏调控，Realse模式下，会保留必要的触发场景，部分场景下，在一些检查宏定义时，可能会额外触发此错误。
  *
- *        5. MEMORY_FREE_FAILURE （枚举值为5）为内存释放错误。当释放堆内存时可能触发，原因通常为头部信息被损坏，极有可能
- *             源于传入错误的指针，又或者缓冲区溢出导致此头部损坏。LMMP_DEBUG_MEMORY_CHECK 宏为 1 时，才可能触发。
+ *        5. MEMORY_FREE_FAILURE （枚举值为5）表示释放无效地址、重复释放或检查到释放后的写入。
  *
- *        6. OUT_OF_BOUNDS （枚举值为6）为数组越界访问导致的退出。通常表明未按规定使用空间。此类型的错误在堆分配器中，当释放
- *             堆内存时，检测到数组尾部魔数不匹配，导致此错误。LMMP_DEBUG_MEMORY_CHECK 宏为 1 时，才可能触发。
+ *        6. OUT_OF_BOUNDS （枚举值为6）表示检查到分配块的边界被覆盖。
  *
- *        7. MEMORY_LEAK （枚举值为7）为内存泄漏导致的退出。在检查点处，堆内存计数器不为0，或者当前栈帧不在栈底，又或者缓冲池
- *             定不在缓冲池底，都会触发此错误。触发原因可能为，在调用堆分配器重置函数时，显式检查到此时的堆计数器不为0或者栈帧
- *             以及缓冲池不为底部。又或者手动调用 lmmp_leak_tracker 宏来进行检查，检查到了相同的情况。需注意，手动调用此宏时，
- *             请先调用 lmmp_global_deinit 进行全局共享的堆资源的安全释放（因为部分全局共享资源也会被计数）。
+ *        7. MEMORY_LEAK （枚举值为7）表示检查点存在调用方未释放的块，或反初始化时存在活跃的临时分配。
  *
  *        8. UNEXPECTED_ERROR （枚举值为8）为其他未知错误导致的退出。
  *
@@ -351,94 +285,24 @@ LMMP_API lmmp_abort_fn lmmp_set_abort_fn(lmmp_abort_fn func);
  */
 LMMP_NORETURN LMMP_API void lmmp_abort(lmmp_error_t type, const char *msg, const char *func, int line);
 
-#if LMMP_DEBUG_MEMORY_CHECK == 1
-LMMP_API void* lmmp_alloc(size_t size, const char* func, int line);
 /**
- * @brief 内存分配函数（调用lmmp_heap_alloc_fn）
- * @param size 要分配的内存字节数
- * @warning size>0
- * @note 调用堆内存分配器，分配失败将触发 lmmp_abort
- * @return 返回指向分配内存的指针（分配失败不会 return NULL，而是直接触发 lmmp_abort）
- */
-#define lmmp_alloc(size) lmmp_alloc(size, __func__, __LINE__)
-#else
-/**
- * @brief 内存分配函数（调用lmmp_heap_alloc_fn）
- * @param size 要分配的内存字节数
- * @warning size>0
- * @note 调用堆内存分配器，分配失败将触发 lmmp_abort
- * @return 返回指向分配内存的指针（分配失败不会 return NULL，而是直接触发 lmmp_abort）
+ * @brief 使用 C 标准库分配 size 字节。分配失败时调用 lmmp_abort。
+ * @warning size>0。
+ * @return 非空指针。
  */
 LMMP_API void* lmmp_alloc(size_t size);
-#endif
 
-#if LMMP_DEBUG_MEMORY_CHECK == 1
-LMMP_API void* lmmp_realloc(void* ptr, size_t size, const char* func, int line);
 /**
- * @brief 内存重分配函数（调用lmmp_realloc_fn）
- * @param ptr 已分配的内存指针
- * @param size 新的内存大小（字节）
- * @warning size>0
- * @note 调用堆内存重新分配器，分配失败将触发 lmmp_abort
- *       在LMMP_DEBUG_PARAM_ASSERT_CHECK宏为1时，重分配 0 字节将触发 lmmp_abort
- * @return 成功返回指向新内存区域的指针（分配失败不会 return NULL，而是直接触发 lmmp_abort）
- */
-#define lmmp_realloc(ptr, size) lmmp_realloc(ptr, size, __func__, __LINE__)
-#else
-/**
- * @brief 内存重分配函数（调用lmmp_realloc_fn）
- * @param ptr 已分配的内存指针
- * @param size 新的内存大小（字节）
- * @warning size>0
- * @note 调用堆内存重新分配器，分配失败将触发 lmmp_abort
- *       在LMMP_DEBUG_PARAM_ASSERT_CHECK宏为1时，重分配 0 字节将触发 lmmp_abort
- * @return 成功返回指向新内存区域的指针（分配失败不会 return NULL，而是直接触发 lmmp_abort）
+ * @brief 使用 C 标准库调整内存。分配失败时调用 lmmp_abort。
+ * @warning size>0。
+ * @return 非空指针。ptr 为空时返回新分配的内存。
  */
 LMMP_API void* lmmp_realloc(void* ptr, size_t size);
-#endif
 
-#if LMMP_DEBUG_MEMORY_CHECK == 1
-LMMP_API void lmmp_free(void* ptr, const char* func, int line);
 /**
- * @brief 内存释放函数（调用lmmp_heap_free_fn）
- * @param ptr 要释放的内存指针
- * @note ptr 可以为空指针
- */
-#define lmmp_free(ptr) lmmp_free(ptr, __func__, __LINE__)
-#else
-/**
- * @brief 内存释放函数（调用lmmp_heap_free_fn）
- * @param ptr 要释放的内存指针
- * @note ptr 可以为空指针
+ * @brief 以 C 标准库的 free 语义释放内存。
  */
 LMMP_API void lmmp_free(void* ptr);
-#endif
-
-/**
- * @brief 堆内存分配计数器（线程局部）
- * @param cnt 若不为0，则将堆内存计数器置为cnt
- * @return 返回当前的heap分配计数（如果被设置，即返回旧的计数值），即目前未被释放的堆内存数量
- */
-LMMP_API int lmmp_alloc_count(int cnt);
-
-/**
- * @brief 内存泄漏检测器
- * @param func 泄漏发生的函数名
- * @param line 泄漏发生的行号
- * @warning 内存计数器均是线程局部的，仅会检测单线程的内存泄漏。
- * @note 将会同时检验堆内存和栈内存，若堆内存计数器不为0，或栈内存的栈顶不在栈底，都会触发lmmp_abort
- *       两者同时发生则将输出两者的信息。
- */
-LMMP_API void lmmp_leak_tracker(const char* func, int line);
-
-#if LMMP_DEBUG_MEMORY_LEAK == 1
-// 同时检验堆内存和栈内存，若堆内存计数器不为0，或栈内存的栈顶不在栈底，都会触发lmmp_abort
-// 两者同时发生则将输出两者的信息。
-// 请注意，内存计数器均是线程局部的，仅会检测单线程的内存泄漏。
-#define lmmp_leak_tracker lmmp_leak_tracker(__func__, __LINE__)
-#else
-#define lmmp_leak_tracker ((void)0)
-#endif
 
 /**
  * @brief 计算绝对值
@@ -530,20 +394,15 @@ LMMP_API void lmmp_fill(mp_ptr begin, mp_ptr end, mp_limb_t val);
 LMMP_API void lmmp_fill_n(mp_ptr dst, mp_size_t len, mp_limb_t val);
 
 /**
- * @brief 全局初始化函数（线程局部的）
- * @note 调用此函数将初始化库内的所有线程局部持久资源，如内部栈空间等。
- *       部分资源在首次使用时才初始化。调用此函数不会进行初始化。
- *       此函数多次调用不会导致重复初始化。
- * @warning 在进程或线程启动时调用此函数，以保证线程安全。
+ * @brief 初始化当前线程的库内持久资源。
+ * @note TEMP 缓冲池、素数位图、试除表和十进制幂表在首次使用时建立。
  */
 LMMP_API void lmmp_global_init(void);
 
 /**
- * @brief 全局释放函数（线程局部的）
- * @note 调用此函数将释放库内的所有线程局部持久资源。
- *       此函数多次调用不会导致重复释放。如需要再次使用，请重新调用 lmmp_global_init 初始化。
- *       被释放的资源在下次使用时重新初始化，调用此函数可能导致部分缓存失效，导致冷启动和性能下降。
- * @warning 在进程或线程结束时或调用此函数。多线程下，未调用此函数结束线程可能导致内存泄漏。
+ * @brief 释放当前线程的库内持久资源。
+ * @note 释放 TEMP 缓冲池和当前线程的按需表。再次建立缓冲池时调用 lmmp_global_init。
+ * @warning 当前线程须无活动 TEMP 分配。线程退出前应调用此函数以归还线程资源。
  */
 LMMP_API void lmmp_global_deinit(void);
 

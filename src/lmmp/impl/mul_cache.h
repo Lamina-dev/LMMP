@@ -24,6 +24,7 @@
 #define __LMMP_MUL_CACHE_H__
 
 #include "lmmpn/fft_ssa.h"
+#include "impl/tmp_alloc.h"
 
 
 typedef struct {
@@ -61,7 +62,7 @@ typedef struct {
  * @param ctx 费马或梅森数模乘法缓存上下文
  */
 static inline void lmmp_fft_gr_cache_free_(fft_gr_cache* ctx) {
-    lmmp_fft_memstack_(&ctx->bmsr, 0);
+    lmmp_temp_free_independent(ctx->temp_coefb);
 }
 
 /**
@@ -71,7 +72,7 @@ static inline void lmmp_fft_gr_cache_free_(fft_gr_cache* ctx) {
 static inline void lmmp_fft_cache_free_(fft_cache* ctx) {
     lmmp_fft_gr_cache_free_(&ctx->fermat);
     lmmp_fft_gr_cache_free_(&ctx->mersenne);
-    lmmp_free(ctx->tp);
+    lmmp_temp_free_independent(ctx->tp);
 }
 
 /**

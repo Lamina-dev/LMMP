@@ -56,6 +56,10 @@ lmmp_config release trialdiv
 
 `X64` 用于 Windows 和 Linux 的 x86-64，需要 x86-64-v3 和 ADX。`ARM64` 用于 macOS 和 Linux 的 ARM64，需要 ARMv8.2-A。可用 `GENERIC` 构建通用 C 实现。调试检查由各自的 `LMMP_DEBUG_*` 开关控制。
 
+## 临时内存检查
+
+`LMMP_DEBUG_MEMORY_CHECK=ON` 启用 TEMP 工作区的块尾检查。公共 `lmmp_alloc`、`lmmp_realloc` 和 `lmmp_free` 直接使用 C 标准库分配和释放。申请或扩容失败时调用 `lmmp_abort`。
+
 ## 查找、编译和运行目标
 
 ```sh

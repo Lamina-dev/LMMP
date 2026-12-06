@@ -73,8 +73,3 @@ endif()
 if(NOT LMMP_TARGET_SYSTEM MATCHES "^(AUTO|WIN|LIN|MAC)$")
     message(FATAL_ERROR "Invalid LMMP_TARGET_SYSTEM value: ${LMMP_TARGET_SYSTEM}. Use AUTO, WIN, LIN, or MAC.")
 endif()
-
-if(NOT LMMP_MEMORY_MORE_ALLOC_TIMES MATCHES "^[1-9][0-9]*$")
-    message(FATAL_ERROR "LMMP_MEMORY_MORE_ALLOC_TIMES must be a positive integer.")
-endif()
-

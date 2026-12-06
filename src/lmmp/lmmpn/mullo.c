@@ -69,7 +69,8 @@ void lmmp_mullo_fft_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp
     lmmp_param_assert(n > 0);
     mp_size_t hn = lmmp_fft_next_size_(n);
     lmmp_debug_assert(n <= hn);
-    mp_ptr tp = ALLOC_TYPE(hn + 1, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr tp = TALLOC_TYPE(hn + 1, mp_limb_t);
 
     if (numa == numb) {
         lmmp_sqr_mersenne_fft_(scratch, hn, numa, n);
@@ -80,7 +81,7 @@ void lmmp_mullo_fft_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp
     }
 
     lmmp_mullo_crt_(dst, scratch, tp, n, hn);
-    lmmp_free(tp);
+    TEMP_FREE;
 }
 
 void lmmp_mullo_fft_cache_init_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp_ptr scratch,
@@ -95,7 +96,7 @@ void lmmp_mullo_fft_cache_init_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_s
     ctx->mul.hn = hn;
     ctx->mul.na = n;
     ctx->mul.nb = n;
-    ctx->mul.tp = ALLOC_TYPE(hn + 1, mp_limb_t);
+    ctx->mul.tp = TEMP_INDEPENDENT_TYPE(hn + 1, mp_limb_t);
 
     lmmp_mul_mersenne_cache_init_(scratch, hn, numa, n, numb, n, &ctx->mul.mersenne);
     lmmp_mul_fermat_cache_init_(ctx->mul.tp, hn, numa, n, numb, n, &ctx->mul.fermat);

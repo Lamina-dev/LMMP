@@ -51,19 +51,19 @@ mp_size_t lmmp_from_decimal_(mp_ptr dst, const char* src, mp_size_t len) {
     if (lmmp_from_str_len_(0, len, DEC_BASE) < FROM_STR_BASEPOW_THRESHOLD)
         return lmmp_from_str_basecase_(dst, (const mp_byte_t*)src, len, DEC_BASE, '0');
 
-    // 获取全局幂表（首次使用时才构建；置于 TEMP_B_DECL 之前，幂表持久堆分配与临时分配互不干扰）
+    // 获取全局幂表（首次使用时才构建；置于 TEMP_DECL 之前，幂表持久堆分配与临时分配互不干扰）
     mp_size_t grps = (len - 1) / lmmp_bases_table[DEC_BASE - 2].digits_in_limb + 1;
     int ctop;
     mp_basepow_t* pows = lmmp_dec_pow_table_(grps, &ctop);
 
     mp_size_t limbs = lmmp_from_str_len_(0, len, DEC_BASE);
-    TEMP_B_DECL;
+    TEMP_DECL;
     // 结果缓冲（多 1 limb）+ 各层非归一化幂值副本
     //（引擎乘法需要真值，而幂表存的是归一化值）
     mp_size_t alloc = limbs + 1;
     for (int i = 0; i <= ctop; ++i)
         alloc += pows[i].np + 1;
-    mp_ptr tp = BALLOC_TYPE(alloc, mp_limb_t);
+    mp_ptr tp = TALLOC_TYPE(alloc, mp_limb_t);
 
     mp_basepow_t upows[LIMB_BITS];
     mp_ptr cp = tp + limbs + 1;
@@ -79,6 +79,6 @@ mp_size_t lmmp_from_decimal_(mp_ptr dst, const char* src, mp_size_t len) {
     limbs = lmmp_from_str_divide_(tp, (const mp_byte_t*)src, len, upows + ctop, dst, '0');
     lmmp_copy(dst, tp, limbs);
 
-    TEMP_B_FREE;
+    TEMP_FREE;
     return limbs;
 }

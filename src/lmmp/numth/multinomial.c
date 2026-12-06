@@ -140,9 +140,9 @@ static mp_size_t lmmp_odd_multinomial_ushort_(
 
 static mp_size_t lmmp_odd_multinomial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, const uintp restrict r, uint m) {
     lmmp_prime_int_table_init_(n);
-    TEMP_B_DECL;
+    TEMP_DECL;
     uint nfactors = factor_size_int(rn, n);
-    fac_ptr restrict fac = BALLOC_TYPE(nfactors, fac_t);
+    fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
 
     nfactors = 0;
     prime_cache_t cache;
@@ -157,7 +157,7 @@ static mp_size_t lmmp_odd_multinomial_uint_(mp_ptr restrict dst, mp_size_t rn, u
 
     rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
-    TEMP_B_FREE;
+    TEMP_FREE;
     return rn;
 }
 

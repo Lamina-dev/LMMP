@@ -123,10 +123,10 @@ mp_size_t lmmp_gcdext_1_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, 
     /* t = (g - sg*u)/v：X = |sg|*u；N = g - sg*u（符号-幅度，X >= u >= g
        保证 sg>0 时差非负方向确定）；|t| = N/v。对 up 的读取（X）先于全部
        输出写入（允许 dstg/dsts/dstt 与 up 别名的契约次序） */
-    TEMP_B_DECL;
-    mp_ptr x = BALLOC_TYPE(un + 2, mp_limb_t);
-    mp_ptr nb = BALLOC_TYPE(un + 2, mp_limb_t);
-    mp_ptr tq = BALLOC_TYPE(un + 2, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr x = TALLOC_TYPE(un + 2, mp_limb_t);
+    mp_ptr nb = TALLOC_TYPE(un + 2, mp_limb_t);
+    mp_ptr tq = TALLOC_TYPE(un + 2, mp_limb_t);
     ulong sm = sg < 0 ? (ulong)-sg : (ulong)sg;
     mp_limb_t c = lmmp_mul_1_(x, up, un, sm);
     mp_size_t xn = un;
@@ -165,6 +165,6 @@ mp_size_t lmmp_gcdext_1_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, 
     if (tqn == 0)
         dstt[0] = 0;
     *tn = tneg ? -(mp_ssize_t)tqn : (mp_ssize_t)tqn;
-    TEMP_B_FREE;
+    TEMP_FREE;
     return 1;
 }

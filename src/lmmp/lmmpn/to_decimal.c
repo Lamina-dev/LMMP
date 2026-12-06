@@ -22,6 +22,7 @@
 
 #include "impl/str_conv.h"
 #include "impl/inlines.h"
+#include "allocator/vmem.h"
 #include "mparam.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
@@ -43,6 +44,9 @@ mp_size_t lmmp_to_decimal_len_(mp_srcptr numa, mp_size_t na) {
 
 typedef struct {
     mp_basepow_t pow[LIMB_BITS];
+    lmmp_hardware_buffer_t small;
+    size_t small_used;
+    int small_layers;
     int top;  // 已构建的最高层下标，-1 表示未初始化
 } dec_pow_ctx_t;
 
@@ -50,10 +54,26 @@ static LMMP_THREAD_LOCAL dec_pow_ctx_t dec_pow_ctx_g = {
     .top = -1,
 };
 
+/**
+ * @brief 将最初几层放在同一处映射中，较大的后续层单独申请。
+ */
+static mp_ptr dec_pow_alloc_layer_(int k, size_t bytes) {
+    dec_pow_ctx_t* ctx = &dec_pow_ctx_g;
+    const size_t capacity = 4 * lmmp_vmem_page_size;
+    const size_t offset = (ctx->small_used + LMMP_MAX_ALIGN - 1) & ~(size_t)(LMMP_MAX_ALIGN - 1);
+    if (k != ctx->small_layers || bytes > capacity - offset)
+        return lmmp_alloc_hardware(bytes);
+
+    ctx->small_used = offset + bytes;
+    mp_byte_t* base = lmmp_grow_hardware_buffer(&ctx->small, ctx->small_used, capacity);
+    ++ctx->small_layers;
+    return (mp_ptr)(base + offset);
+}
+
 // 初始化第 0 层：10^19 = lmmp_bases_table[DEC_BASE-2].large_base
 static void dec_pow_init_(void) {
     mp_basepow_t* p0 = &dec_pow_ctx_g.pow[0];
-    p0->p = (mp_ptr)lmmp_alloc(sizeof(mp_limb_t));
+    p0->p = dec_pow_alloc_layer_(0, sizeof(mp_limb_t));
     p0->p[0] = lmmp_bases_table[DEC_BASE - 2].large_base;
     p0->np = 1;
     p0->zeros = 0;
@@ -76,9 +96,9 @@ static void dec_pow_init_(void) {
 static void dec_pow_extend_(int k) {
     mp_basepow_t* pre = &dec_pow_ctx_g.pow[k - 1];
     mp_size_t np = pre->np;
-    TEMP_B_DECL;
+    TEMP_DECL;
     // buf 布局：[v: np（非归一化真值）| sq: 2np（平方结果）]
-    mp_ptr buf = BALLOC_TYPE(3 * np + 2, mp_limb_t);
+    mp_ptr buf = TALLOC_TYPE(3 * np + 2, mp_limb_t);
     mp_ptr v = buf, sq = buf + np;
 
     lmmp_copy(v, pre->p, np);
@@ -96,7 +116,12 @@ static void dec_pow_extend_(int k) {
     }
 
     mp_basepow_t* cur = &dec_pow_ctx_g.pow[k];
-    cur->p = (mp_ptr)lmmp_alloc((size_t)nq * sizeof(mp_limb_t));
+    mp_size_t ni = nq < DIV_MULINV_L_THRESHOLD ? 0 : lmmp_div_inv_size_(nq + zeros, nq);
+    const size_t pow_bytes = lmmp_alloc_bytes(nq, sizeof(mp_limb_t));
+    const size_t inv_bytes = lmmp_alloc_bytes(ni, sizeof(mp_limb_t));
+    if (inv_bytes > SIZE_MAX - pow_bytes)
+        lmmp_mem_oom(SIZE_MAX);
+    cur->p = dec_pow_alloc_layer_(k, pow_bytes + inv_bytes);
     lmmp_copy(cur->p, sq, nq);
     int cnt = lmmp_leading_zeros_(cur->p[nq - 1]);
     if ((cur->norm_cnt = cnt))
@@ -105,18 +130,12 @@ static void dec_pow_extend_(int k) {
     cur->zeros = zeros;
     cur->digits = (mp_size_t)lmmp_bases_table[DEC_BASE - 2].digits_in_limb << k;
     cur->base = DEC_BASE;
-    if (nq < DIV_MULINV_L_THRESHOLD) {
-        // 规模较小，使用基础除法，无需预计算逆元
-        cur->invp = NULL;
-        cur->ni = 0;
-    } else {
-        mp_size_t ni = lmmp_div_inv_size_(nq + zeros, nq);
-        cur->invp = (mp_ptr)lmmp_alloc((size_t)ni * sizeof(mp_limb_t));
+    cur->ni = ni;
+    cur->invp = ni == 0 ? NULL : cur->p + nq;
+    if (ni != 0)
         lmmp_inv_prediv_(cur->invp, cur->p, nq, ni);
-        cur->ni = ni;
-    }
 
-    TEMP_B_FREE;
+    TEMP_FREE;
 }
 
 mp_basepow_t* lmmp_dec_pow_table_(mp_size_t grps, int* ctop) {
@@ -136,11 +155,13 @@ mp_basepow_t* lmmp_dec_pow_table_(mp_size_t grps, int* ctop) {
 void lmmp_dec_pow_table_free_(void) {
     if (dec_pow_ctx_g.top < 0)
         return;
-    for (int i = 0; i <= dec_pow_ctx_g.top; ++i) {
-        lmmp_free(dec_pow_ctx_g.pow[i].p);
-        if (dec_pow_ctx_g.pow[i].invp)
-            lmmp_free(dec_pow_ctx_g.pow[i].invp);
+    for (int i = dec_pow_ctx_g.small_layers; i <= dec_pow_ctx_g.top; ++i) {
+        mp_basepow_t* pow = &dec_pow_ctx_g.pow[i];
+        lmmp_free_hardware(pow->p, lmmp_alloc_bytes(pow->np + pow->ni, sizeof(mp_limb_t)));
     }
+    lmmp_free_hardware_buffer(&dec_pow_ctx_g.small);
+    dec_pow_ctx_g.small_used = 0;
+    dec_pow_ctx_g.small_layers = 0;
     dec_pow_ctx_g.top = -1;
 }
 
@@ -161,16 +182,16 @@ mp_size_t lmmp_to_decimal_(char* dst, mp_srcptr numa, mp_size_t na) {
     int ctop;
     mp_basepow_t* pows = lmmp_dec_pow_table_(grps, &ctop);
 
-    TEMP_B_DECL;
+    TEMP_DECL;
     // numa 拷贝空间（多 1 limb 预留规整移位）+ 各层商空间
     mp_size_t alloc = na + 1;
     for (int i = 1; i <= ctop; ++i)
         alloc += pows[i].np + pows[i].zeros + 1;
-    mp_ptr tp = BALLOC_TYPE(alloc, mp_limb_t);
+    mp_ptr tp = TALLOC_TYPE(alloc, mp_limb_t);
 
     lmmp_copy(tp, numa, na);
     digits = lmmp_to_str_divide_((mp_byte_t*)dst, tp, na, pows + ctop, tp + na + 1, '0');
 
-    TEMP_B_FREE;
+    TEMP_FREE;
     return digits;
 }

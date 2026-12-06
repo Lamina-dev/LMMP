@@ -21,8 +21,6 @@
  */
 
 // 线程局部栈与内存池的大小，单位为字节。
-#define LMMP_DEFAULT_STACK_SIZE (320 * 1024)
-#define LMMP_POOL_SIZE (512 * 1024)
 #define MP_UCHAR_MAX (0xff)
 #define MP_USHORT_MAX (0xffff)
 #define MP_UINT_MAX (0xffffffff)

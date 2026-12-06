@@ -218,7 +218,8 @@ void lmmp_sqr_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
     lmmp_param_assert(dst != NULL && numa != NULL);
     mp_size_t hn = lmmp_fft_next_size_(na);
     lmmp_debug_assert(na <= hn);
-    mp_ptr tp = ALLOC_TYPE(hn + 1, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr tp = TALLOC_TYPE(hn + 1, mp_limb_t);
 
     lmmp_sqr_mersenne_fft_(dst, hn, numa, na);
     lmmp_sqr_fermat_(tp, hn, numa, na);
@@ -240,5 +241,5 @@ void lmmp_sqr_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
         cy = tp[hn] + lmmp_sub_nc_(tp + 2 * na - hn, dst + 2 * na - hn, tp + 2 * na - hn, 2 * hn - (2 * na), cy);
         cy = lmmp_sub_1_(dst, dst, 2 * na, cy);
     }
-    lmmp_free(tp);
+    TEMP_FREE;
 }

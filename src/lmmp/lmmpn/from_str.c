@@ -209,7 +209,7 @@ mp_size_t lmmp_from_str_(mp_ptr dst, const mp_byte_t* src, mp_size_t len, int ba
             alloc_size += npow;
         }
 
-        tp = BALLOC_TYPE(alloc_size, mp_limb_t);
+        tp = TALLOC_TYPE(alloc_size, mp_limb_t);
 
         for (int i = 0; i < 2; ++i) {
             tp[0] = lbase;

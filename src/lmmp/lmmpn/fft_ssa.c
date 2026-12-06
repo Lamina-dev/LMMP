@@ -21,6 +21,7 @@
  */
 
 #include "lmmpn/fft_ssa.h"
+#include "impl/tmp_alloc.h"
 #include "mparam.h"
 
 
@@ -108,7 +109,9 @@ void* lmmp_fft_memstack_(fft_memstack* ms, mp_size_t size) {
                 lmmp_abort(LMMP_ERROR_OUT_OF_BOUNDS, "fft memstack depth overflow", __func__, __LINE__);
             }
 #endif
-            ms->mem[++ms->maxdepth] = lmmp_alloc(size);
+            if (ms->maxdepth < 0)
+                ms->marker = (lmmp_temp_marker_t){0};
+            ms->mem[++ms->maxdepth] = lmmp_temp_alloc(&ms->marker, size);
             ms->memsize[ms->maxdepth] = size;
         }
 #if LMMP_DEBUG_MEMORY_CHECK == 1
@@ -119,7 +122,7 @@ void* lmmp_fft_memstack_(fft_memstack* ms, mp_size_t size) {
         return ms->mem[ms->tempdepth];
     } else {
         if (--ms->tempdepth < 0) {
-            for (mp_size_t i = 0; i <= (mp_size_t)(ms->maxdepth); ++i) lmmp_free(ms->mem[i]);
+            lmmp_temp_release(&ms->marker);
             ms->maxdepth = -1;
         }
         return 0;

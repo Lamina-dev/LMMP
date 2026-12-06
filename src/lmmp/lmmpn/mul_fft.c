@@ -311,11 +311,9 @@ void lmmp_mul_fermat_cache_init_(
     mp_ptr* pfca = (mp_ptr*)(amsr->temp_coef + ctx->nlen);
     mp_ptr* pfcb = NULL;
 
-    bmsr->maxdepth = -1;
-    bmsr->tempdepth = -1;
     bmsr->lenw = ctx->n / LIMB_BITS;
-    bmsr->temp_coef = (mp_ptr)lmmp_fft_memstack_(bmsr, ctx->a_size);
-    ctx->temp_coefb = bmsr->temp_coef;
+    ctx->temp_coefb = lmmp_temp_alloc_independent(ctx->a_size);
+    bmsr->temp_coef = ctx->temp_coefb;
     pfcb = (mp_ptr*)(bmsr->temp_coef + ctx->nlen);
 
     mp_size_t narest = na * LIMB_BITS, nbrest = nb * LIMB_BITS;
@@ -443,11 +441,9 @@ void lmmp_mul_mersenne_cache_init_(
     mp_ptr* pfca = (mp_ptr*)(amsr->temp_coef + ctx->nlen);
     mp_ptr* pfcb = NULL;
 
-    bmsr->maxdepth = -1;
-    bmsr->tempdepth = -1;
     bmsr->lenw = ctx->n / LIMB_BITS;
-    bmsr->temp_coef = (mp_ptr)lmmp_fft_memstack_(bmsr, ctx->a_size);
-    ctx->temp_coefb = bmsr->temp_coef;
+    ctx->temp_coefb = lmmp_temp_alloc_independent(ctx->a_size);
+    bmsr->temp_coef = ctx->temp_coefb;
     pfcb = (mp_ptr*)(bmsr->temp_coef + ctx->nlen);
 
     mp_size_t narest = na * LIMB_BITS, nbrest = nb * LIMB_BITS;
@@ -683,11 +679,12 @@ void lmmp_mul_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
     mp_size_t hn = lmmp_fft_next_size_((na + nb + 1) >> 1);
     lmmp_assert(na + nb > hn);
-    mp_ptr tp = ALLOC_TYPE(hn + 1, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr tp = TALLOC_TYPE(hn + 1, mp_limb_t);
 
     lmmp_mul_fft_mods_(dst, tp, hn, numa, na, numb, nb);
     lmmp_mul_fft_crt_(dst, tp, hn, na + nb);
-    lmmp_free(tp);
+    TEMP_FREE;
 }
 
 void lmmp_mul_fft_cache_init_(
@@ -708,7 +705,7 @@ void lmmp_mul_fft_cache_init_(
     ctx->hn = hn;
     ctx->na = na;
     ctx->nb = nb;
-    ctx->tp = ALLOC_TYPE(hn + 1, mp_limb_t);
+    ctx->tp = TEMP_INDEPENDENT_TYPE(hn + 1, mp_limb_t);
 
     mp_srcptr amodm = numa;
     mp_size_t nam = na;
@@ -765,7 +762,8 @@ void lmmp_mul_fft_unbalance_(
     mp_size_t            nb
 ) {
     lmmp_param_assert(na >= 3 * nb);
-    mp_ptr restrict ws = ALLOC_TYPE(nb, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr restrict ws = TALLOC_TYPE(nb, mp_limb_t);
     mp_size_t sna = 3 * nb;
     mp_size_t hn = lmmp_fft_next_size_((sna + nb + 1) >> 1);
     sna = (hn << 1) - 1 - nb;
@@ -794,5 +792,5 @@ void lmmp_mul_fft_unbalance_(
         lmmp_zero(dst, nb);
     if (lmmp_add_n_(dst, dst, ws, nb))
         lmmp_inc(dst + nb);
-    lmmp_free(ws);
+    TEMP_FREE;
 }

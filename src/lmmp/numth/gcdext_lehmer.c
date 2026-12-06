@@ -239,8 +239,8 @@ mp_size_t lmmp_gcdext_lehmer_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr d
     // U > V > 0（un >= vn，up/vp 为值序大/小者）
 
     mp_size_t RSZ = un + 2;
-    TEMP_B_DECL;
-    mp_ptr buf = BALLOC_TYPE(10 * RSZ + (2 * un + 8) + 3 * (un + 2) + 2, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr buf = TALLOC_TYPE(10 * RSZ + (2 * un + 8) + 3 * (un + 2) + 2, mp_limb_t);
     mp_ptr pool = buf; /* 数对池 4 槽，各 RSZ */
     mp_ptr rowp = pool + 4 * RSZ; /* 行槽 4（u0/u1/k0/k1），各 RSZ */
     mp_ptr t1 = rowp + 4 * RSZ;   /* 终态 2*u1 与尾合并组合临时 */
@@ -465,6 +465,6 @@ mp_size_t lmmp_gcdext_lehmer_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr d
     /* qt 复用 k1 行槽（容量 RSZ=un+2，循环已结束槽位死亡） */
     lmmp_gcdext_emit_(dstg, dsts, sn, dstt, tn, gp, gn, sp, sun, suneg, sw, up, un, vp, vn, t2f, rt,
                       k1.p);
-    TEMP_B_FREE;
+    TEMP_FREE;
     return gn;
 }

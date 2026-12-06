@@ -61,12 +61,12 @@ mp_size_t lmmp_gcdext_2_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, 
     if (dstt == NULL)
         return lmmp_gcdext_lehmer_(dstg, dsts, sn, NULL, NULL, r, rn, vp, 2);
 
-    TEMP_B_DECL;
-    mp_ptr gb = BALLOC_TYPE(3, mp_limb_t);
-    mp_ptr sb = BALLOC_TYPE(3, mp_limb_t);
-    mp_ptr x = BALLOC_TYPE(un + 2, mp_limb_t);
-    mp_ptr nb = BALLOC_TYPE(un + 2, mp_limb_t);
-    mp_ptr tq = BALLOC_TYPE(un + 2, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr gb = TALLOC_TYPE(3, mp_limb_t);
+    mp_ptr sb = TALLOC_TYPE(3, mp_limb_t);
+    mp_ptr x = TALLOC_TYPE(un + 2, mp_limb_t);
+    mp_ptr nb = TALLOC_TYPE(un + 2, mp_limb_t);
+    mp_ptr tq = TALLOC_TYPE(un + 2, mp_limb_t);
     mp_ssize_t snn;
     mp_size_t gn = lmmp_gcdext_lehmer_(gb, sb, &snn, NULL, NULL, r, rn, vp, 2);
     mp_size_t snabs = snn < 0 ? -snn : snn;
@@ -110,6 +110,6 @@ mp_size_t lmmp_gcdext_2_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, 
     if (tqn == 0)
         dstt[0] = 0;
     *tn = tneg ? -(mp_ssize_t)tqn : (mp_ssize_t)tqn;
-    TEMP_B_FREE;
+    TEMP_FREE;
     return gn;
 }
