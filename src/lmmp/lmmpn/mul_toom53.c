@@ -62,7 +62,6 @@ void lmmp_mul_toom53_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     mp_ptr bs1, bsm1, bs2, bsm2, bsh;
     mp_ptr tmp;
     enum toom7_flags flags;
-    TEMP_S_DECL;
 
 #define a0 numa
 #define a1 (numa + n)
@@ -81,8 +80,9 @@ void lmmp_mul_toom53_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     lmmp_param_assert(0 < s && s <= n);
     lmmp_param_assert(0 < t && t <= n);
 
-    mp_ptr restrict scratch = SALLOC_TYPE(10 * (n + 1), mp_limb_t);
-    tmp = SALLOC_TYPE(10 * (n + 1), mp_limb_t);
+    TEMP_DECL;
+    mp_ptr restrict scratch = TALLOC_TYPE(10 * (n + 1), mp_limb_t);
+    tmp = TALLOC_TYPE(10 * (n + 1), mp_limb_t);
     as1 = tmp;
     tmp += n + 1;
     asm1 = tmp;
@@ -208,5 +208,5 @@ void lmmp_mul_toom53_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
 
     lmmp_toom_interp7_(dst, n, flags, vm2, vm1, v2, vh, s + t, scratch_out);
 
-    TEMP_S_FREE;
+    TEMP_FREE;
 }

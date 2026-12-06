@@ -388,10 +388,11 @@ void lmmp_mul_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t n
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
     lmmp_debug_assert(na + nb > rn / 2);
 
-    mp_ptr tp = ALLOC_TYPE(2 * rn + 4, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr tp = TALLOC_TYPE(2 * rn + 4, mp_limb_t);
     mrs_mul_core_(dst, rn, numa, na, numb, nb, tp);
     mrs_norm_zero_(dst, rn);
-    lmmp_free(tp);
+    TEMP_FREE;
 }
 
 void lmmp_sqr_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na) {
@@ -399,10 +400,11 @@ void lmmp_sqr_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t n
     lmmp_param_assert(dst != NULL && numa != NULL);
     lmmp_debug_assert(4 * na > rn);
 
-    mp_ptr tp = ALLOC_TYPE(2 * rn + 4, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr tp = TALLOC_TYPE(2 * rn + 4, mp_limb_t);
     mrs_sqr_core_(dst, rn, numa, na, tp);
     mrs_norm_zero_(dst, rn);
-    lmmp_free(tp);
+    TEMP_FREE;
 }
 
 mp_size_t lmmp_mersenne_next_size_(mp_size_t n) {

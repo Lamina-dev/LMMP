@@ -56,13 +56,13 @@ void lmmp_mul_toom33_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     lmmp_param_assert(na >= nb);
     lmmp_param_assert(nb >= 26);
     lmmp_param_assert(3 * nb > 2 * na + 15);
-    TEMP_S_DECL;
     mp_size_t n = (na + 2) / 3, s = na - 2 * n, t = nb - 2 * n;
     int vm1_neg;
     lmmp_param_assert(s > 0);
     lmmp_param_assert(t > 0);
     mp_limb_t cy, cy2, vinf0, am1h, bm1h;
-    mp_limb_t* restrict tp = SALLOC_TYPE(4 * n + 4, mp_limb_t);
+    TEMP_DECL;
+    mp_limb_t* restrict tp = TALLOC_TYPE(4 * n + 4, mp_limb_t);
 
 #define a0 numa
 #define a1 (numa + n)
@@ -153,5 +153,5 @@ void lmmp_mul_toom33_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     lmmp_mul_n_(v0, a0, b0, n);
 
     lmmp_toom_interp5_(dst, v2, vm1, n, s + t, vm1_neg, vinf0);
-    TEMP_S_FREE;
+    TEMP_FREE;
 }

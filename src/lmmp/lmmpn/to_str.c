@@ -244,7 +244,7 @@ mp_size_t lmmp_to_str_(mp_byte_t* dst, mp_srcptr numa, mp_size_t na, int base) {
             alloc_size += npow * 2;
         } while (bexp > 1);
 
-        tp = BALLOC_TYPE(alloc_size, mp_limb_t);
+        tp = TALLOC_TYPE(alloc_size, mp_limb_t);
 
         for (int i = 0; i < 2; ++i) {
             tp[0] = lbase;

@@ -52,7 +52,7 @@ static inline void lmmp_huff_tree_init_(huff_tree* ht, sint cap) {
     lmmp_param_assert(cap > 0);
     lmmp_param_assert(cap < (1 << 30));
     lmmp_param_assert(ht != NULL);
-    ht->root = ALLOC_TYPE(2 * cap - 1, huff_node);
+    ht->root = TEMP_INDEPENDENT_TYPE(2 * cap - 1, huff_node);
     ht->cap = cap;
     ht->size = 0;
 }
@@ -64,7 +64,7 @@ static inline void lmmp_huff_tree_init_(huff_tree* ht, sint cap) {
  */
 static inline void lmmp_huff_tree_free_(huff_tree* ht) {
     lmmp_param_assert(ht != NULL);
-    lmmp_free(ht->root);
+    lmmp_temp_free_independent(ht->root);
     ht->cap = 0;
     ht->size = 0;
     ht->root = NULL;

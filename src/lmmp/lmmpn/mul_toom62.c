@@ -66,7 +66,6 @@ void lmmp_mul_toom62_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     mp_ptr bs1, bsm1, bs2, bsm2, bsh;
     mp_ptr gp;
     enum toom7_flags aflags, bflags;
-    TEMP_S_DECL;
 
 #define a0 numa
 #define a1 (numa + n)
@@ -85,9 +84,10 @@ void lmmp_mul_toom62_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     lmmp_param_assert(0 < s && s <= n);
     lmmp_param_assert(0 < t && t <= n);
 
-    mp_ptr restrict scratch = SALLOC_TYPE(10 * n + 10, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr restrict scratch = TALLOC_TYPE(10 * n + 10, mp_limb_t);
 
-    mp_ptr restrict tmp = SALLOC_TYPE(10 * n + 10, mp_limb_t);
+    mp_ptr restrict tmp = TALLOC_TYPE(10 * n + 10, mp_limb_t);
     as1 = tmp;
     asm1 = as1 + n + 1;
     as2 = asm1 + n + 1;
@@ -234,7 +234,7 @@ void lmmp_mul_toom62_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
 
     lmmp_toom_interp7_(dst, n, (enum toom7_flags)(aflags ^ bflags), vm2, vm1, v2, vh, s + t, scratch_out);
 
-    TEMP_S_FREE;
+    TEMP_FREE;
 }
 
 typedef struct {
@@ -574,14 +574,14 @@ void lmmp_mul_toom62_unbalance_(
     lmmp_param_assert(na >= 5 * nb);
     lmmp_param_assert(nb >= 6);
     TEMP_DECL;
-    mp_limb_t* restrict ws = SALLOC_TYPE(nb, mp_limb_t);
+    mp_limb_t* restrict ws = TALLOC_TYPE(nb, mp_limb_t);
 
     toom62_cache_t cache;
     cache.numb = numb;
     cache.n = 1 + (3 * nb - 1) / (mp_size_t)6;
     cache.s = 3 * nb - 5 * cache.n;
     cache.t = nb - cache.n;
-    cache.scratch = BALLOC_TYPE(20 * cache.n + 20, mp_limb_t);
+    cache.scratch = TALLOC_TYPE(20 * cache.n + 20, mp_limb_t);
     cache.tmp = cache.scratch + 10 * cache.n + 10;
     cache.bs1 = cache.tmp + 5 * cache.n + 5;
     cache.bsm1 = cache.bs1 + cache.n + 1;

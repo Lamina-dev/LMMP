@@ -33,7 +33,7 @@
 
 /* 块数的理论上限：全部奇素数的乘积不到 2^94548（θ(65535) < 65535），而每个
  * 满块的积都不小于 2^48，所以满块至多 1970 个，再加最后一个乘不满的块，总共
- * 不会超过 1971 个。容量翻倍时以它封顶，绝不给出超出这个数的空间 */
+ * 不会超过 1971 个。表以这个上限保留虚拟地址。 */
 #define TRIALDIV_BLK_MAX ((ushort)1971)
 
 /**
@@ -55,8 +55,7 @@ typedef struct trialdiv_blk {
 } trialdiv_blk;
 
 typedef struct {
-    trialdiv_blk* blks;
-    ushort blkc;      // blks 容量
+    lmmp_hardware_buffer_t storage;
     ushort bn;        // 打包组已初始化位置：已闭块数
     ushort bn_inv;    // preinv 组已初始化容量
     ushort bn_chunk;  // chunk 组已初始化容量
@@ -65,24 +64,20 @@ typedef struct {
 } trialdiv_table;
 
 static LMMP_THREAD_LOCAL trialdiv_table G = {
-    .blks = NULL, .blkc = 0,  .bn = 0, .bn_inv = 0,
-    .bn_chunk = 0, .pi = 1,   .t = 1,
+    .pi = 1, .t = 1,
 };
 
 /**
  * @brief 把开块落盘成 blks[bn] 里的一个新块，随后开块清空
  * @note 新块的块首下标接在上一块末尾之后，首块从下标 1 开始（素数 2 不打包）。
- *       blks 放不下时容量翻倍，但封顶 TRIALDIV_BLK_MAX；realloc 会原样保留
- *       旧块内容，不需要重算任何字段
+ *       需要的字节数超过已提交范围时，再提交覆盖新块的页。
  */
 static void trialdiv_close(void) {
-    if (G.bn == G.blkc) {
-        G.blkc = G.blkc ? G.blkc * 2 : 32;
-        if (G.blkc > TRIALDIV_BLK_MAX) G.blkc = TRIALDIV_BLK_MAX;
-        G.blks = REALLOC_TYPE(G.blks, G.blkc, trialdiv_blk);
-    }
-    trialdiv_blk* b = &G.blks[G.bn];
-    ushort p0 = G.bn ? (ushort)(G.blks[G.bn - 1].p0 + G.blks[G.bn - 1].pn) : 1;
+    lmmp_assert(G.bn < TRIALDIV_BLK_MAX);
+    const size_t bytes = (G.bn + 1u) * sizeof(trialdiv_blk);
+    trialdiv_blk* blks = lmmp_grow_hardware_buffer(&G.storage, bytes, TRIALDIV_BLK_MAX * sizeof(trialdiv_blk));
+    trialdiv_blk* b = &blks[G.bn];
+    ushort p0 = G.bn ? (ushort)(blks[G.bn - 1].p0 + blks[G.bn - 1].pn) : 1;
     b->t = G.t;
     b->p0 = p0;
     b->pn = (ushort)(G.pi - p0);
@@ -115,8 +110,9 @@ static void trialdiv_extend_(ushort cnt) {
  * @param n 要补至的块数，不超过 bn
  */
 static void trialdiv_init_inv_(ushort n) {
+    trialdiv_blk* blks = G.storage.data;
     for (ushort i = G.bn_inv; i < n; ++i) {
-        trialdiv_blk* b = &G.blks[i];
+        trialdiv_blk* b = &blks[i];
         b->k = (uchar)lmmp_leading_zeros_(b->t);
         b->inv = lmmp_inv_1_(b->t << b->k);
     }
@@ -131,8 +127,9 @@ static void trialdiv_init_inv_(ushort n) {
  *       后续 preinv 函数免再算。已经算过的块不会再算
  */
 static void trialdiv_init_chunk_(ushort n) {
+    trialdiv_blk* blks = G.storage.data;
     for (ushort i = G.bn_chunk; i < n; ++i) {
-        trialdiv_blk* b = &G.blks[i];
+        trialdiv_blk* b = &blks[i];
         b->dinv = lmmp_binvert_ulong_(b->t);
         ulong m = b->t;
         mp_bitcnt_t k = 0;
@@ -173,10 +170,11 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
     if (cnt <= 1) return false; /* N<3：无奇素数可试除 */
 
     trialdiv_extend_(cnt);
+    const trialdiv_blk* blks = G.storage.data;
 
     /* 用满块前缀：块含 <=N 素数 ⟺ p0 < cnt（p0 升序，首块越界即停） */
     ushort un = 0;
-    while (un < G.bn && G.blks[un].p0 < cnt) ++un;
+    while (un < G.bn && blks[un].p0 < cnt) ++un;
 
     trialdiv_fn fn;
     if (nn < TRIALDIV_PREINV_THRESHOLD) {
@@ -191,7 +189,7 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
     }
 
     for (ushort i = 0; i < un; ++i) {
-        const trialdiv_blk* b = &G.blks[i];
+        const trialdiv_blk* b = &blks[i];
         mp_limb_t r = fn(np, nn, b);
         if (r == 0) return true;
         for (ushort j = b->p0, e = (ushort)(b->p0 + b->pn); j < e; ++j)
@@ -201,9 +199,7 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
 }
 
 void lmmp_trialdiv_table_free_(void) {
-    lmmp_free(G.blks);
-    G.blks = NULL;
-    G.blkc = 0;
+    lmmp_free_hardware_buffer(&G.storage);
     G.bn = 0;
     G.bn_inv = 0;
     G.bn_chunk = 0;

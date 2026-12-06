@@ -56,13 +56,13 @@ void lmmp_mul_toom42_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     /* 上沿余类精确式：常数按 na mod 4 取 7/22/17/12，闭式 7+5*((-na)&3) */
     lmmp_param_assert(4 * nb > na + 7 + 5 * ((-na) & 3));
     lmmp_param_assert(2 * na > 3 * nb + 8);
-    TEMP_S_DECL;
     mp_size_t n = na >= 2 * nb ? (na + 3) >> 2 : (nb + 1) >> 1, s = na - 3 * n, t = nb - n;
     lmmp_param_assert(s > 0);
     lmmp_param_assert(t > 0);
     int vm1_neg;
     mp_limb_t cy, vinf0, am1h;
-    mp_limb_t* restrict tp = SALLOC_TYPE(4 * n + 4, mp_limb_t);
+    TEMP_DECL;
+    mp_limb_t* restrict tp = TALLOC_TYPE(4 * n + 4, mp_limb_t);
 
 #define a0 numa
 #define a1 (numa + n)
@@ -152,7 +152,7 @@ void lmmp_mul_toom42_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     lmmp_mul_n_(v0, a0, b0, n);
 
     lmmp_toom_interp5_(dst, v2, vm1, n, s + t, vm1_neg, vinf0);
-    TEMP_S_FREE;
+    TEMP_FREE;
 #undef a0
 #undef a1
 #undef a2
@@ -428,16 +428,15 @@ void lmmp_mul_toom42_unbalance_(
 ) {
     lmmp_param_assert(na >= 3 * nb);
     lmmp_param_assert(nb >= 8);
-    TEMP_S_DECL;
-    mp_limb_t* restrict ws = SALLOC_TYPE(nb, mp_limb_t);
-
     toom42_cache_t cache;
     cache.numb = numb;
     cache.n = (2 * nb + 3) >> 2;
     cache.s = 2 * nb - 3 * cache.n;
     cache.t = nb - cache.n;
-    cache.tp = SALLOC_TYPE(4 * cache.n + 4, mp_limb_t);
-    cache._bp1 = SALLOC_TYPE(2 * cache.n + 1, mp_limb_t);
+    TEMP_DECL;
+    mp_limb_t* restrict ws = TALLOC_TYPE(nb, mp_limb_t);
+    cache.tp = TALLOC_TYPE(4 * cache.n + 4, mp_limb_t);
+    cache._bp1 = TALLOC_TYPE(2 * cache.n + 1, mp_limb_t);
     cache._bm1 = cache._bp1 + cache.n + 1;
 
     int flag = lmmp_mul_toom42_cache_init_(dst, numa, &cache);
@@ -461,5 +460,5 @@ void lmmp_mul_toom42_unbalance_(
         lmmp_mul_(dst, numb, nb, numa, na);
     if (lmmp_add_n_(dst, dst, ws, nb))
         lmmp_inc(dst + nb);
-    TEMP_S_FREE;
+    TEMP_FREE;
 }

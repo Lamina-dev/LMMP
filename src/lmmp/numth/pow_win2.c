@@ -67,7 +67,7 @@ mp_size_t lmmp_pow_win2_(mp_ptr restrict dst, mp_size_t rn, mp_srcptr restrict b
     b3n -= b3[b3n - 1] == 0 ? 1 : 0;
 
     bool rsq = true;
-    mp_ptr restrict sq = BALLOC_TYPE(rn, mp_limb_t);
+    mp_ptr restrict sq = TALLOC_TYPE(rn, mp_limb_t);
     rn = 1;
     int i = 31, j;
     while ((exp & (0x3ull << ((i--) * 2))) == 0);

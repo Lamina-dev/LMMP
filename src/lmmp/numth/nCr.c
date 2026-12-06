@@ -340,9 +340,9 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) 
             ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_FACTOR];
 #endif
             lmmp_prime_int_table_init_(n);
-            TEMP_B_DECL;
+            TEMP_DECL;
             uint nfactors = factor_size_int(rn, n);
-            fac_ptr restrict fac = BALLOC_TYPE(nfactors, fac_t);
+            fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
             uint nr = n - r;
 
             nfactors = 0;
@@ -358,7 +358,7 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) 
 
             rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
-            TEMP_B_FREE;
+            TEMP_FREE;
             return rn;
         }
     }

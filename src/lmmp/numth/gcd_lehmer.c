@@ -183,13 +183,13 @@ mp_size_t lmmp_gcd_lehmer_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr vp,
 
 #define an un
 #define bn vn
-    TEMP_B_DECL;
+    TEMP_DECL;
     // [a,an+1] [b,bn+1]
     // A * a_old may overlow
-    mp_ptr a = BALLOC_TYPE(an + 1, mp_limb_t);
-    mp_ptr b = BALLOC_TYPE(bn + 1, mp_limb_t);
+    mp_ptr a = TALLOC_TYPE(an + 1, mp_limb_t);
+    mp_ptr b = TALLOC_TYPE(bn + 1, mp_limb_t);
     lehmer_stack_t ms;
-    mp_ptr temp = BALLOC_TYPE((an + 1) * 3, mp_limb_t);
+    mp_ptr temp = TALLOC_TYPE((an + 1) * 3, mp_limb_t);
     ms.tp = temp;
     ms.mp = temp + (an + 1);
     ms.np = temp + (an + 1) * 2;
@@ -201,11 +201,11 @@ mp_size_t lmmp_gcd_lehmer_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr vp,
     while (bzero == false) {
         if (an > 1 && bn == 1) {
             dst[0] = lmmp_gcd_1_(a, an, b[0]);
-            TEMP_B_FREE;
+            TEMP_FREE;
             return 1;
         } else if (an == 1 && bn == 1) {
             dst[0] = lmmp_gcd_11_(a[0], b[0]);
-            TEMP_B_FREE;
+            TEMP_FREE;
             return 1;
         }
         // a > b
@@ -232,7 +232,7 @@ mp_size_t lmmp_gcd_lehmer_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr vp,
         }
     }
     lmmp_copy(dst, a, an);
-    TEMP_B_FREE;
+    TEMP_FREE;
     return an;
 #undef an
 #undef bn

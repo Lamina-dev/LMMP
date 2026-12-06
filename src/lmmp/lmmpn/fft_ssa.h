@@ -24,6 +24,7 @@
 #define __LMMP_FFT_SSA_H__
 
 #include "lmmp/lmmpn.h"
+#include "impl/tmp_alloc.h"
 
 #define FFT_MEMSTACK_DEPTH 16
 
@@ -33,6 +34,7 @@ typedef struct {
     mp_size_t lenw;         // 系数的机器字（limb）长度
     mp_ssize_t maxdepth;    // 内存栈的最大深度（已分配的层数）
     mp_ssize_t tempdepth;   // 内存栈的当前深度（正在使用的层数）
+    lmmp_temp_marker_t marker;
     void* mem[FFT_MEMSTACK_DEPTH];          // 存储内存块的指针
     mp_size_t memsize[FFT_MEMSTACK_DEPTH];  // 存储每层内存块的大小（以字节为单位）
 } fft_memstack;

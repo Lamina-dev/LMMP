@@ -149,7 +149,7 @@ mp_size_t lmmp_factors_mul_ushort_(mp_ptr restrict dst, mp_size_t rn, fac_ptr re
                 lmmp_debug_assert(rn >= mpn);
                 mp_size_t tn = ((rn - mpn) >> 1) + 1;
                 // 这里根据mpn的大小估计剩余因子乘积的长度，额外分配两倍的tn，以进行平方。
-                mp_ptr restrict tp = BALLOC_TYPE(3 * tn + 3, mp_limb_t);
+                mp_ptr restrict tp = TALLOC_TYPE(3 * tn + 3, mp_limb_t);
                 tn = lmmp_factors_mul_ushort_(tp, tn, fac, new_nfactors);
 
                 mp_ptr restrict tp2 = tp + tn + 1;
@@ -237,9 +237,9 @@ static mp_size_t lmmp_odd_2factorial_ushort_(mp_ptr restrict dst, mp_size_t rn, 
  */
 static mp_size_t lmmp_odd_2factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint k) {
     lmmp_prime_int_table_init_(n);
-    TEMP_B_DECL;
+    TEMP_DECL;
     uint nfactors = lmmp_prime_size_(n);
-    fac_ptr restrict fac = BALLOC_TYPE(nfactors, fac_t);
+    fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
     nfactors = 0;
 
     prime_cache_t cache;
@@ -255,7 +255,7 @@ static mp_size_t lmmp_odd_2factorial_uint_(mp_ptr restrict dst, mp_size_t rn, ui
 
     rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
-    TEMP_B_FREE;
+    TEMP_FREE;
     return rn;
 }
 
@@ -459,10 +459,10 @@ mp_size_t lmmp_primefac_(mp_ptr restrict dst, mp_size_t rn, uint n) {
         dst[0] = 1;
         return 1;
     } else if (n <= MP_USHORT_MAX) {
-        TEMP_S_DECL;
         ushort primen = lmmp_prime_cnt16_(n);
+        TEMP_DECL;
         /* 至少4个质数的乘积才可能填满一个limb */
-        ulongp restrict pp = SALLOC_TYPE(primen / 4 + 1, ulong);
+        ulongp restrict pp = TALLOC_TYPE(primen / 4 + 1, ulong);
         ulong t = 1;
         mp_size_t pn = 0;
         for (ushort i = 0; i < primen; i++) {
@@ -479,22 +479,22 @@ mp_size_t lmmp_primefac_(mp_ptr restrict dst, mp_size_t rn, uint n) {
         }
 
         if (rn >= pn) {
-            mp_ptr restrict tp = SALLOC_TYPE(pn, mp_limb_t);
+            mp_ptr restrict tp = TALLOC_TYPE(pn, mp_limb_t);
             pn = lmmp_elem_mul_ulong_(dst, pp, pn, tp);
         } else {
-            mp_ptr restrict prod = SALLOC_TYPE(pn * 2, mp_limb_t);
+            mp_ptr restrict prod = TALLOC_TYPE(pn * 2, mp_limb_t);
             pn = lmmp_elem_mul_ulong_(prod, pp, pn, prod + pn);
             lmmp_debug_assert(rn >= pn);
             lmmp_copy(dst, prod, pn);
         }
-        TEMP_S_FREE;
+        TEMP_FREE;
         return pn;
     } else {
-        TEMP_B_DECL;
+        TEMP_DECL;
         lmmp_prime_int_table_init_(n);
         uint pn = lmmp_prime_size_(n);
         /* 至少2个质数的乘积才可能填满一个limb */
-        ulongp restrict pp = BALLOC_TYPE(pn / 2 + 1, ulong);
+        ulongp restrict pp = TALLOC_TYPE(pn / 2 + 1, ulong);
         pn = 0;
         ulong t = 2;  // 2 is the smallest prime number
 
@@ -517,16 +517,16 @@ mp_size_t lmmp_primefac_(mp_ptr restrict dst, mp_size_t rn, uint n) {
         }
 
         if (rn >= pn) {
-            mp_ptr restrict tp = BALLOC_TYPE(pn, mp_limb_t);
+            mp_ptr restrict tp = TALLOC_TYPE(pn, mp_limb_t);
             pn = lmmp_elem_mul_ulong_(dst, pp, pn, tp);
         } else {
-            mp_ptr restrict prod = BALLOC_TYPE(pn * 2, mp_limb_t);
+            mp_ptr restrict prod = TALLOC_TYPE(pn * 2, mp_limb_t);
             pn = lmmp_elem_mul_ulong_(prod, pp, pn, prod + pn);
             lmmp_debug_assert(rn >= pn);
             lmmp_copy(dst, prod, pn);
         }
 
-        TEMP_B_FREE;
+        TEMP_FREE;
         return pn;
     }
 }

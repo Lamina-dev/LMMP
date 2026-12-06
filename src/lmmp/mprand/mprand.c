@@ -99,9 +99,10 @@ typedef struct lmmp_strong_rng_t {
 lmmp_strong_rng_t* lmmp_strong_rng_init_(mp_size_t k, unsigned seed) {
     lmmp_param_assert(k > 0);
 
-    lmmp_strong_rng_t* rng = (lmmp_strong_rng_t*)lmmp_alloc(sizeof(lmmp_strong_rng_t));
+    size_t bytes = lmmp_alloc_bytes(k, sizeof(mp_limb_t));
+    lmmp_strong_rng_t* rng = lmmp_alloc(sizeof(*rng));
     rng->stream.k = k;
-    rng->stream.state = ALLOC_TYPE(k, mp_limb_t);
+    rng->stream.state = lmmp_alloc(bytes);
 
     mp_limb_t new_seed = lmmp_seed_generator(seed);
     new_seed ^= mix64(k);
@@ -115,7 +116,8 @@ void lmmp_strong_rng_extern_(lmmp_strong_rng_t* rng, mp_size_t k) {
     lmmp_param_assert(k > 0);
     if (k <= rng->stream.k) return;
     mp_size_t old_k = rng->stream.k;
-    rng->stream.state = (mp_limb_t*)lmmp_realloc(rng->stream.state, k * sizeof(mp_limb_t));
+    size_t bytes = lmmp_alloc_bytes(k, sizeof(*rng->stream.state));
+    rng->stream.state = lmmp_realloc(rng->stream.state, bytes);
 
     mp_limb_t new_seed = lmmp_seed_generator(rng->stream.k);
     new_seed ^= mix64(k + rng->seed);

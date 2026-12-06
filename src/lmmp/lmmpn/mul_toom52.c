@@ -70,8 +70,8 @@ void lmmp_mul_toom52_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
 #define b1 (numb + n)
 
     n = 1 + (2 * na >= 5 * nb ? (na - 1) / (mp_size_t)5 : (nb - 1) >> 1);
-    TEMP_S_DECL;
-    mp_ptr restrict scratch = SALLOC_TYPE(6 * n + 6, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr restrict scratch = TALLOC_TYPE(6 * n + 6, mp_limb_t);
 
     s = na - 4 * n;
     t = nb - n;
@@ -185,7 +185,7 @@ void lmmp_mul_toom52_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
     lmmp_mul_n_(v0, numa, numb, n); /* W5 */
 
     lmmp_toom_interp6_(dst, n, flags, vm1, vm2, v2, t + s);
-    TEMP_S_FREE;
+    TEMP_FREE;
 #undef v0
 #undef vm1
 #undef v1

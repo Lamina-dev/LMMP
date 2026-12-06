@@ -127,7 +127,7 @@ mp_size_t lmmp_factors_mul_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict 
                 lmmp_debug_assert(rn >= mpn);
                 mp_size_t tn = ((rn - mpn) >> 1) + 1;
                 // 这里根据mpn的大小估计剩余因子乘积的长度，额外分配两倍的tn，以进行平方。
-                mp_ptr restrict tp = BALLOC_TYPE(3 * tn + 3, mp_limb_t);
+                mp_ptr restrict tp = TALLOC_TYPE(3 * tn + 3, mp_limb_t);
                 tn = lmmp_factors_mul_(tp, tn, fac, new_nfactors);
 
                 mp_ptr restrict tp2 = tp + tn + 1;
@@ -177,9 +177,9 @@ mp_size_t lmmp_odd_factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n) {
     lmmp_param_assert(n > MP_USHORT_MAX);
 
     lmmp_prime_int_table_init_(n);
-    TEMP_B_DECL;
+    TEMP_DECL;
     uint nfactors = lmmp_prime_size_(n);
-    fac_ptr restrict fac = BALLOC_TYPE(nfactors, fac_t);
+    fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
     nfactors = 0;
 
     prime_cache_t cache;
@@ -195,7 +195,7 @@ mp_size_t lmmp_odd_factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n) {
 
     rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
-    TEMP_B_FREE;
+    TEMP_FREE;
     return rn;
 }
 

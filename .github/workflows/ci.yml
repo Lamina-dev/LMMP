@@ -13,10 +13,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lmmp_asm: AUTO
-            asm: x64 ASM
           - lmmp_asm: GENERIC
             asm: generic
+            mem_checks: "ON"
+          - lmmp_asm: AUTO
+            asm: x64 ASM
+            mem_checks: "OFF"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,6 +34,7 @@ jobs:
           cmake -S . -B build -G "Unix Makefiles" \
             -DLMMP_BUILD_TYPE=Release \
             -DLMMP_BUILD_TESTS=ON \
+            -DLMMP_DEBUG_MEMORY_CHECK=${{ matrix.mem_checks }} \
             -DLMMP_ASM=${{ matrix.lmmp_asm }}
 
       - name: Build
@@ -47,10 +50,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lmmp_asm: AUTO
-            asm: arm64 ASM
           - lmmp_asm: GENERIC
             asm: generic
+            mem_checks: "ON"
+          - lmmp_asm: AUTO
+            asm: arm64 ASM
+            mem_checks: "OFF"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,6 +71,7 @@ jobs:
           cmake -S . -B build -G "Unix Makefiles" \
             -DLMMP_BUILD_TYPE=Release \
             -DLMMP_BUILD_TESTS=ON \
+            -DLMMP_DEBUG_MEMORY_CHECK=${{ matrix.mem_checks }} \
             -DLMMP_ASM=${{ matrix.lmmp_asm }}
 
       - name: Build
@@ -81,10 +87,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lmmp_asm: AUTO
-            asm: arm64 ASM
           - lmmp_asm: GENERIC
             asm: generic
+            mem_checks: "ON"
+          - lmmp_asm: AUTO
+            asm: arm64 ASM
+            mem_checks: "OFF"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -100,6 +108,7 @@ jobs:
           cmake -S . -B build -G "Unix Makefiles" \
             -DLMMP_BUILD_TYPE=Release \
             -DLMMP_BUILD_TESTS=ON \
+            -DLMMP_DEBUG_MEMORY_CHECK=${{ matrix.mem_checks }} \
             -DLMMP_ASM=${{ matrix.lmmp_asm }}
 
       - name: Build
@@ -118,10 +127,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lmmp_asm: AUTO
-            asm: x64 ASM
           - lmmp_asm: GENERIC
             asm: generic
+            mem_checks: "ON"
+          - lmmp_asm: AUTO
+            asm: x64 ASM
+            mem_checks: "OFF"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -148,6 +159,7 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DLMMP_BUILD_TYPE=Release \
             -DLMMP_BUILD_TESTS=ON \
+            -DLMMP_DEBUG_MEMORY_CHECK=${{ matrix.mem_checks }} \
             -DLMMP_ASM=${{ matrix.lmmp_asm }}
 
       - name: Build

@@ -20,7 +20,11 @@
 
 set(LIBLMMP_VERSION "4.3.0")
 
-set(LMMP_MODULES lmmp lmmpn mprand numth secret)
+set(LMMP_MODULES allocator lmmp lmmpn mprand numth secret)
+
+if(LMMP_BUILD_TESTS AND NOT LMMP_TARGET_SYSTEM STREQUAL "WIN")
+    find_package(Threads REQUIRED)
+endif()
 set(LMMP_BACKEND generic)
 if(LMMP_ASM_ENABLED)
     set(LMMP_BACKEND "${LMMP_ASM_ARCH}")
@@ -36,8 +40,8 @@ set(library_sources)
 set(public_exports)
 set(tune_param_includes)
 foreach(module IN LISTS LMMP_MODULES)
-    file(GLOB module_sources CONFIGURE_DEPENDS "${module}/*.c")
-    list(APPEND library_sources ${module_sources})
+    file(GLOB ${module}_sources CONFIGURE_DEPENDS "${module}/*.c")
+    list(APPEND library_sources ${${module}_sources})
 
     # 一个模块的架构实现整体替换其 generic 实现。
     file(GLOB module_asm CONFIGURE_DEPENDS "${module}/arch/${LMMP_BACKEND}/*.S")
@@ -186,12 +190,8 @@ function(lmmp_add_program target group)
     target_compile_definitions(${target} PRIVATE LMMP_BUILD_TYPE_STR="${_lmmp_program_profile}")
 endfunction()
 
-if(LMMP_BUILD_TESTS)
-    if(LMMP_TARGET_SYSTEM STREQUAL "WIN")
-        get_filename_component(compiler_bin "${CMAKE_C_COMPILER}" DIRECTORY)
-    else()
-        find_package(Threads REQUIRED)
-    endif()
+if(LMMP_BUILD_TESTS AND LMMP_TARGET_SYSTEM STREQUAL "WIN")
+    get_filename_component(compiler_bin "${CMAKE_C_COMPILER}" DIRECTORY)
 endif()
 
 set(program_targets "")

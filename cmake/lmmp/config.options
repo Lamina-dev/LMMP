@@ -18,9 +18,6 @@ build|LMMP_TARGET_SYSTEM|enum(AUTO,WIN,LIN,MAC)|AUTO|Target operating system, AU
 targets|LMMP_BUILD_TESTS|bool|OFF|Include unit-test targets in the default build
 targets|LMMP_BUILD_EXAMPLES|bool|OFF|Include example targets in the default build
 
-library.debug|LMMP_DEBUG_STACK_OVERFLOW_CHECK|bool|OFF|Enable internal stack-overflow checks
 library.debug|LMMP_DEBUG_ASSERT_CHECK|bool|OFF|Enable internal debug_assert checks
 library.debug|LMMP_DEBUG_PARAM_ASSERT_CHECK|bool|OFF|Enable public parameter-assert checks
-library.debug|LMMP_DEBUG_MEMORY_CHECK|bool|OFF|Enable heap and stack memory checks
-library.debug|LMMP_MEMORY_MORE_ALLOC_TIMES|string|1|Extra allocation multiplier for memory checks, in tenths
-library.debug|LMMP_DEBUG_MEMORY_LEAK|bool|OFF|Enable allocation and free statistics
+library.debug|LMMP_DEBUG_MEMORY_CHECK|bool|OFF|Enable temporary memory checks

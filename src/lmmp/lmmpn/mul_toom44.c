@@ -73,8 +73,8 @@ void lmmp_mul_toom44_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
 #define b3 (numb + 3 * n)
 
     n = (na + 3) >> 2;
-    TEMP_S_DECL;
-    mp_ptr restrict scratch = SALLOC_TYPE(10 * n + 10, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr restrict scratch = TALLOC_TYPE(10 * n + 10, mp_limb_t);
 
     s = na - 3 * n;
     t = nb - 3 * n;
@@ -160,5 +160,5 @@ void lmmp_mul_toom44_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na
 
     lmmp_toom_interp7_(dst, n, flags, vm2, vm1, v2, vh, s + t, tp);
 
-    TEMP_S_FREE;
+    TEMP_FREE;
 }

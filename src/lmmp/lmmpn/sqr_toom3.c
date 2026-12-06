@@ -52,10 +52,10 @@ void lmmp_sqr_toom3_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na)
     lmmp_param_assert(na > 4);
     lmmp_param_assert(numa != NULL);
     lmmp_param_assert(dst != NULL);
-    TEMP_S_DECL;
     mp_size_t n = (na + 2) / 3, s = na - 2 * n;
     mp_limb_t cy, cy2, vinf0, am1h;
-    mp_limb_t* restrict tp = SALLOC_TYPE(4 * n + 4, mp_limb_t);
+    TEMP_DECL;
+    mp_limb_t* restrict tp = TALLOC_TYPE(4 * n + 4, mp_limb_t);
 
 #define a0 numa
 #define a1 (numa + n)
@@ -112,5 +112,5 @@ void lmmp_sqr_toom3_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na)
     lmmp_sqr_(v0, a0, n);
 
     lmmp_toom_interp5_(dst, v2, vm1, n, s + s, 0, vinf0);
-    TEMP_S_FREE;
+    TEMP_FREE;
 }

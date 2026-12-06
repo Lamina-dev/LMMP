@@ -65,8 +65,8 @@ void lmmp_sqr_toom4_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na)
 #define a3 (numa + 3 * n)
 
     n = (na + 3) >> 2;
-    TEMP_S_DECL;
-    mp_ptr restrict scratch = SALLOC_TYPE(10 * n + 10, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr restrict scratch = TALLOC_TYPE(10 * n + 10, mp_limb_t);
 
     s = na - 3 * n;
 
@@ -119,5 +119,5 @@ void lmmp_sqr_toom4_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na)
     lmmp_sqr_(vinf, a3, s); /* vinf, 2s limbs */
 
     lmmp_toom_interp7_(dst, n, (enum toom7_flags)0, vm2, vm1, v2, vh, 2 * s, tp);
-    TEMP_S_FREE;
+    TEMP_FREE;
 }

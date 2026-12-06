@@ -1188,7 +1188,9 @@ mp_size_t lmmp_hgcd_core_(
 void lmmp_hgcd_matrix_init_(lmmp_hgcd_matrix_t* M, mp_size_t alloc) {
     lmmp_param_assert(M != NULL);
     lmmp_param_assert(alloc > 0);
-    mp_ptr buf = ALLOC_TYPE(4 * alloc, mp_limb_t);
+    if (alloc > SIZE_MAX / (4 * sizeof(mp_limb_t)))
+        lmmp_abort(LMMP_ERROR_MEMORY_ALLOC_FAILURE, "Matrix allocation size is too large", __func__, __LINE__);
+    mp_ptr buf = lmmp_alloc(4 * (size_t)alloc * sizeof(mp_limb_t));
     lmmp_hgcd_matrix_init_buf_(M, buf, alloc);
 }
 
@@ -1213,11 +1215,12 @@ mp_size_t lmmp_hgcd_(lmmp_hgcd_matrix_t* M, mp_ptr ap, mp_ptr bp, mp_size_t n) {
     }
     /* 一次性 scratch（与 lmmp_gcd_hgcd_ 相同的裸上界；矩阵元素缓冲由调用方提供） */
     mp_size_t scsz = lmmp_hgcd_scratch_size_(n);
-    mp_ptr scbuf = ALLOC_TYPE(scsz, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr scbuf = TALLOC_TYPE(scsz, mp_limb_t);
     lmmp_hgcd_scratch_t sc = {scbuf, scsz, 0};
     int dtop = 1;
     mp_size_t rn = lmmp_hgcd_core_(M, ap, bp, n, &sc, &dtop, 0);
-    lmmp_free(scbuf);
+    TEMP_FREE;
     return rn;
 }
 
@@ -1233,8 +1236,10 @@ mp_size_t lmmp_gcd_hgcd_(mp_ptr dst, mp_srcptr ap, mp_size_t an, mp_srcptr bp, m
     */
     mp_ptr pre0 = NULL, pre1 = NULL;
     if (an >= 2 * bn) {
-        pre0 = ALLOC_TYPE(bn + 1, mp_limb_t);
-        pre1 = ALLOC_TYPE(bn + 1, mp_limb_t);
+        // 数对复制到后申请的 wbuf 后即可归还预归约工作区。
+        mp_size_t stride = (bn + 2) & ~(mp_size_t)1;
+        pre0 = TEMP_INDEPENDENT_TYPE(2 * stride, mp_limb_t);
+        pre1 = pre0 + stride;
         mp_srcptr up = ap, vp = bp;
         mp_size_t un = an, vn = bn;
         while (un >= 2 * vn) {
@@ -1246,8 +1251,7 @@ mp_size_t lmmp_gcd_hgcd_(mp_ptr dst, mp_srcptr ap, mp_size_t an, mp_srcptr bp, m
             }
             if (rn == 0) { /* vp 整除 up：gcd 即 vp */
                 lmmp_copy(dst, vp, vn);
-                lmmp_free(pre0);
-                lmmp_free(pre1);
+                lmmp_temp_free_independent(pre0);
                 return vn;
             }
             up = vp;
@@ -1262,58 +1266,58 @@ mp_size_t lmmp_gcd_hgcd_(mp_ptr dst, mp_srcptr ap, mp_size_t an, mp_srcptr bp, m
     }
 
     mp_size_t cap = an;
-    mp_ptr wbuf = ALLOC_TYPE(cap * 2, mp_limb_t);
+    TEMP_DECL;
+    mp_ptr wbuf = TALLOC_TYPE(cap * 2, mp_limb_t);
     mp_ptr wa = wbuf;
     mp_ptr wb = wbuf + cap;
     lmmp_copy(wa, ap, an);
     lmmp_copy(wb, bp, bn);
     lmmp_zero(wb + bn, cap - bn);
-    if (pre0 != NULL) {
-        lmmp_free(pre0);
-        lmmp_free(pre1);
-    }
+    lmmp_temp_free_independent(pre0);
 
     mp_size_t rn;
     int cmp = lmmp_cmp_(wa, wb, cap);
     if (cmp == 0) {
         rn = an; /* wa 为归一化输入 ap 的副本，真实长度即 an */
         lmmp_copy(dst, wa, rn);
-        lmmp_free(wbuf);
+        TEMP_FREE;
         return rn;
     } else if (cmp < 0) {
         LMMP_SWAP(wa, wb, mp_ptr);
     }
 
-    /* 一次性分配：scratch 与顶层矩阵缓冲，循环内复用（矩阵容量按最大 cur） */
-    mp_size_t scsz = lmmp_hgcd_scratch_size_(an);
-    mp_ptr scbuf = ALLOC_TYPE(scsz, mp_limb_t);
-    lmmp_hgcd_scratch_t sc = {scbuf, scsz, 0};
-    mp_ptr mbuf = ALLOC_TYPE(4 * (an + 2), mp_limb_t);
-
     mp_size_t cur = an;
-    for (;;) {
-        if (cur <= HGCD_RECURSE_THRESHOLD) {
-            break;
-        }
-        lmmp_hgcd_matrix_t M;
-        lmmp_hgcd_matrix_init_buf_(&M, mbuf, cur + 2);
-        int dtop = 1;
-        mp_size_t nn = lmmp_hgcd_core_(&M, wa, wb, cur, &sc, &dtop, 0);
-        if (nn == 0 || nn >= cur) {
-            break; /* 无归约（防御性） */
-        }
-        /* [nn,cur) 为无效残留：循环内所有读写均以返回长度为界 */
-        cur = nn;
-        if (lmmp_zero_q_(wb, cur)) {
-            break; /* b 归约为 0：gcd = a（存在性检查） */
-        }
-        if (lmmp_cmp_(wa, wb, cur) < 0) {
-            LMMP_SWAP(wa, wb, mp_ptr); /* 指针交换 */
-        }
-    }
+    {
+        lmmp_temp_marker_t scratch = {0};
+        /* 一次性分配：scratch 与顶层矩阵缓冲，循环内复用（矩阵容量按最大 cur） */
+        mp_size_t scsz = lmmp_hgcd_scratch_size_(an);
+        mp_ptr scbuf = lmmp_temp_alloc(&scratch, lmmp_alloc_bytes(scsz + 4 * (an + 2), sizeof(mp_limb_t)));
+        lmmp_hgcd_scratch_t sc = {scbuf, scsz, 0};
+        mp_ptr mbuf = scbuf + scsz;
 
-    lmmp_free(scbuf);
-    lmmp_free(mbuf);
+        for (;;) {
+            if (cur <= HGCD_RECURSE_THRESHOLD) {
+                break;
+            }
+            lmmp_hgcd_matrix_t M;
+            lmmp_hgcd_matrix_init_buf_(&M, mbuf, cur + 2);
+            int dtop = 1;
+            mp_size_t nn = lmmp_hgcd_core_(&M, wa, wb, cur, &sc, &dtop, 0);
+            if (nn == 0 || nn >= cur) {
+                break; /* 无归约（防御性） */
+            }
+            /* [nn,cur) 为无效残留：循环内所有读写均以返回长度为界 */
+            cur = nn;
+            if (lmmp_zero_q_(wb, cur)) {
+                break; /* b 归约为 0：gcd = a（存在性检查） */
+            }
+            if (lmmp_cmp_(wa, wb, cur) < 0) {
+                LMMP_SWAP(wa, wb, mp_ptr); /* 指针交换 */
+            }
+        }
+
+        lmmp_temp_release(&scratch);
+    }
 
     mp_size_t ra = lmmp_gcd_norm_(wa, cur);
     mp_size_t rb = lmmp_gcd_norm_(wb, cur);
@@ -1323,6 +1327,6 @@ mp_size_t lmmp_gcd_hgcd_(mp_ptr dst, mp_srcptr ap, mp_size_t an, mp_srcptr bp, m
     } else {
         rn = lmmp_gcd_lehmer_(dst, wa, ra, wb, rb);
     }
-    lmmp_free(wbuf);
+    TEMP_FREE;
     return rn;
 }

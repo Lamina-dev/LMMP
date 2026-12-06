@@ -20,19 +20,17 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-/*
- * lmmp_global_init / lmmp_global_deinit 注册机制测试：
- *   1. 生命周期幂等与重入（重复 init/deinit、释放后重建）；
- *   2. 全周期堆配平（计数分配器验证注册表释放了全部线程局部堆资源）；
- *   3. 线程隔离（主线程 init 后创建新线程再次 init/deinit，互不影响）。
- */
-
 #include "lmmp/lmmp.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "allocator/vmem.h"
 #include "cases.h"
+#include "impl/prime_table.h"
+#include "impl/str_conv.h"
+#include "impl/tmp_alloc.h"
+#include "impl/trialdiv.h"
 
-#include <stdatomic.h>
+#include "lmmp/mprand.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -97,51 +95,242 @@ TEST_CASE("global/lifecycle", lifecycle_idempotent) {
     free(fac);
 }
 
-static atomic_long live_allocations;
+TEST_CASE("global/lifecycle", user_allocation_ownership) {
+    mp_ptr live = lmmp_alloc(2 * sizeof(*live));
+    TEST_CHECK(live != NULL);
+    live[0] = 87;
+    live[1] = 23;
+    live = lmmp_realloc(live, 3 * sizeof(*live));
+    TEST_CHECK(live != NULL);
+    TEST_CHECK(live[0] == 87 && live[1] == 23);
 
-static void *count_alloc(size_t n) {
-    void *p = malloc(n);
-    if (p)
-        ++live_allocations;
-    return p;
-}
-
-static void count_free(void *p) {
-    if (p)
-        --live_allocations;
-    free(p);
-}
-
-static void *count_realloc(void *p, size_t n) {
-    return p ? realloc(p, n) : count_alloc(n);
-}
-
-TEST_CASE("global/lifecycle", heap_balance_full_cycle) {
-    const lmmp_heap_allocator_t counting = {count_alloc, count_free, count_realloc};
-    const lmmp_heap_allocator_t libc = {malloc, free, realloc};
-    lmmp_set_heap_allocator(&counting);
-    long baseline = atomic_load(&live_allocations);
-    TEST_CHECK(baseline > 0);
+    lmmp_strong_rng_t* rng = lmmp_strong_rng_init_(2, 43);
+    lmmp_strong_rng_extern_(rng, 3);
+    lmmp_hgcd_matrix_t matrix;
+    lmmp_hgcd_matrix_init_(&matrix, 16);
+    lmmp_hgcd_matrix_free_(&matrix);
+    lmmp_strong_rng_free_(rng);
 
     mp_limb_t a[BIG_N], dst[2 * BIG_N];
     mp_byte_t decimal[DECIMAL_CAP];
     fill_big(a);
+    const mp_size_t length = big_to_decimal(decimal, a);
     lmmp_mul_(dst, a, BIG_N, a, BIG_N);
-    big_to_decimal(decimal, a);
-
-    mp_bitcnt_t bits = 0;
-    mp_size_t rn = lmmp_factorial_size_(FACTORIAL_N, &bits);
-    mp_ptr fac = factorial_buffer(rn);
-    lmmp_factorial_(fac, bits, rn + 1, FACTORIAL_N);
-    free(fac);
-    TEST_CHECK(atomic_load(&live_allocations) > baseline);
 
     lmmp_global_deinit();
-    TEST_CHECK(atomic_load(&live_allocations) == 0);
+    TEST_CHECK(live[0] == 87 && live[1] == 23);
+    lmmp_free(live);
     lmmp_global_init();
-    TEST_CHECK(atomic_load(&live_allocations) == baseline);
-    lmmp_set_heap_allocator(&libc);
-    TEST_CHECK(atomic_load(&live_allocations) == 0);
+    TEST_CHECK_EQ(big_to_decimal(decimal, a), length);
+}
+
+TEST_CASE("global/lifecycle", temp_pool_reuse) {
+    enum { PARENT = 512 * 1024, CHILD = 192 * 1024 };
+    lmmp_global_deinit();
+    lmmp_global_init();
+
+    TEMP_DECL;
+    mp_byte_t* parent = TALLOC_TYPE(PARENT, mp_byte_t);
+    parent[0] = 37;
+    parent[PARENT - 1] = 61;
+
+    uintptr_t first;
+    {
+        lmmp_temp_marker_t child_scope = {0};
+        mp_byte_t* child = lmmp_temp_alloc(&child_scope, CHILD);
+        first = (uintptr_t)child;
+        TEST_CHECK(first >= (uintptr_t)parent + PARENT && first < (uintptr_t)parent + PARENT + 64);
+        child[CHILD - 1] = 51;
+        lmmp_temp_release(&child_scope);
+    }
+    {
+        lmmp_temp_marker_t child_scope = {0};
+        mp_byte_t* child = lmmp_temp_alloc(&child_scope, CHILD);
+        TEST_CHECK_EQ((uintptr_t)child, first);
+        child[CHILD - 1] = 71;
+        lmmp_temp_release(&child_scope);
+    }
+    TEST_CHECK(parent[0] == 37 && parent[PARENT - 1] == 61);
+    TEMP_FREE;
+}
+
+TEST_CASE("global/lifecycle", temp_pool_growth_and_shrink) {
+    enum { PARENT = 4 * 1024 * 1024, CHILD = 5 * 1024 * 1024 };
+    lmmp_global_deinit();
+    lmmp_global_init();
+
+    uintptr_t tail = 0;
+    for (int round = 0; round < 2; ++round) {
+        TEMP_DECL;
+        mp_byte_t* parent = TALLOC_TYPE(PARENT, mp_byte_t);
+        parent[PARENT - 1] = 47;
+        {
+            lmmp_temp_marker_t child_scope = {0};
+            mp_byte_t* child = lmmp_temp_alloc(&child_scope, CHILD);
+            const uintptr_t child_address = (uintptr_t)child;
+            const uintptr_t parent_end = (uintptr_t)parent + PARENT;
+            bool runs_together = child_address >= parent_end && child_address < parent_end + 64;
+            TEST_CHECK_EQ(runs_together, round == 1);
+            child[CHILD - 1] = 59;
+            tail = (uintptr_t)(child + CHILD - 1);
+            TEST_CHECK_EQ(child[CHILD - 1], 59);
+            lmmp_temp_release(&child_scope);
+        }
+        TEST_CHECK_EQ(parent[PARENT - 1], 47);
+        TEMP_FREE;
+    }
+
+    for (int round = 0; round < 32; ++round) {
+        TEMP_DECL;
+        mp_byte_t* small = TALLOC_TYPE(32, mp_byte_t);
+        small[31] = 83;
+        TEST_CHECK_EQ(small[31], 83);
+        TEMP_FREE;
+    }
+#if defined(LMMP_WINDOWS)
+    MEMORY_BASIC_INFORMATION info;
+    TEST_CHECK(VirtualQuery((const void*)tail, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK_EQ(info.State, MEM_RESERVE);
+#else
+    (void)tail;
+#endif
+    {
+        TEMP_DECL;
+        mp_byte_t* work = TALLOC_TYPE(PARENT + CHILD, mp_byte_t);
+        work[PARENT + CHILD - 1] = 103;
+        TEST_CHECK_EQ(work[PARENT + CHILD - 1], 103);
+        TEMP_FREE;
+    }
+
+    lmmp_global_deinit();
+    lmmp_global_init();
+}
+
+TEST_CASE("global/lifecycle", temp_overflow_reuse) {
+    enum { MIB = 1024 * 1024 };
+    lmmp_global_deinit();
+    lmmp_global_init();
+
+    TEMP_DECL;
+    mp_byte_t* parent = TALLOC_TYPE(MIB, mp_byte_t);
+    parent[MIB - 1] = 31;
+    lmmp_temp_marker_t child_scope = {0};
+    mp_byte_t* child = lmmp_temp_alloc(&child_scope, 8 * MIB);
+    const uintptr_t child_addr = (uintptr_t)child;
+    child[8 * MIB - 1] = 53;
+    lmmp_temp_marker_t grandchild_scope = {0};
+    mp_byte_t* grandchild = lmmp_temp_alloc(&grandchild_scope, 9 * MIB);
+    const uintptr_t grandchild_addr = (uintptr_t)grandchild;
+    TEST_CHECK(grandchild_addr != child_addr);
+    grandchild[9 * MIB - 1] = 71;
+    lmmp_temp_release(&grandchild_scope);
+    TEST_CHECK_EQ(child[8 * MIB - 1], 53);
+    lmmp_temp_release(&child_scope);
+
+#if defined(LMMP_WINDOWS)
+    MEMORY_BASIC_INFORMATION info;
+    TEST_CHECK(VirtualQuery((const void*)child_addr, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK_EQ(info.State, MEM_FREE);
+    TEST_CHECK(VirtualQuery((const void*)grandchild_addr, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK_EQ(info.State, MEM_COMMIT);
+#endif
+
+    mp_byte_t* independent = lmmp_temp_alloc_independent(8 * MIB);
+    TEST_CHECK((uintptr_t)independent != grandchild_addr);
+    lmmp_temp_free_independent(independent);
+
+    mp_byte_t* smaller = lmmp_temp_alloc(&child_scope, 8 * MIB);
+    TEST_CHECK_EQ((uintptr_t)smaller, grandchild_addr);
+    smaller[8 * MIB - 1] = 83;
+    lmmp_temp_release(&child_scope);
+    mp_byte_t* restored = lmmp_temp_alloc(&child_scope, 9 * MIB);
+    TEST_CHECK_EQ((uintptr_t)restored, grandchild_addr);
+    restored[9 * MIB - 1] = 97;
+    lmmp_temp_release(&child_scope);
+
+    mp_byte_t* larger = lmmp_temp_alloc(&child_scope, 10 * MIB);
+    const uintptr_t larger_addr = (uintptr_t)larger;
+    larger[10 * MIB - 1] = 101;
+    lmmp_temp_release(&child_scope);
+    mp_byte_t* reused = lmmp_temp_alloc(&child_scope, 10 * MIB);
+    TEST_CHECK_EQ((uintptr_t)reused, larger_addr);
+    TEST_CHECK_EQ(parent[MIB - 1], 31);
+    lmmp_temp_release(&child_scope);
+    TEMP_FREE;
+#if defined(LMMP_WINDOWS)
+    TEST_CHECK(VirtualQuery((const void*)larger_addr, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK(info.State != MEM_COMMIT);
+#endif
+
+    lmmp_global_deinit();
+    lmmp_global_init();
+}
+
+TEST_CASE("global/lifecycle", small_temp_blocks_share_page) {
+    unsigned char* first = lmmp_temp_alloc_independent(17);
+    unsigned char* second = lmmp_temp_alloc_independent(31);
+    uintptr_t start = (uintptr_t)first;
+    TEST_CHECK((uintptr_t)second > start && (uintptr_t)second - start < lmmp_vmem_page_size);
+    second[30] = 61;
+    lmmp_temp_free_independent(first);
+
+    unsigned char* third = lmmp_temp_alloc_independent(29);
+    uintptr_t tail = (uintptr_t)third;
+    lmmp_temp_free_independent(third);
+    third = lmmp_temp_alloc_independent(29);
+    TEST_CHECK_EQ((uintptr_t)third, tail);
+    TEST_CHECK_EQ(second[30], 61);
+    lmmp_temp_free_independent(second);
+    lmmp_temp_free_independent(third);
+
+    unsigned char* reused = lmmp_temp_alloc_independent(17);
+    TEST_CHECK_EQ((uintptr_t)reused, start);
+    lmmp_temp_free_independent(reused);
+
+    lmmp_global_deinit();
+    {
+        TEMP_DECL;
+        unsigned char* outer = TALLOC_TYPE(17, unsigned char);
+        lmmp_temp_marker_t child = {0};
+        unsigned char* inner = lmmp_temp_alloc(&child, 31);
+        TEST_CHECK((uintptr_t)inner > (uintptr_t)outer &&
+                   (uintptr_t)inner - (uintptr_t)outer < lmmp_vmem_page_size);
+        lmmp_temp_release(&child);
+        TEMP_FREE;
+    }
+    lmmp_global_init();
+
+    TEMP_DECL;
+    unsigned char* pooled = TALLOC_TYPE(17, unsigned char);
+    pooled[16] = 83;
+    TEST_CHECK_EQ(pooled[16], 83);
+#if defined(LMMP_WINDOWS)
+    MEMORY_BASIC_INFORMATION info;
+    TEST_CHECK(VirtualQuery(pooled, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK_EQ(info.State, MEM_COMMIT);
+    TEST_CHECK_EQ(info.RegionSize, lmmp_vmem_page_size);
+#endif
+    TEMP_FREE;
+}
+
+TEST_CASE("global/lifecycle", decimal_small_layers_share_page) {
+    lmmp_global_deinit();
+    lmmp_global_init();
+
+    int top;
+    mp_basepow_t* pow = lmmp_dec_pow_table_(32, &top);
+    TEST_CHECK_EQ(top, 5);
+    mp_ptr first = pow[0].p;
+    const mp_limb_t value = first[0];
+    for (int i = 1; i <= top; ++i) {
+        TEST_CHECK((uintptr_t)pow[i].p > (uintptr_t)pow[i - 1].p);
+        TEST_CHECK((uintptr_t)pow[i].p - (uintptr_t)first < lmmp_vmem_page_size);
+    }
+    pow = lmmp_dec_pow_table_(1u << 13, &top);
+    TEST_CHECK_EQ(top, 13);
+    TEST_CHECK(pow[0].p == first && pow[0].p[0] == value);
+    lmmp_global_deinit();
+    lmmp_global_init();
 }
 
 typedef struct {
@@ -150,6 +339,11 @@ typedef struct {
     mp_size_t len, rn;
     mp_bitcnt_t bits;
     bool pass;
+    void* remote;
+    mp_byte_t* remote_small;
+    mp_byte_t* returned;
+    mp_byte_t* returned_small;
+    mp_byte_t* returned_unregistered;
 } thread_case;
 
 #if defined(LMMP_WINDOWS)
@@ -169,8 +363,22 @@ static void *thread_worker(void *arg) {
     test->pass = match && rn == test->rn && bits == test->bits &&
                  lmmp_factorial_(fac, bits, rn + 1, FACTORIAL_N) > 0;
     free(fac);
+    const mp_limb_t prime = 4294967291ULL;
+    lmmp_prime_int_table_init_(FACTORIAL_N + 100000);
+    test->pass = test->pass && !lmmp_trialdiv_(&prime, 1, 65535) && lmmp_is_prime_table_(FACTORIAL_N) == 1;
+    lmmp_free(test->remote);
+    test->remote_small = lmmp_realloc(test->remote_small, 18);
+    test->pass = test->pass && test->remote_small != NULL && test->remote_small[0] == 47;
+    lmmp_free(test->remote_small);
+    test->returned = lmmp_alloc(1024 * 1024);
+    test->returned[0] = 31;
+    test->returned_small = lmmp_alloc(24);
+    test->returned_small[0] = 43;
 
     lmmp_global_deinit();
+    test->pass = test->pass && lmmp_is_prime_table_(FACTORIAL_N) == -1;
+    test->returned_unregistered = lmmp_alloc(12);
+    test->returned_unregistered[0] = 61;
     return 0;
 }
 
@@ -182,6 +390,7 @@ TEST_CASE("global/thread", thread_isolation) {
     mp_size_t len = big_to_decimal(expected, a);
     mp_bitcnt_t bits = 0;
     mp_size_t rn = lmmp_factorial_size_(FACTORIAL_N, &bits);
+    lmmp_prime_int_table_init_(FACTORIAL_N);
     thread_case cases[WORKERS];
 #if defined(LMMP_WINDOWS)
     HANDLE workers[WORKERS];
@@ -190,14 +399,25 @@ TEST_CASE("global/thread", thread_isolation) {
 #endif
     size_t started = 0;
     for (; started < WORKERS; ++started) {
-        cases[started] = (thread_case){a, expected, len, rn, bits, false};
+        cases[started] = (thread_case){
+            .input = a, .decimal = expected, .len = len, .rn = rn, .bits = bits,
+            .remote = lmmp_alloc(1024 * 1024),
+            .remote_small = lmmp_alloc(17)
+        };
+        cases[started].remote_small[0] = 47;
 #if defined(LMMP_WINDOWS)
         workers[started] = (HANDLE)_beginthreadex(NULL, 0, thread_worker, &cases[started], 0, NULL);
-        if (!workers[started])
+        if (!workers[started]) {
+            lmmp_free(cases[started].remote);
+            lmmp_free(cases[started].remote_small);
             break;
+        }
 #else
-        if (pthread_create(&workers[started], NULL, thread_worker, &cases[started]) != 0)
+        if (pthread_create(&workers[started], NULL, thread_worker, &cases[started]) != 0) {
+            lmmp_free(cases[started].remote);
+            lmmp_free(cases[started].remote_small);
             break;
+        }
 #endif
     }
     TEST_CHECK_EQ(started, WORKERS);
@@ -215,12 +435,24 @@ TEST_CASE("global/thread", thread_isolation) {
             abort();
 #endif
         TEST_CHECK_MSG(cases[i].pass, "worker thread result mismatch");
+        TEST_CHECK(cases[i].returned != NULL && cases[i].returned[0] == 31);
+        TEST_CHECK(cases[i].returned_small != NULL && cases[i].returned_small[0] == 43);
+        TEST_CHECK(cases[i].returned_unregistered != NULL && cases[i].returned_unregistered[0] == 61);
+        lmmp_free(cases[i].returned);
+        lmmp_free(cases[i].returned_small);
+        lmmp_free(cases[i].returned_unregistered);
     }
+    TEST_CHECK(lmmp_is_prime_table_(FACTORIAL_N) == 1);
     TEST_CHECK(big_to_decimal(decimal, a) == len && memcmp(decimal, expected, len) == 0);
 }
 
 void test_lifecycle(void) {
     TEST_RUN("global/lifecycle", lifecycle_idempotent);
-    TEST_RUN("global/lifecycle", heap_balance_full_cycle);
+    TEST_RUN("global/lifecycle", user_allocation_ownership);
+    TEST_RUN("global/lifecycle", temp_pool_reuse);
+    TEST_RUN("global/lifecycle", temp_pool_growth_and_shrink);
+    TEST_RUN("global/lifecycle", temp_overflow_reuse);
+    TEST_RUN("global/lifecycle", small_temp_blocks_share_page);
+    TEST_RUN("global/lifecycle", decimal_small_layers_share_page);
     TEST_RUN("global/thread", thread_isolation);
 }

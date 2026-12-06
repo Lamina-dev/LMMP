@@ -24,6 +24,7 @@
 #define __LMMP_PRIME_TABLE_H__
 
 #include "lmmp/numth.h"
+#include "impl/tmp_alloc.h"
 #include <math.h>
 
 typedef uint64_t lmmp_bitset_t;
@@ -118,6 +119,7 @@ void lmmp_prime_int_table_init_(uint n);
 void lmmp_prime_int_table_free_(void);
 
 typedef struct {
+    lmmp_temp_marker_t marker;
     uintp restrict pp; // 质数数组（升序排列）
     uint size;         // pp 数组大小
     uint start_idx;    // 位图下一次解析的起始索引（字）

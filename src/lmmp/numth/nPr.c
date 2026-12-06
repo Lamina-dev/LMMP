@@ -188,8 +188,8 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
         }
         return rn;
     } else if (n <= 0xfff) {
-        TEMP_S_DECL;
-        ulongp restrict limbs = SALLOC_TYPE(r / 5 + 1, ulong);
+        TEMP_DECL;
+        ulongp restrict limbs = TALLOC_TYPE(r / 5 + 1, ulong);
         mp_size_t limbn = 0;
         ulong t, v;
         ulong i = n - r + 1;
@@ -207,11 +207,11 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
         ctz_shr_u64(v, t, cnt);
         if (v != 1)
             limbs[limbn++] = v;
-        mp_ptr restrict tp = SALLOC_TYPE(limbn * 2, mp_limb_t);
+        mp_ptr restrict tp = TALLOC_TYPE(limbn * 2, mp_limb_t);
         // 这里不能直接乘入dst，因为dst的大小可能小于limbn，导致溢出
         rn = lmmp_elem_mul_ulong_(tp, limbs, limbn, tp + limbn);
         lmmp_copy(dst, tp, rn);
-        TEMP_S_FREE;
+        TEMP_FREE;
         return rn;
     } else if (n + PERMUTATION_USHORT_B_THRESHOLD > r * PERMUTATION_USHORT_K_THRESHOLD) {
 #if defined(LMMP_TUNE)
@@ -262,11 +262,11 @@ mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r
 #if defined(LMMP_TUNE)
         ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_FACTOR];
 #endif
-        TEMP_B_DECL;
+        TEMP_DECL;
 
         lmmp_prime_int_table_init_(n);
         uint nfactors = lmmp_prime_size_(n);
-        fac_ptr restrict fac = BALLOC_TYPE(nfactors, fac_t);
+        fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
         r = n - r;
         nfactors = 0;
 
@@ -282,7 +282,7 @@ mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r
 
         rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
-        TEMP_B_FREE;
+        TEMP_FREE;
         return rn;
     }
 }
