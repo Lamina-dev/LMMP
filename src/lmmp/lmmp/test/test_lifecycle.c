@@ -376,7 +376,8 @@ static void *thread_worker(void *arg) {
     test->returned_small[0] = 43;
 
     lmmp_global_deinit();
-    test->pass = test->pass && lmmp_is_prime_table_(FACTORIAL_N) == -1;
+    /* 共享表：主线程仍持引用，本线程注销后表仍可读。 */
+    test->pass = test->pass && lmmp_is_prime_table_(FACTORIAL_N) == 1;
     test->returned_unregistered = lmmp_alloc(12);
     test->returned_unregistered[0] = 61;
     return 0;
@@ -384,6 +385,7 @@ static void *thread_worker(void *arg) {
 
 TEST_CASE("global/thread", thread_isolation) {
     enum { WORKERS = 4 };
+    lmmp_global_init(); /* 主线程持引用：worker 全部注销后共享表仍存活。 */
     mp_limb_t a[BIG_N];
     mp_byte_t expected[DECIMAL_CAP], decimal[DECIMAL_CAP];
     fill_big(a);
@@ -446,6 +448,83 @@ TEST_CASE("global/thread", thread_isolation) {
     TEST_CHECK(big_to_decimal(decimal, a) == len && memcmp(decimal, expected, len) == 0);
 }
 
+/* 并发首建：多线程同时触发三表构建，锁内 double-check 保证只建一次、结果一致。 */
+typedef struct {
+    mp_srcptr input;
+    const mp_byte_t* decimal;
+    mp_size_t len;
+    bool pass;
+} concurrent_case;
+
+#if defined(LMMP_WINDOWS)
+static unsigned __stdcall concurrent_worker(void* arg) {
+#else
+static void* concurrent_worker(void* arg) {
+#endif
+    concurrent_case* t = arg;
+    lmmp_global_init();
+    mp_byte_t decimal[DECIMAL_CAP];
+    bool ok = big_to_decimal(decimal, t->input) == t->len &&
+              memcmp(decimal, t->decimal, t->len) == 0;
+    /* 位图：不同线程请求不同上界，触发并发扩容。 */
+    lmmp_prime_int_table_init_(FACTORIAL_N + 100000);
+    ok = ok && lmmp_is_prime_table_(FACTORIAL_N) == 1;
+    ok = ok && lmmp_is_prime_table_(65537) == 1;
+    /* 试除：大素数不被小素数整除。 */
+    const mp_limb_t prime = 4294967291ULL;
+    ok = ok && !lmmp_trialdiv_(&prime, 1, 65535);
+    /* 幂表：并发跨层构建。 */
+    int top;
+    mp_basepow_t* pow = lmmp_dec_pow_table_(1u << 13, &top);
+    ok = ok && top == 13 && pow[0].p[0] != 0;
+    t->pass = ok;
+    lmmp_global_deinit();
+    return 0;
+}
+
+TEST_CASE("global/thread", concurrent_first_build) {
+    enum { WORKERS = 8 };
+    lmmp_global_init();
+    /* 先释放共享表，使各线程从零并发首建。 */
+    lmmp_global_deinit();
+    lmmp_global_init();
+
+    mp_limb_t a[BIG_N];
+    mp_byte_t expected[DECIMAL_CAP];
+    fill_big(a);
+    mp_size_t len = big_to_decimal(expected, a);
+    concurrent_case cases[WORKERS];
+#if defined(LMMP_WINDOWS)
+    HANDLE workers[WORKERS];
+#else
+    pthread_t workers[WORKERS];
+#endif
+    size_t started = 0;
+    for (; started < WORKERS; ++started) {
+        cases[started] = (concurrent_case){.input = a, .decimal = expected, .len = len, .pass = false};
+#if defined(LMMP_WINDOWS)
+        workers[started] = (HANDLE)_beginthreadex(NULL, 0, concurrent_worker, &cases[started], 0, NULL);
+        if (!workers[started]) break;
+#else
+        if (pthread_create(&workers[started], NULL, concurrent_worker, &cases[started]) != 0) break;
+#endif
+    }
+    TEST_CHECK_EQ(started, WORKERS);
+    for (size_t i = 0; i < started; ++i) {
+#if defined(LMMP_WINDOWS)
+        if (WaitForSingleObject(workers[i], INFINITE) != WAIT_OBJECT_0) abort();
+        CloseHandle(workers[i]);
+#else
+        if (pthread_join(workers[i], NULL) != 0) abort();
+#endif
+        TEST_CHECK_MSG(cases[i].pass, "concurrent first build mismatch");
+    }
+    /* 主线程仍持引用，表存活且结果一致。 */
+    TEST_CHECK(lmmp_is_prime_table_(FACTORIAL_N) == 1);
+    mp_byte_t decimal[DECIMAL_CAP];
+    TEST_CHECK(big_to_decimal(decimal, a) == len && memcmp(decimal, expected, len) == 0);
+}
+
 void test_lifecycle(void) {
     TEST_RUN("global/lifecycle", lifecycle_idempotent);
     TEST_RUN("global/lifecycle", user_allocation_ownership);
@@ -455,4 +534,5 @@ void test_lifecycle(void) {
     TEST_RUN("global/lifecycle", small_temp_blocks_share_page);
     TEST_RUN("global/lifecycle", decimal_small_layers_share_page);
     TEST_RUN("global/thread", thread_isolation);
+    TEST_RUN("global/thread", concurrent_first_build);
 }

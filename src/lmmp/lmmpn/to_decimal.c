@@ -25,6 +25,7 @@
 #include "allocator/vmem.h"
 #include "mparam.h"
 #include "impl/tmp_alloc.h"
+#include "impl/lmmp_sync.h"
 #include "lmmp/lmmpn.h"
 
 LMMP_VECT_CONSERVATIVE
@@ -43,16 +44,17 @@ mp_size_t lmmp_to_decimal_len_(mp_srcptr numa, mp_size_t na) {
 }
 
 typedef struct {
-    mp_basepow_t pow[LIMB_BITS];
-    lmmp_hardware_buffer_t small;
-    size_t small_used;
-    int small_layers;
-    int top;  // 已构建的最高层下标，-1 表示未初始化
+    mp_basepow_t pow[LIMB_BITS];   // 元数据，仅锁内写；读者以 acquire top 为界读
+    lmmp_hardware_buffer_t small;  // 仅锁内写
+    size_t small_used;             // 仅锁内写
+    int small_layers;              // 仅锁内写
+    _Atomic int top;               // 已构建并发布最高层下标，-1 表示未初始化
 } dec_pow_ctx_t;
 
-static LMMP_THREAD_LOCAL dec_pow_ctx_t dec_pow_ctx_g = {
+static dec_pow_ctx_t dec_pow_ctx_g = {
     .top = -1,
 };
+LMMP_MUTEX_DEFINE(dec_pow_lock);
 
 /**
  * @brief 将最初几层放在同一处映射中，较大的后续层单独申请。
@@ -84,7 +86,7 @@ static void dec_pow_init_(void) {
     p0->invp = NULL;
     p0->ni = 0;
     p0->base = DEC_BASE;
-    dec_pow_ctx_g.top = 0;
+    lmmp_store_release(&dec_pow_ctx_g.top, 0);
 }
 
 /*
@@ -140,29 +142,38 @@ static void dec_pow_extend_(int k) {
 
 mp_basepow_t* lmmp_dec_pow_table_(mp_size_t grps, int* ctop) {
     lmmp_param_assert(grps > 1 && ctop != NULL);
-    if (dec_pow_ctx_g.top < 0)
-        dec_pow_init_();
     // 最高有效层：2^need <= grps，即 need = floor(log2(grps))
     int need = lmmp_limb_bits_((mp_limb_t)grps) - 1;
-    while (dec_pow_ctx_g.top < need) {
-        ++dec_pow_ctx_g.top;
-        dec_pow_extend_(dec_pow_ctx_g.top);
+    /* 稳态快路径：已发布到 need 则无锁直读；否则进锁逐层构建（锁内再查一次）。 */
+    if (lmmp_load_acquire(&dec_pow_ctx_g.top) < need) {
+        lmmp_mutex_lock(&dec_pow_lock);
+        if (lmmp_load_acquire(&dec_pow_ctx_g.top) < 0)
+            dec_pow_init_();
+        /* 先建完第 k 层（数据+元数据）再 release 推 top，读者不会看到半建层。 */
+        for (int k = lmmp_load_acquire(&dec_pow_ctx_g.top) + 1; k <= need; ++k) {
+            dec_pow_extend_(k);
+            lmmp_store_release(&dec_pow_ctx_g.top, k);
+        }
+        lmmp_mutex_unlock(&dec_pow_lock);
     }
     *ctop = need;
     return dec_pow_ctx_g.pow;
 }
 
 void lmmp_dec_pow_table_free_(void) {
-    if (dec_pow_ctx_g.top < 0)
-        return;
-    for (int i = dec_pow_ctx_g.small_layers; i <= dec_pow_ctx_g.top; ++i) {
-        mp_basepow_t* pow = &dec_pow_ctx_g.pow[i];
-        lmmp_free_hardware(pow->p, lmmp_alloc_bytes(pow->np + pow->ni, sizeof(mp_limb_t)));
+    lmmp_mutex_lock(&dec_pow_lock);
+    const int top = lmmp_load_acquire(&dec_pow_ctx_g.top);
+    if (top >= 0) {
+        for (int i = dec_pow_ctx_g.small_layers; i <= top; ++i) {
+            mp_basepow_t* pow = &dec_pow_ctx_g.pow[i];
+            lmmp_free_hardware(pow->p, lmmp_alloc_bytes(pow->np + pow->ni, sizeof(mp_limb_t)));
+        }
+        lmmp_free_hardware_buffer(&dec_pow_ctx_g.small);
+        dec_pow_ctx_g.small_used = 0;
+        dec_pow_ctx_g.small_layers = 0;
+        lmmp_store_release(&dec_pow_ctx_g.top, -1);
     }
-    lmmp_free_hardware_buffer(&dec_pow_ctx_g.small);
-    dec_pow_ctx_g.small_used = 0;
-    dec_pow_ctx_g.small_layers = 0;
-    dec_pow_ctx_g.top = -1;
+    lmmp_mutex_unlock(&dec_pow_lock);
 }
 
 mp_size_t lmmp_to_decimal_(char* dst, mp_srcptr numa, mp_size_t na) {

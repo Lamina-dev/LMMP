@@ -43,7 +43,8 @@ typedef struct {
 /**
  * @brief 为有固定上限的缓冲区提供至少 bytes 字节的可用空间。
  * @warning 首次使用前将 buffer 清零。0<bytes<=capacity。同一缓冲区的 capacity 保持固定。
- *          首次申请、扩容和释放均在所属线程执行。
+ *          线程局部缓冲区的首次申请、扩容和释放均在所属线程执行；进程共享表
+ *          （素数位图、试除表、十进制幂表）的申请、扩容和释放由各自的表锁串行化。
  * @return 返回缓冲区起点。扩容保留起点和已有数据，新提供的空间初始为零。
  */
 void* lmmp_grow_hardware_buffer(lmmp_hardware_buffer_t* buffer, size_t bytes, size_t capacity);

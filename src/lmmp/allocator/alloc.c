@@ -24,8 +24,7 @@
 #include <stdlib.h>
 
 void* lmmp_alloc(size_t size) {
-    if (size == 0)
-        lmmp_mem_oom(size);
+    lmmp_param_assert(size > 0);
     void* data = malloc(size);
     if (data == NULL)
         lmmp_mem_oom(size);
@@ -33,8 +32,7 @@ void* lmmp_alloc(size_t size) {
 }
 
 void* lmmp_realloc(void* ptr, size_t size) {
-    if (size == 0)
-        lmmp_mem_oom(size);
+    lmmp_param_assert(size > 0);
     void* data = realloc(ptr, size);
     if (data == NULL)
         lmmp_mem_oom(size);

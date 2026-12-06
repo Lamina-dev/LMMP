@@ -20,14 +20,16 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/numth.h"
-#include "lmmp/lmmpn.h"
+#include "impl/trialdiv.h"
 #include "impl/inlines.h"
+#include "impl/lmmp_sync.h"
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
-#include "impl/trialdiv.h"
+#include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
+#include "mparam.h"
+
 
 #define MAX_T ((ulong)0xffffffffffff)
 
@@ -36,36 +38,30 @@
  * 不会超过 1971 个。表以这个上限保留虚拟地址。 */
 #define TRIALDIV_BLK_MAX ((ushort)1971)
 
-/**
- * 块内字段分三组、各组只初始化到 [0,bn_x)，其余首次使用时才初始化，纯小 nn 负载不付 chunk
- * 组预处理、纯大 nn 负载不付 preinv 组预处理：
- *   打包组     t/p0/pn        建块即得
- *   preinv 组 k/inv          首个 preinv 函数调用覆盖到该块时算
- *   chunk  组 dinv/r2/base   首个 chunk 函数调用覆盖到该块时算
- */
+/* 进程共享：块内全部字段在建块时一次算齐，已开放的块永不改写。 */
 typedef struct trialdiv_blk {
     ulong t;     // 素数块积，也即除数
-    ulong inv;   // preinv 组：lmmp_inv_1_(t<<k)
-    ulong dinv;  // chunk 组：t*dinv==1 mod B
-    ulong r2;    // chunk 组：B^2 mod t
-    ulong base;  // chunk 组：B mod t
-    ushort p0;   // 打包组：块首素数在 prime_short_table 的下标
-    ushort pn;   // 打包组：块内素数个数
-    uchar k;     // preinv 组：lmmp_leading_zeros_(t)
+    ulong inv;   // lmmp_inv_1_(t<<k)
+    ulong dinv;  // t*dinv==1 mod B
+    ulong r2;    // B^2 mod t
+    ulong base;  // B mod t
+    ushort p0;   // 块首素数在 prime_short_table 的下标
+    ushort pn;   // 块内素数个数
+    uchar k;     // lmmp_leading_zeros_(t)
 } trialdiv_blk;
 
 typedef struct {
-    lmmp_hardware_buffer_t storage;
-    ushort bn;        // 打包组已初始化位置：已闭块数
-    ushort bn_inv;    // preinv 组已初始化容量
-    ushort bn_chunk;  // chunk 组已初始化容量
-    ushort pi;        // 打包游标：下一素数下标
-    ulong t;          // 开块部分积（扩容后恒 1：开块总在扩容内闭掉）
+    lmmp_hardware_buffer_t storage;  // 仅锁内写
+    _Atomic ushort bn;               // 已初始化位置：已闭块数
+    _Atomic ushort ready_cnt;        // 已打包覆盖的素数计数（>=cnt 即可无锁读）
+    ushort pi;                       // 打包游标：下一素数下标（仅锁内）
+    ulong t;                         // 开块部分积（仅锁内，扩容后恒 1）
 } trialdiv_table;
 
-static LMMP_THREAD_LOCAL trialdiv_table G = {
+static trialdiv_table G = {
     .pi = 1, .t = 1,
 };
+LMMP_MUTEX_DEFINE(trialdiv_lock);
 
 /**
  * @brief 把开块落盘成 blks[bn] 里的一个新块，随后开块清空
@@ -73,15 +69,25 @@ static LMMP_THREAD_LOCAL trialdiv_table G = {
  *       需要的字节数超过已提交范围时，再提交覆盖新块的页。
  */
 static void trialdiv_close(void) {
-    lmmp_assert(G.bn < TRIALDIV_BLK_MAX);
-    const size_t bytes = (G.bn + 1u) * sizeof(trialdiv_blk);
+    const ushort bn = lmmp_load_acquire(&G.bn);
+    lmmp_debug_assert(bn < TRIALDIV_BLK_MAX);
+    const size_t bytes = (bn + 1u) * sizeof(trialdiv_blk);
     trialdiv_blk* blks = lmmp_grow_hardware_buffer(&G.storage, bytes, TRIALDIV_BLK_MAX * sizeof(trialdiv_blk));
-    trialdiv_blk* b = &blks[G.bn];
-    ushort p0 = G.bn ? (ushort)(blks[G.bn - 1].p0 + blks[G.bn - 1].pn) : 1;
+    trialdiv_blk* b = &blks[bn];
+    ushort p0 = bn ? (ushort)(blks[bn - 1].p0 + blks[bn - 1].pn) : 1;
     b->t = G.t;
     b->p0 = p0;
     b->pn = (ushort)(G.pi - p0);
-    ++G.bn;
+    /* 一次算齐 preinv 与 chunk 两组字段：已开放的块永不回填。 */
+    ulong m = G.t;
+    mp_bitcnt_t k = 0;
+    clz_shl_u64(m, m, k);
+    b->k = (uchar)k;
+    b->inv = lmmp_inv_1_(m);
+    b->dinv = lmmp_binvert_ulong_(G.t);
+    b->r2 = _bpow_preinv_(m, k, 2, b->inv);
+    b->base = _bpow_preinv_(m, k, 1, b->inv);
+    lmmp_store_release(&G.bn, (ushort)(bn + 1));
     G.t = 1;
 }
 
@@ -103,49 +109,9 @@ static void trialdiv_extend_(ushort cnt) {
         if (G.t > MAX_T) trialdiv_close();
     }
     lmmp_debug_assert(G.t == 1);
-}
-
-/**
- * @brief 给 [bn_inv,n) 的块补算 k 和 inv
- * @param n 要补至的块数，不超过 bn
- */
-static void trialdiv_init_inv_(ushort n) {
-    trialdiv_blk* blks = G.storage.data;
-    for (ushort i = G.bn_inv; i < n; ++i) {
-        trialdiv_blk* b = &blks[i];
-        b->k = (uchar)lmmp_leading_zeros_(b->t);
-        b->inv = lmmp_inv_1_(b->t << b->k);
-    }
-    G.bn_inv = n;
-}
-
-/**
- * @brief 给 [bn_chunk,n) 的块补算 chunk 函数要用的 dinv、r2、base
- * @param n 要补到的块数，不超过 bn
- * @note dinv 是 t 模 2^64 的正逆元；r2 与 base 共享一次
- *       inv_1_ 未填的块顺手存进 preinv 组字段并推进其已初始化位置（已填的块直接复用），
- *       后续 preinv 函数免再算。已经算过的块不会再算
- */
-static void trialdiv_init_chunk_(ushort n) {
-    trialdiv_blk* blks = G.storage.data;
-    for (ushort i = G.bn_chunk; i < n; ++i) {
-        trialdiv_blk* b = &blks[i];
-        b->dinv = lmmp_binvert_ulong_(b->t);
-        ulong m = b->t;
-        mp_bitcnt_t k = 0;
-        clz_shl_u64(m, m, k);
-        ulong inv;
-        if (i < G.bn_inv)
-            inv = b->inv;
-        else {
-            b->k = (uchar)k;
-            b->inv = inv = lmmp_inv_1_(m);
-        }
-        b->r2 = _bpow_preinv_(m, k, 2, inv);
-        b->base = _bpow_preinv_(m, k, 1, inv);
-    }
-    G.bn_chunk = n;
-    if (G.bn_inv < n) G.bn_inv = n;
+    /* 块乘满才闭，bn 滞后于实际覆盖；ready_cnt 记已打包到的素数计数，
+     * 读者据此判断能否无锁直读。pi 恒 >= 已覆盖计数。 */
+    lmmp_store_release(&G.ready_cnt, G.pi);
 }
 
 typedef mp_limb_t (*trialdiv_fn)(mp_srcptr np, mp_size_t nn, const trialdiv_blk* b);
@@ -169,24 +135,27 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
     ushort cnt = lmmp_prime_cnt16_(N);
     if (cnt <= 1) return false; /* N<3：无奇素数可试除 */
 
-    trialdiv_extend_(cnt);
+    /* 稳态快路径：已覆盖 cnt 则无锁直读；否则进锁构建（锁内再查一次）。 */
+    if (lmmp_load_acquire(&G.ready_cnt) < cnt) {
+        lmmp_mutex_lock(&trialdiv_lock);
+        if (lmmp_load_acquire(&G.ready_cnt) < cnt)
+            trialdiv_extend_(cnt);
+        lmmp_mutex_unlock(&trialdiv_lock);
+    }
     const trialdiv_blk* blks = G.storage.data;
+    const ushort bn = lmmp_load_acquire(&G.bn);
 
     /* 用满块前缀：块含 <=N 素数 ⟺ p0 < cnt（p0 升序，首块越界即停） */
     ushort un = 0;
-    while (un < G.bn && blks[un].p0 < cnt) ++un;
+    while (un < bn && blks[un].p0 < cnt) ++un;
 
     trialdiv_fn fn;
-    if (nn < TRIALDIV_PREINV_THRESHOLD) {
-        if (G.bn_inv < un) trialdiv_init_inv_(un);
+    if (nn < TRIALDIV_PREINV_THRESHOLD)
         fn = trialdiv_preinv_;
-    } else if (nn < TRIALDIV_K8_THRESHOLD) {
-        if (G.bn_chunk < un) trialdiv_init_chunk_(un);
+    else if (nn < TRIALDIV_K8_THRESHOLD)
         fn = trialdiv_chunk4_;
-    } else {
-        if (G.bn_chunk < un) trialdiv_init_chunk_(un);
+    else
         fn = trialdiv_chunk8_;
-    }
 
     for (ushort i = 0; i < un; ++i) {
         const trialdiv_blk* b = &blks[i];
@@ -199,12 +168,13 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
 }
 
 void lmmp_trialdiv_table_free_(void) {
+    lmmp_mutex_lock(&trialdiv_lock);
     lmmp_free_hardware_buffer(&G.storage);
-    G.bn = 0;
-    G.bn_inv = 0;
-    G.bn_chunk = 0;
+    lmmp_store_release(&G.bn, 0);
+    lmmp_store_release(&G.ready_cnt, 0);
     G.pi = 1;
     G.t = 1;
+    lmmp_mutex_unlock(&trialdiv_lock);
 }
 
 const mp_limb_t r35711_mask_map[19] = {
