@@ -76,26 +76,6 @@ mp_size_t lmmp_nPr_size_(ulong n, ulong r, mp_bitcnt_t* restrict bits) {
     }
 }
 
-static inline uint count_factors(fac_ptr fac, uint nfactors, uint n, uint r, uint p) {
-    uint pn = n;
-    uint e = 0;
-    ulong inv = MP_ULONG_MAX / p + 1;
-    while (pn > 0) {
-        _udiv32by32_q_preinv(pn, pn, inv);
-        e += pn;
-    }
-    pn = r;
-    while (pn > 0) {
-        _udiv32by32_q_preinv(pn, pn, inv);
-        e -= pn;
-    }
-    if (e > 0) {
-        fac[nfactors].f = p;
-        fac[nfactors++].j = e;
-    }
-    return nfactors;
-}
-
 /**
  * @brief 使用累乘函数计算nPr（奇数部分）
  */
@@ -224,14 +204,8 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
 #endif
         TEMP_DECL;
         ushort primen = lmmp_prime_cnt16_(n);
-        ushort nfactors = primen;
-        fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
-        r = n - r;
-        nfactors = 0;
-        for (ushort i = 1; i < primen; ++i) {
-            ushort p = prime_short_table[i];
-            nfactors = count_factors(fac, nfactors, n, r, p);
-        }
+        fac_ptr restrict fac = TALLOC_TYPE(primen, fac_t);
+        ushort nfactors = lmmp_factors_ratio_ushort_(fac, primen, (ushort)n, (ushort)(n - r), 0);
 
         rn = lmmp_factors_mul_ushort_(dst, rn, fac, nfactors);
 
@@ -263,22 +237,8 @@ mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r
         ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_FACTOR];
 #endif
         TEMP_DECL;
-
-        lmmp_prime_int_table_init_(n);
-        uint nfactors = lmmp_prime_size_(n);
-        fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
-        r = n - r;
-        nfactors = 0;
-
-        prime_cache_t cache;
-        lmmp_prime_cache_init_(&cache, n);
-        while (cache.is_end == 0) {
-            lmmp_prime_cache_next_(&cache);
-            for (uint i = 0; i < cache.size; ++i) {
-                nfactors = count_factors(fac, nfactors, n, r, cache.pp[i]);
-            }
-        }
-        lmmp_prime_cache_free_(&cache);
+        fac_ptr restrict fac = TALLOC_TYPE(lmmp_prime_size_(n), fac_t);
+        uint nfactors = lmmp_factors_ratio_(fac, n, n - r, 0);
 
         rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 

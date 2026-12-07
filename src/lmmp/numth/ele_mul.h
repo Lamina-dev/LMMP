@@ -129,6 +129,29 @@ typedef struct fac_t {
 typedef fac_t* fac_ptr;
 
 /**
+ * @brief 按素数递增顺序收集 n! / (a! * b!) 的非零奇素因数及其指数
+ * @param fac 因子输出数组（须足以容纳全部非零奇素因数）
+ * @param n 分子阶乘参数
+ * @param a 分母第一阶乘参数
+ * @param b 分母第二阶乘参数
+ * @warning fac!=NULL, n>MP_USHORT_MAX, a+b<=n
+ * @return 收集到的非零奇素因数个数
+ */
+uint lmmp_factors_ratio_(fac_ptr fac, uint n, uint a, uint b);
+
+/**
+ * @brief 按素数递增顺序收集 n! / (a! * b!) 的非零奇素因数及其指数（ushort 版）
+ * @param fac 因子输出数组（须足以容纳全部非零奇素因数）
+ * @param primen 短素数表中不超过 n 的素数个数（包含 2）
+ * @param n 分子阶乘参数
+ * @param a 分母第一阶乘参数
+ * @param b 分母第二阶乘参数
+ * @warning fac!=NULL, a+b<=n, primen == lmmp_prime_cnt16_(n)
+ * @return 收集到的非零奇素因数个数
+ */
+ushort lmmp_factors_ratio_ushort_(fac_ptr fac, ushort primen, ushort n, ushort a, ushort b);
+
+/**
  * @brief 计算因子的累乘，并将结果放入dst中
  * @param dst 结果数组
  * @param rn 结果数组的长度

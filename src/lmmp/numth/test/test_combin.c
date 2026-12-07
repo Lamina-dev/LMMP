@@ -150,6 +150,24 @@ TEST_CASE("numth/fac_extern", double_hyper_super_primefac) {
     }
     lmmp_free(e);
 
+    // 257^2 覆盖奇数双阶乘的平方根边界，2*65536 覆盖偶数双阶乘的 32 位阶乘路径。
+    const u32 sieve_cases[] = {66049, 131072};
+    for (size_t j = 0; j < ARRAY_SIZE(sieve_cases); ++j) {
+        u32 n = sieve_cases[j];
+        mp_bitcnt_t bits = 0;
+        mp_size_t need = lmmp_2factorial_size_(n, &bits);
+        mp_ptr dst = alloc_limbs(need);
+        mp_size_t rn = lmmp_2factorial_(dst, bits, need, n);
+        for (int pi = 0; pi < MOD_P_CNT; ++pi) {
+            u32 p = MOD_P[pi];
+            u64 m = 1;
+            for (u32 i = (n % 2 == 0 ? 2 : 1); i <= n; i += 2)
+                m = mulmod32(m, i % p, p);
+            TEST_CHECK_EQ(mod32(dst, rn, p), m);
+        }
+        lmmp_free(dst);
+    }
+
     // hyper factorial: H(n) == H(n-1) * n^n（n^n 由库 mul 链构造）
     const size_t CAP2 = 4096;
     mp_ptr h = alloc_limbs(CAP2), t = alloc_limbs(CAP2);

@@ -46,14 +46,14 @@
 // 因子累乘中，因子数量低于此阈值则使用朴素连乘
 #define FACTORS_MUL_N_THRESHOLD 30
 // 排列数计算中，nPr直线分割阈值
-#define PERMUTATION_USHORT_K_THRESHOLD 20
-#define PERMUTATION_USHORT_B_THRESHOLD 40300
-#define PERMUTATION_UINT_K_THRESHOLD 66
-#define PERMUTATION_UINT_B_THRESHOLD 240000
+#define PERMUTATION_USHORT_K_THRESHOLD 48
+#define PERMUTATION_USHORT_B_THRESHOLD 36000
+#define PERMUTATION_UINT_K_THRESHOLD 155
+#define PERMUTATION_UINT_B_THRESHOLD 400000
 // 组合数计算中，奇数部分的缓冲区长度小于此阈值时使用朴素算法
 #define BINOMIAL_RN_BASECASE_THRESHOLD 18
 // 组合数计算中，K * nPr_n > 128 * fac_n 时走 div 路径，两种长度均为估算值
-#define BINOMIAL_DIV_K_THRESHOLD 72
+#define BINOMIAL_DIV_K_THRESHOLD 64
 // 元素累乘中，低于此长度的累乘将使用朴素算法
 #define ELEM_MUL_BASECASE_THRESHOLD 32
 // binvert不平衡算法中，使用梅森变换的阈值
