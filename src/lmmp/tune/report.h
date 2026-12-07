@@ -78,6 +78,8 @@ typedef struct {
     bool available;
     const char* reason;
     unsigned grid_points;
+    const char* quality_scope;
+    const char* quality_detail;
 } lmmp_tune_result_1d;
 
 /** @brief 二维阈值的最终推荐结果；两个轴各自给出过最优点的平坦区间。 */
@@ -191,14 +193,19 @@ lmmp_tune_result_pair lmmp_tune_compute_result_pair(const char* name_x,
 void lmmp_tune_print_result_1d(const lmmp_tune_result_1d* result);
 
 /** @brief 把候选耗时记入诊断日志，并在 stdout 报告一维推荐结果。 */
-lmmp_tune_result_1d lmmp_tune_report_scores(const lmmp_tune_options* options, const char* name,
-                                          const double* scores, const unsigned long* counts, int min, int max,
-                                          int step, int current, unsigned stable, unsigned total);
+void lmmp_tune_report_scores(const lmmp_tune_options* options, const char* name,
+                            const double* scores, const unsigned long* counts, int min, int max,
+                            int step, int current, unsigned stable, unsigned total,
+                            const char* quality_scope, const char* quality_detail);
+
+/** @brief 格式化整数阈值的单轴结果，注明另一阈值的固定值。 */
+void lmmp_tune_format_int_axis(char* line, size_t size, const lmmp_tune_result_1d* axis,
+                              const char* fixed_name, mp_size_t fixed_value);
 
 /** @brief 打印二维最终结果；固定推荐行始终写 stdout。 */
 void lmmp_tune_print_result_pair(const lmmp_tune_result_pair* result);
 
-/** @brief 打印文本结果；canonical 必须是最后一行，且只能包含推荐值本身。 */
+/** @brief 打印文本结果；canonical 可为空，非空时作为最后一行。 */
 void lmmp_tune_print_result_text(const lmmp_tune_result_text* result);
 
 /** @brief 报告未取得推荐值的原因和实际测量点数。 */

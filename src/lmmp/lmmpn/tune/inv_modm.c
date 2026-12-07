@@ -209,7 +209,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     lmmp_tune_progress_finish(progress);
     lmmp_tune_report_scores(options, "INV_MODM_THRESHOLD", state->scores, state->counts, CANDIDATE_MIN, CANDIDATE_MAX,
                             CANDIDATE_STEP, (int)state->saved_threshold, state->stable_points,
-                            state->stable_points + state->unstable_points);
+                            state->stable_points + state->unstable_points, NULL, NULL);
     return EXIT_SUCCESS;
 }
 

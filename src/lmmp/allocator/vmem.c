@@ -73,7 +73,12 @@ void* lmmp_grow_hardware_buffer(lmmp_hardware_buffer_t* buffer, size_t bytes, si
             lmmp_vmem_release(map);
         lmmp_mem_oom(needed - old);
     }
-    *buffer = (lmmp_hardware_buffer_t){data, capacity, LMMP_MIN(needed, capacity)};
+    /* 共享表的无锁读者会读取 data，首次映射发布后保持该字段不变。 */
+    if (map.data != NULL) {
+        buffer->data = data;
+        buffer->capacity = capacity;
+    }
+    buffer->available = LMMP_MIN(needed, capacity);
     return data;
 }
 

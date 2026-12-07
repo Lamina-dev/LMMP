@@ -392,12 +392,12 @@ static bool recommend(const lmmp_tune_options* options, const point* rows, unsig
         if (entry == MONT) {
             memcpy(mont_best, best, sizeof(best));
             int first = best[2], last = best[2], start = LMMP_MAX(best[0], best[1]);
-            for (int c = start; c <= MAX_N + 1; ++c) {
-                if (ladder_score(p, count, points, at[best[0]], at[start], at[c]) <= best_score + 0.001) {
-                    first = LMMP_MIN(first, c);
-                    last = LMMP_MAX(last, c);
-                }
-            }
+            while (first > start &&
+                   ladder_score(p, count, points, at[best[0]], at[start], at[first - 1]) <= best_score + 0.001)
+                --first;
+            while (last < MAX_N + 1 &&
+                   ladder_score(p, count, points, at[best[0]], at[start], at[last + 1]) <= best_score + 0.001)
+                ++last;
             cache_first = first;
             cache_last = last;
             lmmp_tune_verbosef(options, "# cache_threshold_within_0.1pp min=%d max=%d (other thresholds fixed at recommendation)\n",

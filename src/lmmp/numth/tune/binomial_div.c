@@ -38,7 +38,8 @@ Oracle: both forced paths must agree in length and limbs, hit counters match, ca
 enum {
     MAX_COLUMNS = 12,
     MAX_COL_POINTS = 24,
-    MAX_K_CAND = 256,
+    MAX_SEED_RETRIES = 6,
+    MAX_K_CAND = 257,
     MAX_R_CAP = 65536
 };
 
@@ -106,6 +107,7 @@ static bool measure_at(tune_state* st,
                        const lmmp_tune_options* options,
                        lmmp_tune_progress* progress,
                        unsigned* out_idx) {
+    if (out_idx != NULL) *out_idx = MAX_COL_POINTS;
     if (r < col->r_low) r = col->r_low;
     if (r > col->r_high) r = col->r_high;
     unsigned pos = 0;
@@ -190,15 +192,28 @@ static bool bracket_column(tune_state* st,
                            double seed_k,
                            const lmmp_tune_options* options,
                            lmmp_tune_progress* progress) {
-    unsigned idx = 0;
+    unsigned idx;
     uint cur_r = r_for_keff(col->n, col->r_low, col->r_high, seed_k);
     if (!measure_at(st, col, cur_r, options, progress, &idx)) return false;
-    if (col->count == 0) return true;
-    if (!col->pts[idx].times.stable && cur_r < col->r_high) {
-        const uint alt_r = r_for_keff(col->n, col->r_low, col->r_high, seed_k + 1.5);
-        if (!measure_at(st, col, alt_r, options, progress, &idx)) return false;
+    if (idx == MAX_COL_POINTS || !col->pts[idx].times.stable) {
+        uint lo = cur_r, hi = cur_r;
+        const uint lower = r_for_keff(col->n, col->r_low, col->r_high, seed_k - 1.5);
+        const uint upper = r_for_keff(col->n, col->r_low, col->r_high, seed_k + 1.5);
+        const uint down = LMMP_MAX(1u, cur_r - lower);
+        const uint up = LMMP_MAX(1u, upper - cur_r);
+        for (unsigned attempt = 0; attempt < MAX_SEED_RETRIES && (lo > col->r_low || hi < col->r_high); ++attempt) {
+            if (hi < col->r_high && (lo == col->r_low || attempt % 2 == 0)) {
+                hi += LMMP_MIN(up, col->r_high - hi);
+                cur_r = hi;
+            } else {
+                lo -= LMMP_MIN(down, lo - col->r_low);
+                cur_r = lo;
+            }
+            if (!measure_at(st, col, cur_r, options, progress, &idx)) return false;
+            if (idx != MAX_COL_POINTS && col->pts[idx].times.stable) break;
+        }
     }
-    if (!col->pts[idx].times.stable) return true;
+    if (idx == MAX_COL_POINTS || !col->pts[idx].times.stable) return true;
     double cur_k = col->pts[idx].keff;
     const bool go_up = log_ratio(&col->pts[idx]) < 0.0;
     for (unsigned step = 0; step < 10; ++step) {
@@ -209,7 +224,7 @@ static bool bracket_column(tune_state* st,
         if (next_r == cur_r) break;
         cur_r = next_r;
         if (!measure_at(st, col, cur_r, options, progress, &idx)) return false;
-        if (col->pts[idx].times.stable && (log_ratio(&col->pts[idx]) >= 0.0) == go_up) break;
+        if (idx != MAX_COL_POINTS && col->pts[idx].times.stable && (log_ratio(&col->pts[idx]) >= 0.0) == go_up) break;
     }
     return true;
 }
@@ -231,9 +246,8 @@ static bool measure_column(tune_state* st,
         if (mid_r <= plo->r || mid_r >= phi->r) mid_r = plo->r + (phi->r - plo->r) / 2;
         if (!measure_at(st, col, mid_r, options, progress, NULL)) return false;
     }
-    if (pava_crossing_k(col, &lo_i, &hi_i, &cross_k)) {
-        col->has_cross = true;
-        col->cross_k = cross_k;
+    bool has_cross = pava_crossing_k(col, &lo_i, &hi_i, &cross_k);
+    if (has_cross) {
         const double center_half = floor(cross_k) + 0.5;
         for (unsigned j = 0; j < ARRAY_SIZE(sym_k_offsets); ++j) {
             const double target_k = center_half + sym_k_offsets[j];
@@ -241,10 +255,16 @@ static bool measure_column(tune_state* st,
             const uint r = r_for_keff(col->n, col->r_low, col->r_high, target_k);
             if (!measure_at(st, col, r, options, progress, NULL)) return false;
         }
-        if (pava_crossing_k(col, &lo_i, &hi_i, &cross_k)) col->cross_k = cross_k;
+        has_cross = pava_crossing_k(col, &lo_i, &hi_i, &cross_k);
     }
-    lmmp_tune_verbosef(options, "crossing n=%u resolved=%d cross_K=%.3f points=%u stable=%u\n", col->n,
-                       col->has_cross ? 1 : 0, col->cross_k, col->count, col->stable);
+    col->has_cross = has_cross;
+    char crossing[32] = "none";
+    if (has_cross) {
+        col->cross_k = cross_k;
+        snprintf(crossing, sizeof(crossing), "%.3f", cross_k);
+    }
+    lmmp_tune_verbosef(options, "crossing n=%u resolved=%d cross_K=%s points=%u stable=%u\n", col->n,
+                       has_cross ? 1 : 0, crossing, col->count, col->stable);
     return true;
 }
 

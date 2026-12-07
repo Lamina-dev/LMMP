@@ -29,8 +29,10 @@
 #include "impl/str_conv.h"
 #include "impl/tmp_alloc.h"
 #include "impl/trialdiv.h"
+#include "mparam.h"
 
 #include "lmmp/mprand.h"
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -39,9 +41,14 @@
 #include <process.h>
 #else
 #include <pthread.h>
+#include <sched.h>
 #endif
 
-enum { BIG_N = 64, DECIMAL_CAP = 20 * BIG_N + 8, FACTORIAL_N = 65537 };
+enum {
+    BIG_N = TO_STR_BASEPOW_THRESHOLD > 64 ? TO_STR_BASEPOW_THRESHOLD : 64,
+    DECIMAL_CAP = 20 * BIG_N + 8,
+    FACTORIAL_N = 65537
+};
 
 static void fill_big(mp_ptr a) {
     for (mp_size_t i = 0; i < BIG_N; ++i)
@@ -450,11 +457,25 @@ TEST_CASE("global/thread", thread_isolation) {
 
 /* 并发首建：多线程同时触发三表构建，锁内 double-check 保证只建一次、结果一致。 */
 typedef struct {
+    _Atomic unsigned ready;
+    _Atomic bool released;
+} concurrent_start;
+
+typedef struct {
     mp_srcptr input;
     const mp_byte_t* decimal;
     mp_size_t len;
+    concurrent_start* start;
     bool pass;
 } concurrent_case;
+
+static void yield_thread(void) {
+#if defined(LMMP_WINDOWS)
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+}
 
 #if defined(LMMP_WINDOWS)
 static unsigned __stdcall concurrent_worker(void* arg) {
@@ -463,10 +484,14 @@ static void* concurrent_worker(void* arg) {
 #endif
     concurrent_case* t = arg;
     lmmp_global_init();
-    mp_byte_t decimal[DECIMAL_CAP];
-    bool ok = big_to_decimal(decimal, t->input) == t->len &&
+    atomic_fetch_add_explicit(&t->start->ready, 1, memory_order_relaxed);
+    while (!atomic_load_explicit(&t->start->released, memory_order_acquire))
+        yield_thread();
+
+    char decimal[DECIMAL_CAP];
+    bool ok = lmmp_to_decimal_(decimal, t->input, BIG_N) == t->len &&
               memcmp(decimal, t->decimal, t->len) == 0;
-    /* 位图：不同线程请求不同上界，触发并发扩容。 */
+    /* 位图：各线程竞争同一上界的首次构建。 */
     lmmp_prime_int_table_init_(FACTORIAL_N + 100000);
     ok = ok && lmmp_is_prime_table_(FACTORIAL_N) == 1;
     ok = ok && lmmp_is_prime_table_(65537) == 1;
@@ -476,7 +501,8 @@ static void* concurrent_worker(void* arg) {
     /* 幂表：并发跨层构建。 */
     int top;
     mp_basepow_t* pow = lmmp_dec_pow_table_(1u << 13, &top);
-    ok = ok && top == 13 && pow[0].p[0] != 0;
+    ok = ok && top == 13 && pow[top].p != NULL && pow[top].np == 5647 &&
+         pow[top].zeros == 2432 && pow[top].digits == 155648;
     t->pass = ok;
     lmmp_global_deinit();
     return 0;
@@ -493,6 +519,9 @@ TEST_CASE("global/thread", concurrent_first_build) {
     mp_byte_t expected[DECIMAL_CAP];
     fill_big(a);
     mp_size_t len = big_to_decimal(expected, a);
+    for (mp_size_t i = 0; i < len; ++i)
+        expected[i] += '0';
+    concurrent_start start = {0};
     concurrent_case cases[WORKERS];
 #if defined(LMMP_WINDOWS)
     HANDLE workers[WORKERS];
@@ -501,7 +530,7 @@ TEST_CASE("global/thread", concurrent_first_build) {
 #endif
     size_t started = 0;
     for (; started < WORKERS; ++started) {
-        cases[started] = (concurrent_case){.input = a, .decimal = expected, .len = len, .pass = false};
+        cases[started] = (concurrent_case){.input = a, .decimal = expected, .len = len, .start = &start};
 #if defined(LMMP_WINDOWS)
         workers[started] = (HANDLE)_beginthreadex(NULL, 0, concurrent_worker, &cases[started], 0, NULL);
         if (!workers[started]) break;
@@ -509,7 +538,9 @@ TEST_CASE("global/thread", concurrent_first_build) {
         if (pthread_create(&workers[started], NULL, concurrent_worker, &cases[started]) != 0) break;
 #endif
     }
-    TEST_CHECK_EQ(started, WORKERS);
+    while (atomic_load_explicit(&start.ready, memory_order_relaxed) != started)
+        yield_thread();
+    atomic_store_explicit(&start.released, true, memory_order_release);
     for (size_t i = 0; i < started; ++i) {
 #if defined(LMMP_WINDOWS)
         if (WaitForSingleObject(workers[i], INFINITE) != WAIT_OBJECT_0) abort();
@@ -519,10 +550,12 @@ TEST_CASE("global/thread", concurrent_first_build) {
 #endif
         TEST_CHECK_MSG(cases[i].pass, "concurrent first build mismatch");
     }
+    TEST_CHECK_EQ(started, WORKERS);
+    if (started == 0) return;
     /* 主线程仍持引用，表存活且结果一致。 */
     TEST_CHECK(lmmp_is_prime_table_(FACTORIAL_N) == 1);
-    mp_byte_t decimal[DECIMAL_CAP];
-    TEST_CHECK(big_to_decimal(decimal, a) == len && memcmp(decimal, expected, len) == 0);
+    char decimal[DECIMAL_CAP];
+    TEST_CHECK(lmmp_to_decimal_(decimal, a, BIG_N) == len && memcmp(decimal, expected, len) == 0);
 }
 
 void test_lifecycle(void) {

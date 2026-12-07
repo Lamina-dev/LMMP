@@ -79,7 +79,7 @@ bool lmmp_tune_parse_ex(int argc,
                         lmmp_tune_options* options,
                         lmmp_tune_option_fn option_fn,
                         void* context);
-void lmmp_tune_usage(const char* program_id);
+void lmmp_tune_usage(const char* program_id, const lmmp_tune_options* defaults);
 
 bool lmmp_tune_measure(const lmmp_tune_bench* bench,
                        const lmmp_tune_options* options,

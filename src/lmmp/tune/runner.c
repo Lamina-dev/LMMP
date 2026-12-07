@@ -63,8 +63,8 @@ static void print_current_(const lmmp_tune_run_spec* spec) {
     }
 }
 
-static void print_help_(const lmmp_tune_app* app) {
-    lmmp_tune_usage(app->spec->program);
+static void print_help_(const lmmp_tune_app* app, const lmmp_tune_options* defaults) {
+    lmmp_tune_usage(app->spec->program, defaults);
     for (unsigned i = 0; i < app->extra_help_count; ++i) puts(app->extra_help[i]);
 }
 
@@ -77,12 +77,13 @@ int lmmp_tune_main(int argc, char** argv, const lmmp_tune_app* app, void* contex
     lmmp_tune_options options;
     lmmp_tune_options_init(&options);
     if (app->configure_options != NULL) app->configure_options(&options, context);
+    const lmmp_tune_options defaults = options;
     const bool parsed = app->option_fn == NULL
                             ? lmmp_tune_parse(argc, argv, &options)
                             : lmmp_tune_parse_ex(argc, argv, &options, app->option_fn, app->option_context);
     if (!parsed) return EXIT_FAILURE;
     if (options.action == LMMP_TUNE_HELP) {
-        print_help_(app);
+        print_help_(app, &defaults);
         return EXIT_SUCCESS;
     }
 

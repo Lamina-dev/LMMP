@@ -272,10 +272,13 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     }
     lmmp_tune_progress_finish(progress);
     lmmp_tune_verbosef(options, "unstable deployed samples=%u\n", state->unstable_deployed);
+    char deployment_quality[64];
+    snprintf(deployment_quality, sizeof(deployment_quality), "quality      %u unstable deployed timing samples",
+             state->unstable_deployed);
     const int select_max = (int)LMMP_MIN(saved_basepow_bound(), (mp_size_t)CANDIDATE_MAX);
     lmmp_tune_report_scores(options, "TO_STR_DIVIDE_THRESHOLD", state->scores, state->counts, CANDIDATE_MIN,
                             select_max, CANDIDATE_STEP, (int)state->saved_threshold, state->stable_points,
-                            state->stable_points + state->unstable_points);
+                            state->stable_points + state->unstable_points, "root path", deployment_quality);
     return EXIT_SUCCESS;
 }
 

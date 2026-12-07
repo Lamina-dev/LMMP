@@ -458,7 +458,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
         lmmp_tune_verbosef(options, "# note: %u unstable coarse point(s) retained in scoring\n", state->coarse_unstable);
     lmmp_tune_report_scores(options, "SQR_MERSENNE_FERMAT_THRESHOLD", state->fine_scores, state->fine_counts,
                             (int)window_lo, (int)window_hi, 1, (int)state->saved_threshold,
-                            state->fine_stable, state->fine_stable + state->fine_unstable);
+                            state->fine_stable, state->fine_stable + state->fine_unstable, NULL, NULL);
     return EXIT_SUCCESS;
 }
 

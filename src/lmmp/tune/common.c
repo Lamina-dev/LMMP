@@ -180,12 +180,12 @@ bool lmmp_tune_parse(int argc, char** argv, lmmp_tune_options* options) {
     return lmmp_tune_parse_ex(argc, argv, options, NULL, NULL);
 }
 
-void lmmp_tune_usage(const char* program_id) {
+void lmmp_tune_usage(const char* program_id, const lmmp_tune_options* defaults) {
     printf("Usage: %s [--run|--info|--current|--help] [options]\n", program_id);
-    puts("  --samples N       odd sample count, default 5");
-    puts("  --min-ms MS       minimum time per sample block, default 5");
-    puts("  --mad-limit X     MAD/median retry limit, default 0.05");
-    puts("  --max-retry N     maximum unstable-point retries, default 2");
+    printf("  --samples N       odd sample count, default %u\n", defaults->samples);
+    printf("  --min-ms MS       minimum time per sample block, default %g\n", defaults->min_ms);
+    printf("  --mad-limit X     MAD/median retry limit, default %g\n", defaults->mad_limit);
+    printf("  --max-retry N     maximum unstable-point retries, default %u\n", defaults->max_retry);
     puts("  --seed S          deterministic input seed");
     puts("  --verbose FILE    write raw diagnostics to FILE (recommendation stays on stdout)");
     puts("  --no-progress     suppress the progress display on stderr");

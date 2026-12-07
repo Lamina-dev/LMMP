@@ -34,7 +34,7 @@ Tune target: DIV_MULINV_L_THRESHOLD, DIV_MULINV_N_THRESHOLD。
 Dispatch: 除法与进制转换按除数长度和工作规模选择是否使用预逆。
 Forced paths: 比较直接除法和含预逆准备的除法。
 Equivalence: 对照路径使用相同输入。
-Scoring: 分别扫描两个轴，再用完整入口复核联合候选。
+Scoring: 分别扫描两个轴，再按部署条件选取两路耗时复核推荐组合。
 Oracle: 两种商与余数和完整入口相符。
 */
 
@@ -51,8 +51,24 @@ enum {
     L_CAND_MIN = 64, L_CAND_MAX = 1024, L_CAND_STEP = 32,
     N_NB = 768, N_MIN_NQ = 768, N_MAX_NQ = 6144, N_STEP_NQ = 256, /* N 扫描：nb 固定 */
     N_CAND_MIN = 768, N_CAND_MAX = 3456, N_CAND_STEP = 128,
-    MAX_NA = N_NB + N_MAX_NQ
+    L_SCAN_FIXED_N = 1, N_SCAN_FIXED_L = 6,
+    MAX_NA = N_NB + N_MAX_NQ,
+    JOINT_MAX_NB = L_CAND_MAX, JOINT_MAX_NA = 2 * N_CAND_MAX,
 };
+
+static const struct {
+    mp_size_t nb, na;
+} joint_grid[] = {
+    {256, 768}, {256, 1280}, {256, 2304},
+    {512, 1536}, {512, 2560}, {512, 4608},
+    {768, 2304}, {768, 3840}, {768, 6912},
+    {JOINT_MAX_NB, JOINT_MAX_NA},
+};
+
+typedef struct {
+    unsigned stable_points;
+    bool upper_stable;
+} joint_recheck;
 
 typedef struct {
     mp_ptr dstq;
@@ -226,28 +242,25 @@ static int measure_shape(tune_state* state, mp_size_t na, mp_size_t nb, const lm
 }
 
 static int verify_pair(tune_state* state, const lmmp_tune_options* options, lmmp_tune_progress* progress,
-                       int l_rec, int n_rec) {
-    const mp_size_t joint_nb[] = {256, 512, 768};
-    for (unsigned s = 0; s < ARRAY_SIZE(joint_nb); ++s) {
-        mp_size_t nb = joint_nb[s];
+                       mp_size_t l_rec, mp_size_t n_rec, joint_recheck* recheck) {
+    for (unsigned s = 0; s < ARRAY_SIZE(joint_grid); ++s) {
+        const mp_size_t nb = joint_grid[s].nb, na = joint_grid[s].na, nq = na - nb;
         fill_random(state->numb, nb, (mp_limb_t)(options->seed + 16 * nb + 5));
-        for (int k = 2; k <= 8; k *= 2) {
-            mp_size_t nq = (mp_size_t)k * nb, na = nb + nq;
-            fill_random(state->numa_orig, na, (mp_limb_t)(options->seed + 16 * nb + k));
-            /* 部署选择：nb<L || na<2N → divide，否则 mulinv */
-            int rec_mulinv = !(nb < (mp_size_t)l_rec || na < 2 * (mp_size_t)n_rec);
-            int cur_mulinv = !(nb < state->saved_l || na < 2 * state->saved_n);
-            double low_us, high_us;
-            unsigned stable;
-            if (measure_shape(state, na, nb, options, state->saved_l, state->saved_n, &low_us, &high_us, &stable) != 0)
-                return EXIT_FAILURE;
-            lmmp_tune_progress_step(progress, "joint nb=%llu nq=%llu", (unsigned long long)nb,
-                                    (unsigned long long)nq);
-            double rec_us = rec_mulinv ? high_us : low_us;
-            double cur_us = cur_mulinv ? high_us : low_us;
-            lmmp_tune_verbosef(options, "# joint %llu %llu %.6f %.6f %.6f\n", (unsigned long long)nb,
-                               (unsigned long long)nq, rec_us, cur_us, rec_us / cur_us);
-        }
+        fill_random(state->numa_orig, na, (mp_limb_t)(options->seed + 16 * nb + nq / nb));
+        /* 部署选择：nb<L || na<2N → divide，否则 mulinv */
+        const bool rec_mulinv = nb >= l_rec && na >= 2 * n_rec;
+        const bool cur_mulinv = nb >= state->saved_l && na >= 2 * state->saved_n;
+        double low_us, high_us;
+        unsigned stable;
+        if (measure_shape(state, na, nb, options, state->saved_l, state->saved_n, &low_us, &high_us, &stable) != 0)
+            return EXIT_FAILURE;
+        recheck->stable_points += stable;
+        if (nb == JOINT_MAX_NB) recheck->upper_stable = stable != 0;
+        lmmp_tune_progress_step(progress, "joint nb=%llu nq=%llu", (unsigned long long)nb, (unsigned long long)nq);
+        const double rec_us = rec_mulinv ? high_us : low_us;
+        const double cur_us = cur_mulinv ? high_us : low_us;
+        lmmp_tune_verbosef(options, "# joint %llu %llu %.6f %.6f %.6f stable=%u rec_mulinv=%d\n", (unsigned long long)nb,
+                           (unsigned long long)nq, rec_us, cur_us, rec_us / cur_us, stable, rec_mulinv ? 1 : 0);
     }
     return EXIT_SUCCESS;
 }
@@ -260,7 +273,7 @@ static int scan_l_axis(tune_state* state, const lmmp_tune_options* options, lmmp
         fill_random(state->numb, nb, (mp_limb_t)(options->seed + 8 * nb + 1));
         double low_us, high_us;
         unsigned stable;
-        if (measure_shape(state, na, nb, options, state->saved_l, 1, &low_us, &high_us, &stable) != 0)
+        if (measure_shape(state, na, nb, options, state->saved_l, L_SCAN_FIXED_N, &low_us, &high_us, &stable) != 0)
             return EXIT_FAILURE;
         lmmp_tune_progress_step(progress, "L scan nb=%llu", (unsigned long long)nb);
         if (stable) ++state->l_stable;
@@ -281,7 +294,7 @@ static int scan_n_axis(tune_state* state, const lmmp_tune_options* options, lmmp
         fill_random(state->numa_orig, na, (mp_limb_t)(options->seed + 8 * nq + 3));
         double low_us, high_us;
         unsigned stable;
-        if (measure_shape(state, na, N_NB, options, 6, state->saved_n, &low_us, &high_us, &stable) != 0)
+        if (measure_shape(state, na, N_NB, options, N_SCAN_FIXED_L, state->saved_n, &low_us, &high_us, &stable) != 0)
             return EXIT_FAILURE;
         lmmp_tune_progress_step(progress, "N scan nq=%llu", (unsigned long long)nq);
         if (stable) ++state->n_stable;
@@ -294,6 +307,29 @@ static int scan_n_axis(tune_state* state, const lmmp_tune_options* options, lmmp
     return EXIT_SUCCESS;
 }
 
+static void report_outcome(const lmmp_tune_result_1d* l, const lmmp_tune_result_1d* n, const joint_recheck* recheck) {
+    char l_line[192], n_line[192], joint_line[160], canonical[160];
+    lmmp_tune_format_int_axis(l_line, sizeof(l_line), l, n->name, L_SCAN_FIXED_N);
+    lmmp_tune_format_int_axis(n_line, sizeof(n_line), n, l->name, N_SCAN_FIXED_L);
+    const char* joint_detail = "joint recheck skipped (requires stable measurements on both axes)";
+    const char* joint_recommendation = NULL;
+    if (l->available && n->available) {
+        snprintf(joint_line, sizeof(joint_line), "joint recheck %u/%zu stable; preinverse point nb=%d na=%d %s",
+                 recheck->stable_points, ARRAY_SIZE(joint_grid), JOINT_MAX_NB, JOINT_MAX_NA,
+                 recheck->upper_stable ? "stable" : "unstable");
+        snprintf(canonical, sizeof(canonical), "recommended joint (%s,%s) = (%.0f, %.0f)",
+                 l->name, n->name, l->recommended, n->recommended);
+        joint_detail = joint_line;
+        joint_recommendation = canonical;
+    }
+    const char* const details[] = {"metric       axis average time <= best * 1.01", l_line, n_line, joint_detail};
+    const lmmp_tune_result_text report = {
+        .details = details, .detail_count = ARRAY_SIZE(details), .canonical = joint_recommendation,
+        .available = l->available || n->available, .reason = "no stable axis measurements",
+    };
+    lmmp_tune_print_result_text(&report);
+}
+
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
     tune_state* state = opaque;
     lmmp_tune_verbosef(options, "# low=divide_ direct (DIV_DIVIDE default=%llu); high=inv_prediv_+div_mulinv_ (prediv timed)\n",
@@ -303,31 +339,24 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
         scan_n_axis(state, options, progress) != EXIT_SUCCESS)
         return EXIT_FAILURE;
 
-    const lmmp_tune_result_1d l = lmmp_tune_compute_result_1d_step(
+    lmmp_tune_result_1d l = lmmp_tune_compute_result_1d_step(
         "DIV_MULINV_L_THRESHOLD", state->l_scores, state->l_counts, L_CAND_MIN, L_CAND_MAX, L_CAND_STEP,
         (int)state->saved_l, state->l_stable, state->l_stable + state->l_unstable);
-    const lmmp_tune_result_1d n = lmmp_tune_compute_result_1d_step(
+    lmmp_tune_result_1d n = lmmp_tune_compute_result_1d_step(
         "DIV_MULINV_N_THRESHOLD", state->n_scores, state->n_counts, N_CAND_MIN, N_CAND_MAX, N_CAND_STEP,
         (int)state->saved_n, state->n_stable, state->n_stable + state->n_unstable);
-    const unsigned total = state->l_stable + state->l_unstable + state->n_stable + state->n_unstable;
-    if (state->l_stable == 0 || state->n_stable == 0) {
+    l.available = l.available && state->l_stable != 0;
+    n.available = n.available && state->n_stable != 0;
+    joint_recheck recheck = {0};
+    if (l.available && n.available) {
+        if (verify_pair(state, options, progress, (mp_size_t)l.recommended, (mp_size_t)n.recommended, &recheck)
+            != EXIT_SUCCESS)
+            return EXIT_FAILURE;
+    } else {
         lmmp_tune_progress_sync_total(progress);
-        lmmp_tune_progress_finish(progress);
-        lmmp_tune_print_unavailable("joint recheck requires stable measurements on both axes",
-                                    state->l_stable + state->n_stable, total);
-        return EXIT_SUCCESS;
     }
-    const int result = verify_pair(state, options, progress, (int)l.recommended, (int)n.recommended);
     lmmp_tune_progress_finish(progress);
-    if (result != EXIT_SUCCESS) return result;
-    const lmmp_tune_result_pair pair = {
-        .name_x = l.name, .name_y = n.name, .recommended_x = l.recommended, .recommended_y = n.recommended,
-        .current_x = l.current, .current_y = n.current, .flat_x_low = l.flat_low, .flat_x_high = l.flat_high,
-        .flat_y_low = n.flat_low, .flat_y_high = n.flat_high, .flat_metric = "axis scans (<= best * 1.01), then joint recheck",
-        .at_x_boundary = l.at_boundary, .at_y_boundary = n.at_boundary, .available = true,
-        .stable_points = state->l_stable + state->n_stable, .total_points = total,
-    };
-    lmmp_tune_print_result_pair(&pair);
+    report_outcome(&l, &n, &recheck);
     return EXIT_SUCCESS;
 }
 
@@ -341,8 +370,8 @@ int main(int argc, char** argv) {
         .program = "tune_lmmpn_div_mulinv", .consumer = "Division and string conversion preinverse dispatch",
         .params = parameters, .param_count = ARRAY_SIZE(parameters),
         .candidates = "L 64..1024 step 32; N 768..3456 step 128",
-        .inputs = "L: nb=64..1024 step 64 (nq=4*nb); N: nb=768, nq=768..6144 step 256; 9 joint recheck points",
-        .total_points = (L_MAX_NB - L_MIN_NB) / L_STEP_NB + (N_MAX_NQ - N_MIN_NQ) / N_STEP_NQ + 2 + 9,
+        .inputs = "L: nb=64..1024 step 64 (nq=4*nb); N: nb=768, nq=768..6144 step 256; joint nb=256,512,768,1024",
+        .total_points = (L_MAX_NB - L_MIN_NB) / L_STEP_NB + (N_MAX_NQ - N_MIN_NQ) / N_STEP_NQ + 2 + ARRAY_SIZE(joint_grid),
     };
     const lmmp_tune_app app = {
         .spec = &spec, .prepare = prepare_tuning, .run = run_tuning, .cleanup = cleanup_tuning,

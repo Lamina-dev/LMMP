@@ -266,16 +266,14 @@ static void finish_tuning(const tune_state* state, const lmmp_tune_options* opti
     const lmmp_tune_result_1d cache = lmmp_tune_compute_result_1d_step(
         "DIV_MULINV_MODM_CACHE_THRESHOLD", state->cache_scores, state->cache_counts, CACHE_CAND_MIN, CACHE_CAND_MAX,
         CACHE_CAND_STEP, (int)state->saved_cache, state->stable_points, total);
-    const lmmp_tune_result_pair pair = {
-        .name_x = modm.name, .name_y = cache.name, .recommended_x = modm.recommended,
-        .recommended_y = cache.recommended, .current_x = modm.current, .current_y = cache.current,
-        .flat_x_low = modm.flat_low, .flat_x_high = modm.flat_high,
-        .flat_y_low = cache.flat_low, .flat_y_high = cache.flat_high,
-        .flat_metric = "axis scans with other threshold at current (average time <= best * 1.01)",
-        .at_x_boundary = modm.at_boundary, .at_y_boundary = cache.at_boundary, .available = true,
-        .stable_points = state->stable_points, .total_points = total,
+    char modm_line[192], cache_line[192];
+    lmmp_tune_format_int_axis(modm_line, sizeof(modm_line), &modm, cache.name, state->saved_cache);
+    lmmp_tune_format_int_axis(cache_line, sizeof(cache_line), &cache, modm.name, state->saved_modm);
+    const char* const details[] = {"metric       axis average time <= best * 1.01", modm_line, cache_line};
+    const lmmp_tune_result_text report = {
+        .details = details, .detail_count = ARRAY_SIZE(details), .available = modm.available || cache.available,
     };
-    lmmp_tune_print_result_pair(&pair);
+    lmmp_tune_print_result_text(&report);
 }
 
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
@@ -283,7 +281,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     lmmp_tune_verbosef(options, "# rungs: A=plain B=mersenne-dispatch C=fft-cache; per-point forced binding, prediv excluded\n");
     lmmp_tune_verbosef(options, "# deployment reachability: nb>=L=%llu (div.c/to_str gate); B rung and low MODM unreachable below L\n",
                        (unsigned long long)lmmp_tune_DIV_MULINV_L_THRESHOLD);
-    lmmp_tune_verbosef(options, "# scoring: MODM candidates paired with default CACHE=%llu; CACHE candidates with default MODM=%llu\n",
+    lmmp_tune_verbosef(options, "# scoring: MODM candidates paired with current CACHE=%llu; CACHE candidates with current MODM=%llu\n",
                        (unsigned long long)state->saved_cache, (unsigned long long)state->saved_modm);
     lmmp_tune_verbosef(options, "# nb nq ni a_us a_mad b_us b_mad c_us c_mad b_feasible c_feasible retries stable\n");
 

@@ -68,8 +68,9 @@ typedef struct {
 } lmmp_mutex_t;
 
 #define LMMP_MUTEX_DEFINE(name)                                        \
+    static lmmp_mutex_t name;                                          \
     static void name##_init_(void) { mtx_init(&name.mtx, mtx_plain); } \
-    static lmmp_mutex_t name = {0, ONCE_FLAG_INIT, name##_init_}
+    static lmmp_mutex_t name = {.once = ONCE_FLAG_INIT, .init = name##_init_}
 
 static inline void lmmp_mutex_lock(lmmp_mutex_t* m) {
     call_once(&m->once, m->init);

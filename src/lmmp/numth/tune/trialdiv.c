@@ -263,9 +263,9 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
             .stable_points = scan.stable, .total_points = scan.measured, .grid_points = MAX_N,
         };
         lmmp_tune_print_result_text(&report);
-    } else {
-        recommend(options, prefix, scored, current_cost, scan.stable, scan.measured);
+        return EXIT_FAILURE;
     }
+    recommend(options, prefix, scored, current_cost, scan.stable, scan.measured);
     return EXIT_SUCCESS;
 }
 

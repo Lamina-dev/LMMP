@@ -263,18 +263,23 @@ static bool measure_column(const perm_group* g,
         if (mid <= lo || mid >= hi) mid = lo + (hi - lo) / 2;
         if (!measure_at(g, n, mid, options, progress, col, NULL)) return false;
     }
-    if (pava_crossing(col, &lo, &hi, &cross)) {
-        col->has_crossing = true;
-        col->crossing = cross;
+    bool has_crossing = pava_crossing(col, &lo, &hi, &cross);
+    if (has_crossing) {
         for (unsigned j = 0; j < ARRAY_SIZE(eval_scales); ++j) {
             const double scaled = cross * eval_scales[j] * (1.0 + point_jitter(n, j, options->seed));
             const uint r = clamp_r(r_cap, scaled);
             if (!has_nearby_stable(col, r) && !measure_at(g, n, r, options, progress, col, NULL)) return false;
         }
-        if (pava_crossing(col, &lo, &hi, &cross)) col->crossing = cross;
+        has_crossing = pava_crossing(col, &lo, &hi, &cross);
     }
-    lmmp_tune_verbosef(options, "crossing group=%s n=%u r_cap=%u resolved=%d r=%.2f points=%u stable=%u\n", g->group, n,
-                       r_cap, col->has_crossing ? 1 : 0, col->crossing, col->count, col->stable);
+    col->has_crossing = has_crossing;
+    char crossing[32] = "none";
+    if (has_crossing) {
+        col->crossing = cross;
+        snprintf(crossing, sizeof(crossing), "%.2f", cross);
+    }
+    lmmp_tune_verbosef(options, "crossing group=%s n=%u r_cap=%u resolved=%d r=%s points=%u stable=%u\n", g->group, n,
+                        r_cap, has_crossing ? 1 : 0, crossing, col->count, col->stable);
     return true;
 }
 
@@ -322,7 +327,7 @@ static void fit_relative_line(const perm_group* g, const perm_column* cols, grou
 
 static void add_int_candidate(double* arr, unsigned* count, double value) {
     const double rounded = floor(value + 0.5);
-    if (rounded < 0.0 || *count >= MAX_CAND) return;
+    if (!(rounded >= 0.0 && rounded < 0x1p64) || *count >= MAX_CAND) return;
     unsigned pos = 0;
     while (pos < *count && arr[pos] < rounded) ++pos;
     if (pos < *count && arr[pos] == rounded) return;
@@ -595,7 +600,7 @@ static void cleanup_tuning(void* opaque) {
     lmmp_tune_PERMUTATION_UINT_B_THRESHOLD = st->saved_ib;
 }
 
-static void report_all_groups(const tune_state* st, const group_outcome* outcomes) {
+static bool report_all_groups(const tune_state* st, const group_outcome* outcomes) {
     char lines[6][160];
     const char* details[6];
     unsigned d = 0;
@@ -640,6 +645,7 @@ static void report_all_groups(const tune_state* st, const group_outcome* outcome
                                        .total_points = total_sum,
                                        .quality_scope = "all groups"};
     lmmp_tune_print_result_text(&res);
+    return all_ok;
 }
 
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* context) {
@@ -663,11 +669,11 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     }
     lmmp_tune_progress_sync_total(progress);
     lmmp_tune_progress_finish(progress);
-    if (st->group_count == 1)
+    if (st->group_count == 1) {
         lmmp_tune_print_result_pair(&outcomes[0].pair);
-    else
-        report_all_groups(st, outcomes);
-    return EXIT_SUCCESS;
+        return outcomes[0].pair.available ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    return report_all_groups(st, outcomes) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 int main(int argc, char** argv) {

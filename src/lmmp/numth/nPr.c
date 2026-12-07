@@ -216,6 +216,7 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
 
 mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r) {
     lmmp_param_assert(n >= r);
+    lmmp_param_assert(n > MP_USHORT_MAX);
     lmmp_param_assert(n <= NPR_INT_LIMIT);
     if (r <= 10) {
         dst[0] = 1;
