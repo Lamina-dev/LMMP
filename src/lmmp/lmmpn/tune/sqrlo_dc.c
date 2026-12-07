@@ -122,7 +122,6 @@ static int prepare_tuning(void* opaque) {
         .candidate_max = CANDIDATE_MAX,
         .candidate_step = 1,
         .current = (int)lmmp_tune_SQRLO_DC_THRESHOLD,
-        .point_count = POINT_COUNT,
         .measure_point = measure_point,
     };
     return EXIT_SUCCESS;
@@ -202,6 +201,7 @@ int main(int argc, char** argv) {
         .candidates = "1024..6144 step 1",
         .inputs = "balanced n=1024..6144 step 32",
         .total_points = POINT_COUNT,
+        .adaptive = true,
     };
     static const char* const extra_info[] = {
         "forced_root_equivalence=all; dc and FFT subproblems use independent thresholds",

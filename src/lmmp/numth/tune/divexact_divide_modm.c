@@ -31,9 +31,12 @@
 #include "tune/runner.h"
 
 /*
-  每点调用完整的 lmmp_divexact_divide_。阈值只在这一层读取。
-  全乘绑定 T=qn+1，梅森乘法绑定 T=qn。两路都与构造被除数时用的商对拍。
-  每点除以该点最快耗时后再等权计分，避免大商长压过交叉区的测点。
+Tune target: DIVEXACT_DIVIDE_MODM_THRESHOLD。
+Dispatch: 每点调用完整的 lmmp_divexact_divide_。
+Forced paths: 全乘绑定 T=qn+1，梅森乘法绑定 T=qn。
+Equivalence: 阈值只在测量的这一层读取。
+Scoring: 每点除以该点最快耗时后再等权计分。
+Oracle: 两路都与构造被除数时使用的商对拍。
 */
 enum {
     MIN_QN = 64, CANDIDATE_MAX = 4096, STEP_QN = 32, MAX_QN = 8192,

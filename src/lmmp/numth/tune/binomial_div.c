@@ -315,7 +315,7 @@ static void configure_options(lmmp_tune_options* options, void* context) {
     options->max_retry = 2;
 }
 
-static void prepare_metadata(void* opaque) {
+static int prepare_metadata(void* opaque) {
     tune_state* state = opaque;
     state->parameters[0] = (lmmp_tune_param_value){.name = "BINOMIAL_DIV_K_THRESHOLD",
                                                    .default_value = (double)BINOMIAL_DIV_K_THRESHOLD,
@@ -324,6 +324,7 @@ static void prepare_metadata(void* opaque) {
                                                    .default_value = (double)BINOMIAL_RN_BASECASE_THRESHOLD,
                                                    .current_value = (double)state->current.rn_threshold,
                                                    .fixed = true};
+    return EXIT_SUCCESS;
 }
 
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* context) {

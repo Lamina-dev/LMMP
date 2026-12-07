@@ -115,7 +115,6 @@ static int prepare_tuning(void* opaque) {
         .candidate_max = CANDIDATE_MAX,
         .candidate_step = 1,
         .current = (int)lmmp_tune_SQR_TOOM22_THRESHOLD,
-        .point_count = POINT_COUNT,
         .measure_point = measure_point,
     };
     return EXIT_SUCCESS;
@@ -183,6 +182,7 @@ int main(int argc, char** argv) {
         .candidates = "4..52 step 1",
         .inputs = "balanced n=4..48 step 1",
         .total_points = POINT_COUNT,
+        .adaptive = true,
     };
     static const char* const extra_info[] = {
         "forced_root_equivalence=root comparison only; candidate-specific recursive timings are unverified",

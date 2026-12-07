@@ -171,48 +171,6 @@ static inline double combin_loss(combin_tune_times times, bool low) {
     return (low ? times.low_us : times.high_us) / fmin(times.low_us, times.high_us) - 1.0;
 }
 
-static inline void combin_start(const char* program, const lmmp_tune_options* options) {
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    puts("# binding_mode=runtime-branch, prime_table=warm, unstable_points=excluded");
-    printf("# program=%s samples=%u min_ms=%.3f mad_limit=%.4f max_retry=%u\n", program, options->samples,
-           options->min_ms, options->mad_limit, options->max_retry);
-    lmmp_tune_print_env_comment();
-    puts("group,n,r,rn,low_us,high_us,ratio,low_mad,high_mad,retries,stable");
-}
-
-static inline bool combin_recommend(const char* parameter,
-                                    const double* scores,
-                                    unsigned first,
-                                    unsigned last,
-                                    unsigned current,
-                                    unsigned count) {
-    if (count == 0) {
-        fprintf(stderr, "%s: no stable points\n", parameter);
-        return false;
-    }
-    unsigned best = current;
-    for (unsigned candidate = first; candidate <= last; ++candidate) {
-        printf("# score %s candidate=%u loss_pct=%.6f\n", parameter, candidate, 100 * scores[candidate] / count);
-        if (scores[candidate] < scores[best])
-            best = candidate;
-    }
-    unsigned flat_low = best, flat_high = best;
-    const double limit = scores[best] + 0.001 * count;
-    while (flat_low > first && scores[flat_low - 1] <= limit)
-        --flat_low;
-    while (flat_high < last && scores[flat_high + 1] <= limit)
-        ++flat_high;
-    printf("# %s stable=%u best_loss_pct=%.6f current_loss_pct=%.6f flat_plus_0.1pp=%u..%u\n", parameter, count,
-           100 * scores[best] / count, 100 * scores[current] / count, flat_low, flat_high);
-    if (best == first || best == last) {
-        printf("# %s minimum_reaches_candidate_boundary=%u\n", parameter, best);
-        return false;
-    }
-    printf("recommended %s = %u\n", parameter, best);
-    return true;
-}
-
 static inline binomial_tune_options binomial_current(void) {
     return (binomial_tune_options){lmmp_tune_BINOMIAL_RN_BASECASE_THRESHOLD, lmmp_tune_BINOMIAL_DIV_K_THRESHOLD};
 }

@@ -29,9 +29,18 @@
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/common.h"
+#include "tune/runner.h"
 #include "tune/kernels.h"
 #include "tune/params.h"
+
+/*
+Tune target: CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT。
+Dispatch: 立方根入口按输入长和根长选择分治路径或牛顿路径。
+Forced paths: 用完整立方根入口分别强制两路，并用分支计数确认。
+Equivalence: 对照路径使用相同输入。
+Scoring: 在同一组稳定点按相对较快路径的损失联合计分。
+Oracle: 验证取整契约与两路结果。
+*/
 
 /* CBRT_INVNEWTON_EXP_SCALE（下称 A0）与 CBRT_INVNEWTON_MIN_ROOT（下称 C）是 lmmp_cbrt_ 根分派的
    double 阈值：!dstr 且 na/A0 + ln(C) <= ln(ns) 时走牛顿逆立方根（high），否则走 knorm +
@@ -80,6 +89,8 @@ static const mp_size_t ns_levels[NS_LEVELS] = {1500,  1784,  2121,  2523,  3000,
 typedef struct {
     double a0[CAND_MAX], c[CAND_MAX];
     unsigned a0_count, c_count;
+    char candidate_description[2 * CAND_MAX * 24 + 64];
+    char input_description[112];
     mp_size_t max_ns;
 } cli_context;
 
@@ -211,43 +222,6 @@ static mp_limb_t point_jitter(mp_limb_t seed, int col, int level) {
     return x ^ (x >> 31);
 }
 
-static void print_grid(const char* prefix) {
-    printf("%sgrid_na_columns=%d: ", prefix, NA_COUNT);
-    for (int i = 0; i < NA_COUNT; ++i)
-        printf(i == 0 ? "%llu" : ",%llu", (unsigned long long)na_values[i]);
-    putchar('\n');
-    printf("%sgrid_ns_levels=%d (integer values of 1500*2^(k/4), ratio 2^(1/4)=%.6f): ", prefix, NS_LEVELS,
-           pow(2.0, 0.25));
-    for (int k = 0; k < NS_LEVELS; ++k)
-        printf(k == 0 ? "%llu" : ",%llu", (unsigned long long)ns_levels[k]);
-    putchar('\n');
-    printf("%sgrid_ns_jitter: ns of a grid point = level + jitter(seed, column, level), |jitter| <= level/%d\n",
-           prefix, JITTER_DIV);
-    printf("%sgrid_rows: column a takes the levels from one step below min_C*exp(a/max_A0) to one step above "
-           "max_C*exp(a/min_A0) over the candidates, capped at max_ns\n",
-           prefix);
-}
-
-static void print_info(const cli_context* cli) {
-    printf("program=tune_numth_cbrt_dispatch\n");
-    printf("parameters=CBRT_INVNEWTON_EXP_SCALE,CBRT_INVNEWTON_MIN_ROOT (double; newton iff !dstr && na/A0 + "
-           "ln(C) <= ln(ns))\n");
-    printf("consumer=lmmp_cbrt_ root dispatch (dstr==NULL): lmmp_cbrt_newton_ vs knorm + lmmp_cbrt_divide_\n");
-    printf("binding_mode=runtime-branch\n");
-    printf("default_exp_scale=%.10g default_min_root=%.10g\n", CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT);
-    printf("current_exp_scale=%.10g current_min_root=%.10g\n", lmmp_tune_CBRT_INVNEWTON_EXP_SCALE,
-           lmmp_tune_CBRT_INVNEWTON_MIN_ROOT);
-    lmmp_tune_print_double_candidates("CBRT_INVNEWTON_EXP_SCALE", cli->a0, cli->a0_count);
-    lmmp_tune_print_double_candidates("CBRT_INVNEWTON_MIN_ROOT", cli->c, cli->c_count);
-    print_grid("");
-    printf("max_ns=%llu\n", (unsigned long long)cli->max_ns);
-    printf("arms=both forced through the full lmmp_cbrt_ entry (always newton: A0 huge and C tiny; always divide: C "
-           "huge), path verified via lmmp_tune_cbrt_newton_hits\n");
-    printf("scoring=mean over grid points of (time of the arm selected by na/A0 + ln(C) <= ln(ns)) / (faster arm) - "
-           "1; 2D argmin; flat band = within +0.01 of the best\n");
-    lmmp_tune_print_env();
-}
-
 /* 逐列保序回归（比值随 ns 不增）后插值的实测交叉点：返回 1 表示网格内存在交叉，*cross 为插值的 ns；
    0 表示 newton 在全部行更快（交叉在网格下方）；-1 表示网格内无交叉（含该列无行） */
 static int column_crossing(const mp_size_t* ns, const double* ratio, int count, double* cross) {
@@ -334,297 +308,346 @@ static double pair_cross_rms(const mp_size_t* cross_na, const double* cross_ln_n
     return sqrt(sum / cross_count);
 }
 
-int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    cli_context cli = {.max_ns = DEFAULT_MAX_NS};
-    if (!lmmp_tune_parse_ex(argc, argv, &options, parse_option, &cli))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage("tune_numth_cbrt_dispatch");
-        puts("  --exp-scale LIST  CBRT_INVNEWTON_EXP_SCALE candidates, comma separated positive numbers");
-        puts("  --min-root LIST   CBRT_INVNEWTON_MIN_ROOT candidates, comma separated positive numbers");
-        printf("  --max-ns NS       cap on the actual (jittered) ns of grid rows, default %d, at most %d\n",
-               DEFAULT_MAX_NS, MAX_NS);
-        return EXIT_SUCCESS;
-    }
+typedef struct {
+    cli_context cli;
+    mp_ptr storage;
+    buffers b;
+    double scores[CAND_MAX * CAND_MAX];
+    unsigned long counts[CAND_MAX * CAND_MAX];
+    point points[NA_COUNT * NS_LEVELS];
+    double column_ratio[NA_COUNT][NS_LEVELS]; /* 逐列各档位 newton/divide；0 表示该档未测 */
+    mp_size_t column_ns[NA_COUNT][NS_LEVELS]; /* 各档位实际测量的 ns（含抖动） */
+    double ln_c[CAND_MAX];
+    unsigned point_count, stable_points, unstable_points;
+    double saved_scale, saved_root;
+    bool thresholds_saved;
+} tune_state;
 
+static int prepare_metadata(void* opaque) {
+    tune_state* state = opaque;
+    cli_context* cli = &state->cli;
     /* 候选表：命令行给定或表定等差，升序并入现值 */
-    if (cli.a0_count == 0)
-        for (int a0 = A0_MIN; a0 <= A0_MAX; a0 += A0_STEP) cli.a0[cli.a0_count++] = a0;
-    if (cli.c_count == 0)
-        for (int c = C_MIN; c <= C_MAX; c += C_STEP) cli.c[cli.c_count++] = c;
-    if (!lmmp_tune_add_double(cli.a0, &cli.a0_count, CAND_MAX, lmmp_tune_CBRT_INVNEWTON_EXP_SCALE) ||
-        !lmmp_tune_add_double(cli.c, &cli.c_count, CAND_MAX, lmmp_tune_CBRT_INVNEWTON_MIN_ROOT)) {
+    if (cli->a0_count == 0)
+        for (int a0 = A0_MIN; a0 <= A0_MAX; a0 += A0_STEP) cli->a0[cli->a0_count++] = a0;
+    if (cli->c_count == 0)
+        for (int c = C_MIN; c <= C_MAX; c += C_STEP) cli->c[cli->c_count++] = c;
+    if (!lmmp_tune_add_double(cli->a0, &cli->a0_count, CAND_MAX, lmmp_tune_CBRT_INVNEWTON_EXP_SCALE) ||
+        !lmmp_tune_add_double(cli->c, &cli->c_count, CAND_MAX, lmmp_tune_CBRT_INVNEWTON_MIN_ROOT)) {
         fprintf(stderr, "candidate list full while merging the current value\n");
         return EXIT_FAILURE;
     }
-    for (unsigned x = 0; x < cli.a0_count; ++x)
-        for (unsigned y = 0; y < cli.c_count; ++y)
-            if (!contract_safe(cli.a0[x], cli.c[y])) {
+    for (unsigned x = 0; x < cli->a0_count; ++x)
+        for (unsigned y = 0; y < cli->c_count; ++y)
+            if (!contract_safe(cli->a0[x], cli->c[y])) {
                 fprintf(stderr, "candidate (%.10g,%.10g) violates the newton contract: C*exp(na/A0) < na+4\n",
-                        cli.a0[x], cli.c[y]);
+                        cli->a0[x], cli->c[y]);
                 return EXIT_FAILURE;
             }
-
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    setvbuf(stdout, NULL, _IOLBF, 4096);
-    if (options.action == LMMP_TUNE_INFO) {
-        print_info(&cli);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
+    char* text = cli->candidate_description;
+    size_t available = sizeof(cli->candidate_description);
+    const double* const lists[] = {cli->a0, cli->c};
+    const unsigned counts[] = {cli->a0_count, cli->c_count};
+    const char* const names[] = {"exp-scale", "min-root"};
+    for (unsigned axis = 0; axis < ARRAY_SIZE(lists); ++axis) {
+        int written = snprintf(text, available, "%s%s=", axis != 0 ? " " : "", names[axis]);
+        if (written < 0 || (size_t)written >= available)
+            return EXIT_FAILURE;
+        text += written;
+        available -= (size_t)written;
+        for (unsigned i = 0; i < counts[axis]; ++i) {
+            written = snprintf(text, available, "%s%.10g", i != 0 ? "," : "", lists[axis][i]);
+            if (written < 0 || (size_t)written >= available)
+                return EXIT_FAILURE;
+            text += written;
+            available -= (size_t)written;
+        }
     }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current_double("CBRT_INVNEWTON_EXP_SCALE", CBRT_INVNEWTON_EXP_SCALE,
-                                       lmmp_tune_CBRT_INVNEWTON_EXP_SCALE);
-        lmmp_tune_print_current_double("CBRT_INVNEWTON_MIN_ROOT", CBRT_INVNEWTON_MIN_ROOT,
-                                       lmmp_tune_CBRT_INVNEWTON_MIN_ROOT);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
+    snprintf(cli->input_description, sizeof(cli->input_description),
+             "%d na columns and %d geometric ns levels, jittered ns <= %llu",
+             NA_COUNT, NS_LEVELS, (unsigned long long)cli->max_ns);
+    return EXIT_SUCCESS;
+}
 
-    /* 工作区：numa + 两个结果 + oracle */
-    const mp_size_t l_oracle = 3 * MAX_ROOT + MAX_NA + 8;
-    mp_ptr storage =
-        alloc_limbs(MAX_NA + 2 * (MAX_ROOT + 2) + (2 * MAX_ROOT + 4) + 2 * (3 * MAX_ROOT + 8) + 3 * l_oracle);
-    if (storage == NULL) {
-        fprintf(stderr, "cannot allocate tune buffers\n");
-        lmmp_global_deinit();
-        return EXIT_FAILURE;
-    }
-    buffers b;
-    b.numa = storage;
-    b.dst_low = storage + MAX_NA;
-    b.dst_high = b.dst_low + MAX_ROOT + 2;
-    b.sq = b.dst_high + MAX_ROOT + 2;
-    b.cb = b.sq + 2 * MAX_ROOT + 4;
-    b.t = b.cb + 3 * MAX_ROOT + 8;
-    b.big = b.t + 3 * MAX_ROOT + 8;
-    b.sa = b.big + l_oracle;
-    b.sb = b.sa + l_oracle;
-
-    static double scores[CAND_MAX * CAND_MAX];
-    static unsigned long counts[CAND_MAX * CAND_MAX];
-    static point points[NA_COUNT * NS_LEVELS];
-    unsigned point_count = 0, stable_points = 0, unstable_points = 0;
-    double column_ratio[NA_COUNT][NS_LEVELS] = {{0}};  /* 逐列各档位 newton/divide；0 表示该档未测 */
-    mp_size_t column_ns[NA_COUNT][NS_LEVELS] = {{0}};  /* 各档位实际测量的 ns（含抖动） */
-    mp_size_t cross_na[NA_COUNT];
-    double cross_ln_ns[NA_COUNT];
-    int cross_count = 0;
-    double ln_c[CAND_MAX];
-    for (unsigned y = 0; y < cli.c_count; ++y) ln_c[y] = log(cli.c[y]);
+static int measure_point(buffers* b, const lmmp_tune_options* options, int col, int level,
+                         mp_size_t na, mp_size_t nf, mp_size_t ns, mp_size_t nR,
+                         double* low_us, double* high_us, bool* stable) {
     const double saved_scale = lmmp_tune_CBRT_INVNEWTON_EXP_SCALE;
     const double saved_root = lmmp_tune_CBRT_INVNEWTON_MIN_ROOT;
+    fill_random(b->numa, na, (mp_limb_t)(options->seed + 8 * nf + na));
+    if ((col + level) % 3 == 1)
+        b->numa[na - 1] >>= 2;
+    else if ((col + level) % 3 == 2)
+        b->numa[na - 1] >>= 32;
+    if (b->numa[na - 1] == 0)
+        b->numa[na - 1] = 1;
 
-    printf("# program=tune_numth_cbrt_dispatch\n");
-    printf("# parameters=CBRT_INVNEWTON_EXP_SCALE,CBRT_INVNEWTON_MIN_ROOT (double)\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default=(%.10g,%.10g) current=(%.10g,%.10g) seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT, saved_scale, saved_root, options.seed, options.samples,
-           options.min_ms, options.mad_limit);
-    printf("# low=divide arm high=newton arm, both forced through the full lmmp_cbrt_ entry\n");
-    lmmp_tune_print_double_candidates("CBRT_INVNEWTON_EXP_SCALE", cli.a0, cli.a0_count);
-    lmmp_tune_print_double_candidates("CBRT_INVNEWTON_MIN_ROOT", cli.c, cli.c_count);
-    print_grid("# ");
-    printf("# max_ns=%llu\n", (unsigned long long)cli.max_ns);
-    lmmp_tune_print_env_comment();
-    printf("# na nf ns divide_us divide_mad newton_us newton_mad ratio retries stable\n");
-
-    const double start = bench_clock();
-    int result = EXIT_SUCCESS;
-    for (int col = 0; col < NA_COUNT && result == EXIT_SUCCESS; ++col) {
-        const mp_size_t na = na_values[col];
-        /* 候选分界范围 [min_C*exp(na/max_A0), max_C*exp(na/min_A0)] 上下各放宽一档 */
-        int low_level = 0, high_level = NS_TOP_LEVEL;
-        while (low_level < NS_LEVELS &&
-               (double)ns_levels[low_level] < cli.c[0] * exp((double)na / cli.a0[cli.a0_count - 1]))
-            ++low_level;
-        while (high_level >= 0 && (double)ns_levels[high_level] > cli.c[cli.c_count - 1] * exp((double)na / cli.a0[0]))
-            --high_level;
-        const int from = low_level > 0 ? low_level - 1 : 0;
-        const int to = high_level < NS_TOP_LEVEL ? high_level + 1 : NS_TOP_LEVEL;
-        if (low_level >= NS_LEVELS) {
-            printf("# column na=%llu skipped: candidate boundaries above the ns ladder\n", (unsigned long long)na);
-            continue;
-        }
-        for (int level = from; level <= to && result == EXIT_SUCCESS; ++level) {
-            const mp_size_t level_ns = ns_levels[level];
-            const mp_size_t span = level_ns / JITTER_DIV;
-            const mp_size_t ns = level_ns + point_jitter(options.seed, col, level) % (2 * span + 1) - span;
-            const mp_size_t nf = ns - 1 - (na + 2) / 3, nl = na + 3 * nf, nR = (nl + 2) / 3 + 1;
-            if (ns > cli.max_ns || nf < 2 || 3 * nf < 2 * ((na + 2) / 3 * 3) + 3)
-                continue;  /* 实际 ns（含抖动）超出封顶，或 newton 契约之外：不能强制 newton */
-            fill_random(b.numa, na, (mp_limb_t)(options.seed + 8 * nf + na));
-            if ((col + level) % 3 == 1)
-                b.numa[na - 1] >>= 2;
-            else if ((col + level) % 3 == 2)
-                b.numa[na - 1] >>= 32;
-            if (b.numa[na - 1] == 0)
-                b.numa[na - 1] = 1;
-
-            /* 强制路径核对 + oracle：每路各经入口调一次，分支计数须与强制意图一致 */
-            lmmp_tune_cbrt_newton_hits = 0;
-            bind_divide(NULL);
-            lmmp_zero(b.dst_low, nR);
-            lmmp_cbrt_(b.dst_low, NULL, b.numa, na, nf);
-            const mp_limb_t divide_hits = lmmp_tune_cbrt_newton_hits;
-            lmmp_tune_cbrt_newton_hits = 0;
-            bind_newton(NULL);
-            lmmp_zero(b.dst_high, nR);
-            lmmp_cbrt_(b.dst_high, NULL, b.numa, na, nf);
-            const mp_limb_t newton_hits = lmmp_tune_cbrt_newton_hits;
-            const bool forced_ok = divide_hits == 0 && newton_hits == 1;
-            const bool oracle_ok = forced_ok && check_floor(&b, b.dst_low, nR, b.numa, na, nf) &&
-                                   check_rounded(&b, b.dst_high, b.dst_low, nR);
-            lmmp_tune_CBRT_INVNEWTON_EXP_SCALE = saved_scale;
-            lmmp_tune_CBRT_INVNEWTON_MIN_ROOT = saved_root;
-            if (!oracle_ok) {
-                fprintf(stderr, "cbrt dispatch mismatch at na=%llu nf=%llu: divide/newton hits %llu/%llu\n",
-                        (unsigned long long)na, (unsigned long long)nf, (unsigned long long)divide_hits,
-                        (unsigned long long)newton_hits);
-                result = EXIT_FAILURE;
-                break;
-            }
-
-            bench_context low_ctx = {
-                .dst = b.dst_low, .numa = b.numa, .na = na, .nf = nf, .nR = nR, .calls = 0};
-            bench_context high_ctx = {
-                .dst = b.dst_high, .numa = b.numa, .na = na, .nf = nf, .nR = nR, .calls = 0};
-            lmmp_tune_bench low_bench = {
-                .bind = bind_divide, .reset = reset_output, .call = call_entry, .context = &low_ctx};
-            lmmp_tune_bench high_bench = {
-                .bind = bind_newton, .reset = reset_output, .call = call_entry, .context = &high_ctx};
-            double low_us, low_mad, high_us, high_mad;
-            unsigned retries;
-            bool stable;
-            lmmp_tune_cbrt_newton_hits = 0;
-            if (!lmmp_tune_measure_pair(&low_bench, &high_bench, &options, &low_us, &low_mad, &high_us, &high_mad,
-                                        &retries, &stable)) {
-                fprintf(stderr, "measurement failed at na=%llu nf=%llu\n", (unsigned long long)na,
-                        (unsigned long long)nf);
-                result = EXIT_FAILURE;
-                break;
-            }
-            /* 计时期间：high 路每次调用计数增 1，low 路每次调用不增 */
-            const bool path_ok = lmmp_tune_cbrt_newton_hits == high_ctx.calls;
-            lmmp_tune_CBRT_INVNEWTON_EXP_SCALE = saved_scale;
-            lmmp_tune_CBRT_INVNEWTON_MIN_ROOT = saved_root;
-            if (!path_ok) {
-                fprintf(stderr, "timed path mismatch at na=%llu nf=%llu: newton hits %llu, high calls %llu\n",
-                        (unsigned long long)na, (unsigned long long)nf,
-                        (unsigned long long)lmmp_tune_cbrt_newton_hits, (unsigned long long)high_ctx.calls);
-                result = EXIT_FAILURE;
-                break;
-            }
-
-            printf("%llu %llu %llu %.6f %.6f %.6f %.6f %.6f %u %u\n", (unsigned long long)na, (unsigned long long)nf,
-                   (unsigned long long)ns, low_us, low_mad, high_us, high_mad, high_us / low_us, retries, stable);
-            if (!stable) {
-                /* 不稳定点的读数不可靠（瞬态噪声下可偏离三成以上），不入交叉点与评分 */
-                ++unstable_points;
-                continue;
-            }
-            ++stable_points;
-            column_ratio[col][level] = high_us / low_us;
-            column_ns[col][level] = ns;
-
-            /* 部署评分：候选按分派式选路，累加相对较快路径的相对超出 */
-            const double faster = low_us < high_us ? low_us : high_us;
-            const double excess_low = low_us / faster - 1.0, excess_high = high_us / faster - 1.0;
-            points[point_count] = (point){na, ns, low_us, high_us, log((double)ns)};
-            for (unsigned x = 0; x < cli.a0_count; ++x) {
-                for (unsigned y = 0; y < cli.c_count; ++y) {
-                    const double excess =
-                        (double)na / cli.a0[x] + ln_c[y] <= points[point_count].ln_ns ? excess_high : excess_low;
-                    scores[x * cli.c_count + y] += excess;
-                    ++counts[x * cli.c_count + y];
-                }
-            }
-            ++point_count;
-        }
-    }
-
-    if (result == EXIT_SUCCESS) {
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            if (unstable_points > 0)
-                printf("# note: %u unstable point(s) excluded from scoring\n", unstable_points);
-            /* 逐列实测交叉点：比值随 ns 保序回归后在 ln(ns) 上线性插值过 1 的位置 */
-            for (int col = 0; col < NA_COUNT; ++col) {
-                mp_size_t ns_list[NS_LEVELS];
-                double ratio_list[NS_LEVELS];
-                int count = 0;
-                for (int level = 0; level < NS_LEVELS; ++level) {
-                    if (column_ratio[col][level] == 0.0)
-                        continue;
-                    ns_list[count] = column_ns[col][level];
-                    ratio_list[count] = column_ratio[col][level];
-                    ++count;
-                }
-                double cross = 0.0;
-                const int kind = column_crossing(ns_list, ratio_list, count, &cross);
-                if (kind == 1) {
-                    printf("# crossover na=%llu ns_cross=%.0f rows=%d ns=%llu..%llu\n",
-                           (unsigned long long)na_values[col], cross, count, (unsigned long long)ns_list[0],
-                           (unsigned long long)ns_list[count - 1]);
-                    cross_na[cross_count] = na_values[col];
-                    cross_ln_ns[cross_count] = log(cross);
-                    ++cross_count;
-                } else if (kind == 0) {
-                    printf("# crossover na=%llu below-grid: newton faster on all %d rows, bottom_ratio=%.4f\n",
-                           (unsigned long long)na_values[col], count, ratio_list[0]);
-                } else if (count > 0) {
-                    printf("# crossover na=%llu none-within-grid: newton not faster on all %d rows, top_ratio=%.4f\n",
-                           (unsigned long long)na_values[col], count, ratio_list[count - 1]);
-                } else {
-                    printf("# crossover na=%llu no rows\n", (unsigned long long)na_values[col]);
-                }
-            }
-            /* 最小二乘拟合 ln(ns_cross) = ln(C) + na/A0 */
-            double x[NA_COUNT], slope = 0.0, intercept = 0.0;
-            for (int i = 0; i < cross_count; ++i)
-                x[i] = (double)cross_na[i];
-            const bool fitted = lsq_line(x, cross_ln_ns, cross_count, &slope, &intercept);
-            const double lsq_a0 = fitted ? 1.0 / slope : NAN, lsq_c = fitted ? exp(intercept) : NAN;
-            if (fitted)
-                printf("# lsq_fit ln(ns_cross) = ln(C) + na/A0 over %d columns: CBRT_INVNEWTON_EXP_SCALE=%.10g "
-                       "CBRT_INVNEWTON_MIN_ROOT=%.10g ln_ns_rms=%.4f\n",
-                       cross_count, lsq_a0, lsq_c, pair_cross_rms(cross_na, cross_ln_ns, cross_count, lsq_a0, lsq_c));
-            else
-                printf("# lsq_fit withheld: only %d column(s) with a crossing inside the grid\n", cross_count);
-
-            /* 对照：现值、拟合、部署评分 argmin */
-            const lmmp_tune_pair_pick best = lmmp_tune_pair_argmin(scores, counts, cli.a0_count, cli.c_count);
-            printf("# compare (mean_excess over %u grid points, ln_ns_rms over %d measured crossings):\n",
-                   point_count, cross_count);
-            printf("# compare current   a0=%.10g c=%.10g mean_excess=%.6f ln_ns_rms=%.4f\n", saved_scale, saved_root,
-                   pair_excess_of(points, point_count, saved_scale, saved_root),
-                   pair_cross_rms(cross_na, cross_ln_ns, cross_count, saved_scale, saved_root));
-            if (fitted)
-                printf("# compare lsq_fit   a0=%.10g c=%.10g mean_excess=%.6f ln_ns_rms=%.4f\n", lsq_a0, lsq_c,
-                       pair_excess_of(points, point_count, lsq_a0, lsq_c),
-                       pair_cross_rms(cross_na, cross_ln_ns, cross_count, lsq_a0, lsq_c));
-            if (!isnan(best.excess))
-                printf("# compare argmin    a0=%.10g c=%.10g mean_excess=%.6f ln_ns_rms=%.4f\n", cli.a0[best.x],
-                       cli.c[best.y], best.excess,
-                       pair_cross_rms(cross_na, cross_ln_ns, cross_count, cli.a0[best.x], cli.c[best.y]));
-            /* 推荐值落在候选表端点，是候选范围可能不足的特征症状 */
-            if (!isnan(best.excess) && (best.x == 0 || best.x + 1 == cli.a0_count))
-                printf("# note: argmin at the candidate edge of CBRT_INVNEWTON_EXP_SCALE (%.10g)\n", cli.a0[best.x]);
-            if (!isnan(best.excess) && (best.y == 0 || best.y + 1 == cli.c_count))
-                printf("# note: argmin at the candidate edge of CBRT_INVNEWTON_MIN_ROOT (%.10g)\n", cli.c[best.y]);
-            printf("# points=%u stable=%u unstable=%u elapsed_s=%.1f\n", point_count, stable_points, unstable_points,
-                   bench_clock() - start);
-            lmmp_tune_recommend_pair("CBRT_INVNEWTON_EXP_SCALE", "CBRT_INVNEWTON_MIN_ROOT", scores, counts, cli.a0,
-                                     cli.a0_count, cli.c, cli.c_count, saved_scale, saved_root);
-        }
-    }
+    /* 强制路径核对 + oracle：每路各经入口调一次，分支计数须与强制意图一致 */
+    lmmp_tune_cbrt_newton_hits = 0;
+    bind_divide(NULL);
+    lmmp_zero(b->dst_low, nR);
+    lmmp_cbrt_(b->dst_low, NULL, b->numa, na, nf);
+    const mp_limb_t divide_hits = lmmp_tune_cbrt_newton_hits;
+    lmmp_tune_cbrt_newton_hits = 0;
+    bind_newton(NULL);
+    lmmp_zero(b->dst_high, nR);
+    lmmp_cbrt_(b->dst_high, NULL, b->numa, na, nf);
+    const mp_limb_t newton_hits = lmmp_tune_cbrt_newton_hits;
+    const bool forced_ok = divide_hits == 0 && newton_hits == 1;
+    const bool oracle_ok = forced_ok && check_floor(b, b->dst_low, nR, b->numa, na, nf) &&
+                           check_rounded(b, b->dst_high, b->dst_low, nR);
     lmmp_tune_CBRT_INVNEWTON_EXP_SCALE = saved_scale;
     lmmp_tune_CBRT_INVNEWTON_MIN_ROOT = saved_root;
-    lmmp_free(storage);
-    lmmp_global_deinit();
-    return result;
+    if (!oracle_ok) {
+        fprintf(stderr, "cbrt dispatch mismatch at na=%llu nf=%llu: divide/newton hits %llu/%llu\n",
+                (unsigned long long)na, (unsigned long long)nf, (unsigned long long)divide_hits,
+                (unsigned long long)newton_hits);
+        return EXIT_FAILURE;
+    }
+
+    bench_context low_ctx = {
+        .dst = b->dst_low, .numa = b->numa, .na = na, .nf = nf, .nR = nR, .calls = 0};
+    bench_context high_ctx = {
+        .dst = b->dst_high, .numa = b->numa, .na = na, .nf = nf, .nR = nR, .calls = 0};
+    lmmp_tune_bench low_bench = {
+        .bind = bind_divide, .reset = reset_output, .call = call_entry, .context = &low_ctx};
+    lmmp_tune_bench high_bench = {
+        .bind = bind_newton, .reset = reset_output, .call = call_entry, .context = &high_ctx};
+    double low_mad, high_mad;
+    unsigned retries;
+    lmmp_tune_cbrt_newton_hits = 0;
+    if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, low_us, &low_mad, high_us, &high_mad,
+                                &retries, stable)) {
+        fprintf(stderr, "measurement failed at na=%llu nf=%llu\n", (unsigned long long)na,
+                (unsigned long long)nf);
+        return EXIT_FAILURE;
+    }
+    /* 计时期间：high 路每次调用计数增 1，low 路每次调用不增 */
+    const bool path_ok = lmmp_tune_cbrt_newton_hits == high_ctx.calls;
+    lmmp_tune_CBRT_INVNEWTON_EXP_SCALE = saved_scale;
+    lmmp_tune_CBRT_INVNEWTON_MIN_ROOT = saved_root;
+    if (!path_ok) {
+        fprintf(stderr, "timed path mismatch at na=%llu nf=%llu: newton hits %llu, high calls %llu\n",
+                (unsigned long long)na, (unsigned long long)nf,
+                (unsigned long long)lmmp_tune_cbrt_newton_hits, (unsigned long long)high_ctx.calls);
+        return EXIT_FAILURE;
+    }
+
+    lmmp_tune_verbosef(options, "%llu %llu %llu %.6f %.6f %.6f %.6f %.6f %u %u\n", (unsigned long long)na, (unsigned long long)nf,
+           (unsigned long long)ns, *low_us, low_mad, *high_us, high_mad, *high_us / *low_us, retries, *stable);
+    return EXIT_SUCCESS;
+}
+
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
+    const mp_size_t l_oracle = 3 * MAX_ROOT + MAX_NA + 8;
+    state->storage =
+        alloc_limbs(MAX_NA + 2 * (MAX_ROOT + 2) + (2 * MAX_ROOT + 4) + 2 * (3 * MAX_ROOT + 8) + 3 * l_oracle);
+    if (state->storage == NULL) {
+        fprintf(stderr, "cannot allocate tune buffers\n");
+        return EXIT_FAILURE;
+    }
+    buffers* b = &state->b;
+    b->numa = state->storage;
+    b->dst_low = state->storage + MAX_NA;
+    b->dst_high = b->dst_low + MAX_ROOT + 2;
+    b->sq = b->dst_high + MAX_ROOT + 2;
+    b->cb = b->sq + 2 * MAX_ROOT + 4;
+    b->t = b->cb + 3 * MAX_ROOT + 8;
+    b->big = b->t + 3 * MAX_ROOT + 8;
+    b->sa = b->big + l_oracle;
+    b->sb = b->sa + l_oracle;
+    for (unsigned y = 0; y < state->cli.c_count; ++y) state->ln_c[y] = log(state->cli.c[y]);
+    state->saved_scale = lmmp_tune_CBRT_INVNEWTON_EXP_SCALE;
+    state->saved_root = lmmp_tune_CBRT_INVNEWTON_MIN_ROOT;
+    state->thresholds_saved = true;
+    return EXIT_SUCCESS;
+}
+
+static void cleanup_tuning(void* opaque) {
+    tune_state* state = opaque;
+    if (state->thresholds_saved) {
+        lmmp_tune_CBRT_INVNEWTON_EXP_SCALE = state->saved_scale;
+        lmmp_tune_CBRT_INVNEWTON_MIN_ROOT = state->saved_root;
+    }
+    if (state->storage != NULL) lmmp_free(state->storage);
+}
+
+static int collect_crossings(const lmmp_tune_options* options, const tune_state* state,
+                             mp_size_t* cross_na, double* cross_ln_ns) {
+    int cross_count = 0;
+    for (int col = 0; col < NA_COUNT; ++col) {
+        mp_size_t ns_list[NS_LEVELS];
+        double ratio_list[NS_LEVELS];
+        int count = 0;
+        for (int level = 0; level < NS_LEVELS; ++level) {
+            if (state->column_ratio[col][level] == 0.0) continue;
+            ns_list[count] = state->column_ns[col][level];
+            ratio_list[count] = state->column_ratio[col][level];
+            ++count;
+        }
+        double cross = 0.0;
+        const int kind = column_crossing(ns_list, ratio_list, count, &cross);
+        if (kind == 1) {
+            lmmp_tune_verbosef(options, "# crossover na=%llu ns_cross=%.0f rows=%d ns=%llu..%llu\n",
+                               (unsigned long long)na_values[col], cross, count, (unsigned long long)ns_list[0],
+                               (unsigned long long)ns_list[count - 1]);
+            cross_na[cross_count] = na_values[col];
+            cross_ln_ns[cross_count] = log(cross);
+            ++cross_count;
+        } else if (kind == 0) {
+            lmmp_tune_verbosef(options, "# crossover na=%llu below-grid: newton faster on all %d rows, bottom_ratio=%.4f\n",
+                               (unsigned long long)na_values[col], count, ratio_list[0]);
+        } else if (count > 0) {
+            lmmp_tune_verbosef(options, "# crossover na=%llu none-within-grid: newton not faster on all %d rows, top_ratio=%.4f\n",
+                               (unsigned long long)na_values[col], count, ratio_list[count - 1]);
+        } else {
+            lmmp_tune_verbosef(options, "# crossover na=%llu no rows\n", (unsigned long long)na_values[col]);
+        }
+    }
+    return cross_count;
+}
+
+static void log_fit(const lmmp_tune_options* options, const tune_state* state) {
+    if (options->verbose == NULL) return;
+    const cli_context* cli = &state->cli;
+    for (unsigned x = 0; x < cli->a0_count; ++x)
+        for (unsigned y = 0; y < cli->c_count; ++y) {
+            const unsigned index = x * cli->c_count + y;
+            if (state->counts[index] != 0)
+                lmmp_tune_verbosef(options, "candidate exp_scale=%.10g min_root=%.10g mean_loss=%.8f points=%lu\n",
+                                   cli->a0[x], cli->c[y], state->scores[index] / (double)state->counts[index],
+                                   state->counts[index]);
+        }
+    mp_size_t cross_na[NA_COUNT];
+    double cross_ln_ns[NA_COUNT];
+    const int cross_count = collect_crossings(options, state, cross_na, cross_ln_ns);
+    double x[NA_COUNT], slope = 0.0, intercept = 0.0;
+    for (int i = 0; i < cross_count; ++i) x[i] = (double)cross_na[i];
+    const bool fitted = lsq_line(x, cross_ln_ns, cross_count, &slope, &intercept);
+    const double lsq_a0 = fitted ? 1.0 / slope : NAN, lsq_c = fitted ? exp(intercept) : NAN;
+    if (fitted)
+        lmmp_tune_verbosef(options, "# lsq_fit ln(ns_cross) = ln(C) + na/A0 over %d columns: CBRT_INVNEWTON_EXP_SCALE=%.10g "
+                           "CBRT_INVNEWTON_MIN_ROOT=%.10g ln_ns_rms=%.4f\n",
+                           cross_count, lsq_a0, lsq_c, pair_cross_rms(cross_na, cross_ln_ns, cross_count, lsq_a0, lsq_c));
+    else
+        lmmp_tune_verbosef(options, "# lsq_fit withheld: only %d column(s) with a crossing inside the grid\n", cross_count);
+
+    const lmmp_tune_pair_pick best = lmmp_tune_pair_argmin(state->scores, state->counts, cli->a0_count, cli->c_count);
+    lmmp_tune_verbosef(options, "# compare (mean_excess over %u grid points, ln_ns_rms over %d measured crossings):\n",
+                       state->point_count, cross_count);
+    lmmp_tune_verbosef(options, "# compare current   a0=%.10g c=%.10g mean_excess=%.6f ln_ns_rms=%.4f\n",
+                       state->saved_scale, state->saved_root,
+                       pair_excess_of(state->points, state->point_count, state->saved_scale, state->saved_root),
+                       pair_cross_rms(cross_na, cross_ln_ns, cross_count, state->saved_scale, state->saved_root));
+    if (fitted)
+        lmmp_tune_verbosef(options, "# compare lsq_fit   a0=%.10g c=%.10g mean_excess=%.6f ln_ns_rms=%.4f\n", lsq_a0, lsq_c,
+                           pair_excess_of(state->points, state->point_count, lsq_a0, lsq_c),
+                           pair_cross_rms(cross_na, cross_ln_ns, cross_count, lsq_a0, lsq_c));
+    if (!isnan(best.excess)) {
+        lmmp_tune_verbosef(options, "# compare argmin    a0=%.10g c=%.10g mean_excess=%.6f ln_ns_rms=%.4f\n",
+                           cli->a0[best.x], cli->c[best.y], best.excess,
+                           pair_cross_rms(cross_na, cross_ln_ns, cross_count, cli->a0[best.x], cli->c[best.y]));
+        if (best.x == 0 || best.x + 1 == cli->a0_count)
+            lmmp_tune_verbosef(options, "# note: argmin at the candidate edge of CBRT_INVNEWTON_EXP_SCALE (%.10g)\n",
+                               cli->a0[best.x]);
+        if (best.y == 0 || best.y + 1 == cli->c_count)
+            lmmp_tune_verbosef(options, "# note: argmin at the candidate edge of CBRT_INVNEWTON_MIN_ROOT (%.10g)\n",
+                               cli->c[best.y]);
+    }
+}
+
+static void score_point(tune_state* state, int col, int level, mp_size_t na, mp_size_t ns,
+                        double low_us, double high_us) {
+    const cli_context* cli = &state->cli;
+    state->column_ratio[col][level] = high_us / low_us;
+    state->column_ns[col][level] = ns;
+    const double faster = low_us < high_us ? low_us : high_us;
+    const double excess_low = low_us / faster - 1.0, excess_high = high_us / faster - 1.0;
+    const double ln_ns = log((double)ns);
+    state->points[state->point_count++] = (point){na, ns, low_us, high_us, ln_ns};
+    for (unsigned x = 0; x < cli->a0_count; ++x)
+        for (unsigned y = 0; y < cli->c_count; ++y) {
+            const double excess = (double)na / cli->a0[x] + state->ln_c[y] <= ln_ns ? excess_high : excess_low;
+            state->scores[x * cli->c_count + y] += excess;
+            ++state->counts[x * cli->c_count + y];
+        }
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    tune_state* state = opaque;
+    const cli_context* cli = &state->cli;
+    lmmp_tune_verbosef(options, "# low=divide arm high=newton arm, both forced through the full lmmp_cbrt_ entry\n");
+    lmmp_tune_verbosef(options, "# max_ns=%llu\n", (unsigned long long)cli->max_ns);
+    lmmp_tune_verbosef(options, "# na nf ns divide_us divide_mad newton_us newton_mad ratio retries stable\n");
+
+    for (int col = 0; col < NA_COUNT; ++col) {
+        const mp_size_t na = na_values[col];
+        int low_level = 0, high_level = NS_TOP_LEVEL;
+        while (low_level < NS_LEVELS &&
+               (double)ns_levels[low_level] < cli->c[0] * exp((double)na / cli->a0[cli->a0_count - 1]))
+            ++low_level;
+        while (high_level >= 0 && (double)ns_levels[high_level] > cli->c[cli->c_count - 1] * exp((double)na / cli->a0[0]))
+            --high_level;
+        if (low_level >= NS_LEVELS) {
+            lmmp_tune_verbosef(options, "# column na=%llu skipped: candidate boundaries above the ns ladder\n",
+                               (unsigned long long)na);
+            continue;
+        }
+        const int from = low_level > 0 ? low_level - 1 : 0;
+        const int to = high_level < NS_TOP_LEVEL ? high_level + 1 : NS_TOP_LEVEL;
+        for (int level = from; level <= to; ++level) {
+            const mp_size_t level_ns = ns_levels[level], span = level_ns / JITTER_DIV;
+            const mp_size_t ns = level_ns + point_jitter(options->seed, col, level) % (2 * span + 1) - span;
+            const mp_size_t nf = ns - 1 - (na + 2) / 3, nl = na + 3 * nf, nR = (nl + 2) / 3 + 1;
+            if (ns > cli->max_ns || nf < 2 || 3 * nf < 2 * ((na + 2) / 3 * 3) + 3) continue;
+            double low_us, high_us;
+            bool stable;
+            if (measure_point(&state->b, options, col, level, na, nf, ns, nR, &low_us, &high_us, &stable) != EXIT_SUCCESS)
+                return EXIT_FAILURE;
+            lmmp_tune_progress_step(progress, "na=%llu ns=%llu%s", (unsigned long long)na,
+                                    (unsigned long long)ns, stable ? "" : " unstable");
+            if (!stable) {
+                ++state->unstable_points;
+                continue;
+            }
+            ++state->stable_points;
+            score_point(state, col, level, na, ns, low_us, high_us);
+        }
+    }
+    lmmp_tune_progress_finish(progress);
+    log_fit(options, state);
+    const lmmp_tune_result_pair report = lmmp_tune_compute_result_pair(
+        "CBRT_INVNEWTON_EXP_SCALE", "CBRT_INVNEWTON_MIN_ROOT", state->scores, state->counts, cli->a0, cli->a0_count,
+        cli->c, cli->c_count, state->saved_scale, state->saved_root, true, true, state->stable_points,
+        state->stable_points + state->unstable_points);
+    lmmp_tune_print_result_pair(&report);
+    return EXIT_SUCCESS;
+}
+
+int main(int argc, char** argv) {
+    static tune_state state;
+    memset(&state, 0, sizeof(state));
+    state.cli.max_ns = DEFAULT_MAX_NS;
+    static const char* const help[] = {
+        "  --exp-scale LIST  CBRT_INVNEWTON_EXP_SCALE candidates, comma separated",
+        "  --min-root LIST   CBRT_INVNEWTON_MIN_ROOT candidates, comma separated",
+        "  --max-ns NS       cap on actual ns (including jitter)",
+    };
+    const lmmp_tune_param_value parameters[] = {
+        {"CBRT_INVNEWTON_EXP_SCALE", (double)CBRT_INVNEWTON_EXP_SCALE, (double)lmmp_tune_CBRT_INVNEWTON_EXP_SCALE, true, false},
+        {"CBRT_INVNEWTON_MIN_ROOT", (double)CBRT_INVNEWTON_MIN_ROOT, (double)lmmp_tune_CBRT_INVNEWTON_MIN_ROOT, true, false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_numth_cbrt_dispatch", .consumer = "Root dispatch in lmmp_cbrt_",
+        .params = parameters, .param_count = ARRAY_SIZE(parameters),
+        .candidates = state.cli.candidate_description,
+        .inputs = state.cli.input_description,
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec, .prepare_metadata = prepare_metadata,
+        .prepare = prepare_tuning, .run = run_tuning, .cleanup = cleanup_tuning,
+        .extra_help = help, .extra_help_count = ARRAY_SIZE(help),
+        .option_fn = parse_option, .option_context = &state.cli,
+    };
+    return lmmp_tune_main(argc, argv, &app, &state);
 }

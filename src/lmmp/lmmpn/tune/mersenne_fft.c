@@ -107,7 +107,7 @@ static void mersenne_oracle(mp_ptr r, mp_size_t rn, mp_srcptr a, mp_size_t na, m
     if (i == rn) lmmp_zero(r, rn);
 }
 
-static void prepare_metadata(void* opaque) {
+static int prepare_metadata(void* opaque) {
     tune_state* state = opaque;
     mp_size_t next = lmmp_fft_next_size_(MIN_N);
     while (next <= MAX_N && state->cand_count < GRID_CAP) {
@@ -116,6 +116,7 @@ static void prepare_metadata(void* opaque) {
         next = lmmp_fft_next_size_(next + 1);
     }
     state->spec->total_points = (unsigned)(2 * state->grid_count);
+    return EXIT_SUCCESS;
 }
 
 static int prepare_tuning(void* opaque) {

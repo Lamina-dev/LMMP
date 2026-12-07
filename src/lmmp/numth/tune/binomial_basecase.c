@@ -21,6 +21,7 @@
  */
 
 #include "combin_tune.h"
+#include "numth/ele_mul.h"
 #include "tune/runner.h"
 
 /*
@@ -64,6 +65,31 @@ static lmmp_tune_combin_path binomial_path(const combin_tune_input* input, binom
     return input->rn < binding.rn_threshold ? LMMP_TUNE_NCR_BASECASE : binomial_large_path(input, binding.div_k);
 }
 
+static bool factor_path_measurable(const combin_tune_input* input, const lmmp_tune_options* options) {
+    if (input->n <= NCR_SHORT_LIMIT)
+        return true;
+    if (input->n > MAX_FACTOR_N) {
+        lmmp_tune_verbosef(options, "skipped n=%u r=%u: factor exceeds grid bound\n", input->n, input->r);
+        return false;
+    }
+    /* 每个不同的奇素因数至少占一位。此范围内宽素因数的指数至多为 1，
+       所以只需检查第一次调用是否会把它们交给窄因子批乘分支。 */
+    fac_ptr factors = lmmp_alloc(sizeof(*factors) * LIMB_BITS * input->rn);
+    const uint count = lmmp_factors_ratio_(factors, input->n, input->n - input->r, input->r);
+    bool measurable = true;
+    if (count <= lmmp_tune_FACTORS_MUL_N_THRESHOLD)
+        for (uint i = 0; i < count; ++i)
+            if (factors[i].f > MP_USHORT_MAX) {
+                measurable = false;
+                break;
+            }
+    lmmp_free(factors);
+    if (!measurable)
+        lmmp_tune_verbosef(options, "skipped n=%u r=%u: wide factor would enter narrow batch multiplication\n",
+                           input->n, input->r);
+    return measurable;
+}
+
 static bool verify(unsigned candidate, binomial_tune_options current, const lmmp_tune_options* options) {
     static const uint verify_n[] = {3072, 5120, 16384, 49152, 98304, 786432, 1572864, 0x20000001};
     const binomial_tune_options tuned = {candidate, current.div_k};
@@ -83,7 +109,8 @@ static bool verify(unsigned candidate, binomial_tune_options current, const lmmp
             const lmmp_tune_combin_path old_path = binomial_path(&input, deployed);
             const lmmp_tune_combin_path new_path = binomial_path(&input, tuned);
             if (old_path == new_path) continue;
-            if (n > MAX_FACTOR_N && (old_path == LMMP_TUNE_NCR_FACTOR || new_path == LMMP_TUNE_NCR_FACTOR)) continue;
+            if ((old_path == LMMP_TUNE_NCR_FACTOR || new_path == LMMP_TUNE_NCR_FACTOR) &&
+                !factor_path_measurable(&input, options)) continue;
             const combin_tune_binding old = {old_path, deployed.rn_threshold, deployed.div_k};
             const combin_tune_binding next = {new_path, tuned.rn_threshold, tuned.div_k};
             combin_tune_times times;
@@ -114,7 +141,7 @@ static bool basecase_option(void* opaque, const char* option, const char* value)
     return true;
 }
 
-static void prepare_metadata(void* opaque) {
+static int prepare_metadata(void* opaque) {
     tune_state* state = opaque;
     state->parameters[0] = (lmmp_tune_param_value){.name = "BINOMIAL_RN_BASECASE_THRESHOLD",
                                                  .default_value = (double)BINOMIAL_RN_BASECASE_THRESHOLD,
@@ -122,6 +149,7 @@ static void prepare_metadata(void* opaque) {
     state->parameters[1] = (lmmp_tune_param_value){.name = "BINOMIAL_DIV_K_THRESHOLD",
                                                  .default_value = (double)BINOMIAL_DIV_K_THRESHOLD,
                                                  .current_value = (double)state->current.div_k};
+    return EXIT_SUCCESS;
 }
 
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* context) {
@@ -138,11 +166,8 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
             if (r == previous || input.rn < rn_levels[j]) continue;
             previous = r;
             const lmmp_tune_combin_path large = binomial_large_path(&input, state->current.div_k);
-            if (n > MAX_FACTOR_N && large == LMMP_TUNE_NCR_FACTOR) {
-                lmmp_tune_verbosef(options, "skipped n=%u r=%u rn=%" PRIu64 " factor exceeds grid bound\n", n, r,
-                                   input.rn);
+            if (large == LMMP_TUNE_NCR_FACTOR && !factor_path_measurable(&input, options))
                 continue;
-            }
             const unsigned group = n <= NCR_SHORT_LIMIT ? 0 : (large == LMMP_TUNE_NCR_DIV ? 1 : 2);
             const combin_tune_binding basecase = {LMMP_TUNE_NCR_BASECASE, input.rn + 1, state->current.div_k};
             const combin_tune_binding other = {large, 0, state->current.div_k};
@@ -194,6 +219,7 @@ int main(int argc, char** argv) {
         .param_count = ARRAY_SIZE(state.parameters),
         .candidates = "8..max(current_rn,144) step 1",
         .inputs = "13 n columns x up to 23 rn levels",
+        .limitation = "wide factors must pass the factor-multiplication path contract",
         .total_points = ARRAY_SIZE(n_values) * ARRAY_SIZE(rn_levels),
     };
     static const char* const extra_info[] = {

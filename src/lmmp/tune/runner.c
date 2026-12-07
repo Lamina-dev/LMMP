@@ -42,9 +42,13 @@ static void print_info_(const lmmp_tune_run_spec* spec, const lmmp_tune_app* app
     if (spec->candidates != NULL) printf("candidate_range=%s\n", spec->candidates);
     if (spec->inputs != NULL) printf("input_range=%s\n", spec->inputs);
     if (spec->limitation != NULL) printf("limitation=%s\n", spec->limitation);
-    printf("input_points=%u\n", spec->total_points);
+    if (spec->total_points != 0)
+        printf("input_points=%u\n", spec->total_points);
+    else
+        puts("input_points=dynamic");
+    if (spec->adaptive) puts("grid_sampling=adaptive (use --full-grid for exhaustive measurement)");
     for (unsigned i = 0; i < app->extra_info_count; ++i) puts(app->extra_info[i]);
-    lmmp_tune_print_env();
+    lmmp_tune_print_env(stdout, "");
 }
 
 static void print_current_(const lmmp_tune_run_spec* spec) {
@@ -84,7 +88,10 @@ int lmmp_tune_main(int argc, char** argv, const lmmp_tune_app* app, void* contex
 
     lmmp_set_abort_fn(lmmp_tune_abort);
     lmmp_global_init();
-    if (app->prepare_metadata != NULL) app->prepare_metadata(context);
+    if (app->prepare_metadata != NULL && app->prepare_metadata(context) != EXIT_SUCCESS) {
+        lmmp_global_deinit();
+        return EXIT_FAILURE;
+    }
     if (options.action == LMMP_TUNE_INFO) {
         print_info_(app->spec, app);
         lmmp_global_deinit();

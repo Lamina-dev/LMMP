@@ -135,7 +135,6 @@ static int prepare_tuning(void* opaque) {
         .candidate_max = CANDIDATE_MAX,
         .candidate_step = 1,
         .current = (int)state->saved_mulhi,
-        .point_count = POINT_COUNT,
         .measure_point = measure_point,
     };
     return EXIT_SUCCESS;
@@ -215,6 +214,7 @@ int main(int argc, char** argv) {
         .candidates = "32..4096 step 1",
         .inputs = "na=32..4096 step 32, shape n=3*na",
         .total_points = POINT_COUNT,
+        .adaptive = true,
     };
     static const char* const extra_info[] = {
         "forced_root_equivalence=all; the threshold is read once per unbalance call",

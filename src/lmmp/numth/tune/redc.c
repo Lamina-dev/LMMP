@@ -25,7 +25,16 @@
 #include "impl/inlines.h"
 #include "numth/powmod.h"
 #include "support/perf.h"
-#include "tune/common.h"
+#include "tune/runner.h"
+
+/*
+Tune target: REDC_BASECASE_THRESHOLD, REDC_MERSENNE_THRESHOLD, REDC_MERSENNE_CACHE_THRESHOLD。
+Dispatch: 蒙域约减按模数长度和缓存条件选择实现。
+Forced paths: 分别计时直接约减、全乘和梅森两档。
+Equivalence: 对照路径使用相同输入。
+Scoring: 以稳定点上的损失选择有序阈值。
+Oracle: 各路结果经归一化后对拍。
+*/
 
 /* 从 powmod.c 提炼 REDC 分派，调优时直调各档。basecase 和高半积提取复用
    powmod.h 的实现。无上下文入口计入 basecase 的输入复制。其余工作缓冲区
@@ -271,7 +280,7 @@ static bool run_point(point* row, unsigned round, const lmmp_tune_options* optio
         double times[] = {base_ratio, base_ratio > 0 || mersenne_ratio > 0 ? 1 : 0, mersenne_ratio,
                           mersenne_ratio * cache_ratio};
         for (int path = BASECASE; path < PATH_COUNT; ++path) row->ratio[entry][path][round] = times[path];
-        printf("%u %d %s %.6f %.6f %.6f\n", round + 1, row->n, entry_name[entry], times[BASECASE], times[MERSENNE],
+        lmmp_tune_verbosef(options, "%u %d %s %.6f %.6f %.6f\n", round + 1, row->n, entry_name[entry], times[BASECASE], times[MERSENNE],
                times[CACHE]);
     }
     if (ok && (n == 128 || n == 256 || n == REDC_MERSENNE_CACHE_THRESHOLD || n == 768 || n == MAX_N)) {
@@ -279,7 +288,7 @@ static bool run_point(point* row, unsigned round, const lmmp_tune_options* optio
         double first_ratio;
         ok = measure_pair(&ctx, options, MONT, CACHE, CACHE, true, &first_ratio, unstable);
         if (ok && first_ratio > 0)
-            printf("# first_cache round=%u n=%d first_over_reuse=%.6f\n", round + 1, row->n, first_ratio);
+            lmmp_tune_verbosef(options, "# first_cache round=%u n=%d first_over_reuse=%.6f\n", round + 1, row->n, first_ratio);
         free_cold(&ctx);
         lmmp_free(ctx.cold);
     }
@@ -307,12 +316,9 @@ static double ladder_score(double p[][PATH_COUNT], unsigned count, unsigned scor
     return loss / scored;
 }
 
-/* 同一入口的所有候选共用计分点，只纳入候选可选路径均有稳定读数的尺寸。
-   各点按本点最快路径计相对耗时损失。MAX_N+1 表示扫描范围内不切换。 */
-static bool recommend(const point* rows, unsigned count, unsigned rounds) {
-    double prefix[ENTRY_COUNT][MAX_POINTS + 1][PATH_COUNT] = {0};
-    unsigned scored[ENTRY_COUNT] = {0};
-    unsigned at[MAX_N + 2];
+static bool build_prefix(const point* rows, unsigned count, unsigned rounds,
+                         double prefix[ENTRY_COUNT][MAX_POINTS + 1][PATH_COUNT], unsigned scored[ENTRY_COUNT],
+                         unsigned at[MAX_N + 2]) {
     unsigned index = 0;
     for (int n = 1; n <= MAX_N + 1; ++n) {
         while (index < count && rows[index].n < n) ++index;
@@ -330,59 +336,72 @@ static bool recommend(const point* rows, unsigned count, unsigned rounds) {
                 time[path] = stable_median(rows[i].ratio[entry][path], rounds);
                 fastest = LMMP_MIN(fastest, time[path]);
             }
-            if (fastest == 0)
-                continue;
+            if (fastest == 0) continue;
             ++scored[entry];
             base_covered |= first_path == BASECASE;
             for (int path = first_path; path <= last_path; ++path)
                 p[i + 1][path] += time[path] / fastest - 1;
         }
         /* 有一个计分点覆盖 basecase 时，该入口的各路径均有覆盖。 */
-        if (!base_covered)
-            return false;
+        if (!base_covered) return false;
     }
+    return true;
+}
+
+static double search_best_ladder(double p[][PATH_COUNT], const unsigned at[MAX_N + 2], unsigned count,
+                                 unsigned points, int entry, int best[3]) {
+    double best_score = INFINITY;
+    int best_distance = MAX_N * 3;
+    for (int b = 1; b <= BASE_MAX + 1; ++b) {
+        if (b != current[0] && b > 1 && at[b] == at[b - 1]) continue;
+        for (int m = 1; m <= MAX_N + 1; ++m) {
+            if (m != current[1] && m > 1 && at[m] == at[m - 1]) continue;
+            for (int c = entry == MONT ? LMMP_MAX(b, m) : MAX_N + 1; c <= MAX_N + 1; ++c) {
+                if (entry == MONT && c > LMMP_MAX(b, m) && c != current[2] && at[c] == at[c - 1]) continue;
+                double score = ladder_score(p, count, points, at[b], at[LMMP_MAX(b, m)], at[c]);
+                int distance =
+                    abs(b - current[0]) + abs(m - current[1]) + (entry == MONT ? abs(c - current[2]) : 0);
+                if (score < best_score - 1e-10 || (fabs(score - best_score) <= 1e-10 && distance < best_distance)) {
+                    best_score = score;
+                    best_distance = distance;
+                    best[0] = b;
+                    best[1] = m;
+                    best[2] = c;
+                }
+            }
+        }
+    }
+    return best_score;
+}
+
+/* 同一入口的所有候选共用计分点，只纳入候选可选路径均有稳定读数的尺寸。
+   各点按本点最快路径计相对耗时损失。MAX_N+1 表示扫描范围内不切换。 */
+static bool recommend(const lmmp_tune_options* options, const point* rows, unsigned count, unsigned rounds) {
+    double prefix[ENTRY_COUNT][MAX_POINTS + 1][PATH_COUNT] = {0};
+    unsigned scored[ENTRY_COUNT] = {0};
+    unsigned at[MAX_N + 2];
+    if (!build_prefix(rows, count, rounds, prefix, scored, at)) return false;
+
     int mont_best[3];
+    int cache_first = 0, cache_last = 0;
     for (int entry = MONT; entry < ENTRY_COUNT; ++entry) {
         double (*p)[PATH_COUNT] = prefix[entry];
         const unsigned points = scored[entry];
         int best[3] = {0};
-        double best_score = INFINITY;
-        int best_distance = MAX_N * 3;
-        for (int b = 1; b <= BASE_MAX + 1; ++b) {
-            if (b != current[0] && b > 1 && at[b] == at[b - 1])
-                continue;
-            for (int m = 1; m <= MAX_N + 1; ++m) {
-                if (m != current[1] && m > 1 && at[m] == at[m - 1])
-                    continue;
-                for (int c = entry == MONT ? LMMP_MAX(b, m) : MAX_N + 1; c <= MAX_N + 1; ++c) {
-                    if (entry == MONT && c > LMMP_MAX(b, m) && c != current[2] && at[c] == at[c - 1])
-                        continue;
-                    double score = ladder_score(p, count, points, at[b], at[LMMP_MAX(b, m)], at[c]);
-                    int distance =
-                        abs(b - current[0]) + abs(m - current[1]) + (entry == MONT ? abs(c - current[2]) : 0);
-                    if (score < best_score - 1e-10 || (fabs(score - best_score) <= 1e-10 && distance < best_distance)) {
-                        best_score = score;
-                        best_distance = distance;
-                        best[0] = b;
-                        best[1] = m;
-                        best[2] = c;
-                    }
-                }
-            }
-        }
+        const double best_score = search_best_ladder(p, at, count, points, entry, best);
         if (entry == MONT) {
             memcpy(mont_best, best, sizeof(best));
-            int first = best[2], last = best[2];
-            int start = LMMP_MAX(best[0], best[1]);
+            int first = best[2], last = best[2], start = LMMP_MAX(best[0], best[1]);
             for (int c = start; c <= MAX_N + 1; ++c) {
-                double score = ladder_score(p, count, points, at[best[0]], at[start], at[c]);
-                if (score <= best_score + 0.001) {
+                if (ladder_score(p, count, points, at[best[0]], at[start], at[c]) <= best_score + 0.001) {
                     first = LMMP_MIN(first, c);
                     last = LMMP_MAX(last, c);
                 }
             }
-            printf("# cache_threshold_within_0.1pp min=%d max=%d (other thresholds fixed at recommendation)\n", first,
-                   last);
+            cache_first = first;
+            cache_last = last;
+            lmmp_tune_verbosef(options, "# cache_threshold_within_0.1pp min=%d max=%d (other thresholds fixed at recommendation)\n",
+                               first, last);
         }
         int current_cache = entry == MONT ? LMMP_MAX(current[0], current[2]) : MAX_N + 1;
         int mont_cache = entry == MONT ? mont_best[2] : MAX_N + 1;
@@ -390,11 +409,24 @@ static bool recommend(const point* rows, unsigned count, unsigned rounds) {
                                             at[current_cache]);
         double mont_score = ladder_score(p, count, points, at[mont_best[0]], at[LMMP_MAX(mont_best[0], mont_best[1])],
                                          at[mont_cache]);
-        printf("# %s current_loss=%.5f%% best_loss=%.5f%% mont_recommendation_loss=%.5f%%\n", entry_name[entry],
-               100 * current_score, 100 * best_score, 100 * mont_score);
+        lmmp_tune_verbosef(options, "# %s current_loss=%.5f%% best_loss=%.5f%% mont_recommendation_loss=%.5f%%\n",
+                           entry_name[entry], 100 * current_score, 100 * best_score, 100 * mont_score);
         for (int k = 0; k < (entry == MONT ? 3 : 2); ++k)
-            printf("%s %s = %d\n", entry == MONT ? "recommended" : "one_shot_best", parameter[k], best[k]);
+            lmmp_tune_verbosef(options, "%s %s = %d\n", entry == MONT ? "recommended" : "one_shot_best",
+                               parameter[k], best[k]);
     }
+    char recommendation[192], flat[96], current_values[72];
+    snprintf(recommendation, sizeof(recommendation), "recommended joint (%s,%s,%s) = (%d,%d,%d)",
+             parameter[0], parameter[1], parameter[2], mont_best[0], mont_best[1], mont_best[2]);
+    snprintf(flat, sizeof(flat), "flat range   cache=%d..%d (within 0.10 pp, other thresholds fixed)",
+             cache_first, cache_last);
+    snprintf(current_values, sizeof(current_values), "current      (%d, %d, %d)", current[0], current[1], current[2]);
+    const char* const details[] = {flat, current_values};
+    const lmmp_tune_result_text report = {
+        .details = details, .detail_count = ARRAY_SIZE(details), .canonical = recommendation, .available = true,
+        .stable_points = scored[MONT], .total_points = count, .quality_scope = "Montgomery reuse",
+    };
+    lmmp_tune_print_result_text(&report);
     return true;
 }
 
@@ -409,30 +441,14 @@ static bool parse_rounds(void* opaque, const char* option, const char* value) {
     return false;
 }
 
-int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    options.min_ms = 0.25;
-    options.max_retry = 0;
-    unsigned rounds = 5;
-    if (!lmmp_tune_parse_ex(argc, argv, &options, parse_rounds, &rounds))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage(program);
-        puts("  --rounds N        odd scan count, default 5; REDC defaults: --min-ms 0.25 --max-retry 0");
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        for (int i = 0; i < 3; ++i) lmmp_tune_print_current(parameter[i], current[i], current[i]);
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_INFO) {
-        printf("program=%s\npaths=basecase,full,mersenne,cache\nrecommendation=mont_cache_reuse\n", program);
-        puts("input_limb_grid=1..96/1,100..256/4,264..768/8,784..1536/16 plus 540..660/4 and current boundary +/- 1");
-        puts("one_shot=basecase,full,mersenne; workspace reserved before timing; basecase copy timed");
-        lmmp_tune_print_env();
-        return EXIT_SUCCESS;
-    }
+static void configure_options(lmmp_tune_options* options, void* opaque) {
+    (void)opaque;
+    options->min_ms = 0.25;
+    options->max_retry = 0;
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    const unsigned rounds = *(const unsigned*)opaque;
     if (MAX_N >= MULLO_DC_THRESHOLD || current[0] > BASE_MAX + 1 || current[1] > MAX_N + 1 || current[2] > MAX_N + 1 ||
         LMMP_MAX(current[0], current[2]) < current[1]) {
         fputs("REDC grid requires covered thresholds, valid cache workspace sizing and divide-and-conquer mullo\n",
@@ -440,8 +456,6 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
     point* rows = lmmp_alloc(MAX_POINTS * sizeof(*rows));
     unsigned count = 0;
     for (int n = 1; n <= MAX_N; ++n) {
@@ -450,19 +464,43 @@ int main(int argc, char** argv) {
         if (on_grid)
             rows[count++].n = n;
     }
-    printf("# program=%s points=%u rounds=%u samples=%u min_ms=%.3f seed=%llu\n", program, count, rounds,
-           options.samples, options.min_ms, options.seed);
-    lmmp_tune_print_env_comment();
-    puts("# round n entry basecase_over_full mersenne_over_full cache_over_full (0=no stable ratio)");
+    lmmp_tune_verbosef(options, "# round n entry basecase_over_full mersenne_over_full cache_over_full (0=no stable ratio)\n");
+    lmmp_tune_progress_begin(progress, "REDC sizes and rounds", count * rounds);
     bool ok = true;
     for (unsigned round = 0; round < rounds && ok; ++round) {
         unsigned unstable = 0;
-        for (unsigned i = 0; i < count && ok; ++i) ok = run_point(&rows[i], round, &options, &unstable);
-        printf("# round=%u unstable_pairs=%u\n", round + 1, unstable);
+        for (unsigned i = 0; i < count && ok; ++i) {
+            ok = run_point(&rows[i], round, options, &unstable);
+            if (ok) lmmp_tune_progress_step(progress, "round=%u n=%d", round + 1, rows[i].n);
+        }
+        lmmp_tune_verbosef(options, "# round=%u unstable_pairs=%u\n", round + 1, unstable);
     }
-    if (ok && !recommend(rows, count, rounds))
-        puts("# insufficient stable measurement points; recommendation withheld");
+    lmmp_tune_progress_finish(progress);
+    if (ok && !recommend(options, rows, count, rounds))
+        lmmp_tune_print_unavailable("insufficient stable readings covering all REDC paths", 0, count);
     lmmp_free(rows);
-    lmmp_global_deinit();
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+int main(int argc, char** argv) {
+    unsigned rounds = 5;
+    static const char* const help[] = {"  --rounds N        odd scan count in [1,9], default 5; min-ms defaults to 0.25"};
+    const lmmp_tune_param_value parameters[] = {
+        {"REDC_BASECASE_THRESHOLD", (double)REDC_BASECASE_THRESHOLD, (double)REDC_BASECASE_THRESHOLD, false, false},
+        {"REDC_MERSENNE_THRESHOLD", (double)REDC_MERSENNE_THRESHOLD, (double)REDC_MERSENNE_THRESHOLD, false, false},
+        {"REDC_MERSENNE_CACHE_THRESHOLD", (double)REDC_MERSENNE_CACHE_THRESHOLD, (double)REDC_MERSENNE_CACHE_THRESHOLD, false, false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = program, .consumer = "Montgomery reuse and one-shot reduction",
+        .params = parameters, .param_count = ARRAY_SIZE(parameters),
+        .candidates = "basecase 1..257, mersenne 1..1537, cache max(b,m)..1537 step 1",
+        .inputs = "1..1536 limb segmented grid and current boundaries +/-1",
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec, .run = run_tuning,
+        .configure_options = configure_options,
+        .extra_help = help, .extra_help_count = ARRAY_SIZE(help),
+        .option_fn = parse_rounds, .option_context = &rounds,
+    };
+    return lmmp_tune_main(argc, argv, &app, &rounds);
 }

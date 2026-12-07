@@ -536,7 +536,7 @@ static bool parse_option(void* opaque, const char* option, const char* value) {
     return false;
 }
 
-static void prepare_metadata(void* opaque) {
+static int prepare_metadata(void* opaque) {
     tune_state* st = opaque;
     st->group_count = 0;
     st->param_count = 0;
@@ -575,6 +575,7 @@ static void prepare_metadata(void* opaque) {
         snprintf(st->inputs_desc, sizeof(st->inputs_desc), "ushort 4096..65535 + uint 65536..%u (adaptive r)",
                  st->uint_max_n);
     if (st->spec != NULL) st->spec->param_count = st->param_count;
+    return EXIT_SUCCESS;
 }
 
 static int prepare_tuning(void* opaque) {

@@ -121,7 +121,6 @@ static int prepare_tuning(void* opaque) {
         .candidate_max = CANDIDATE_MAX,
         .candidate_step = CANDIDATE_STEP,
         .current = (int)state->saved_threshold,
-        .point_count = POINT_COUNT,
         .measure_point = measure_point,
     };
     return EXIT_SUCCESS;
@@ -196,6 +195,7 @@ int main(int argc, char** argv) {
         .candidates = candidates,
         .inputs = inputs,
         .total_points = POINT_COUNT,
+        .adaptive = true,
     };
     static const char* const extra_info[] = {
         "forced_root_equivalence=all; FFT and toom8h recursion use independent thresholds",

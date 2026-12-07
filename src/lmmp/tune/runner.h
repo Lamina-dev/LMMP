@@ -39,7 +39,7 @@ typedef struct {
     lmmp_tune_option_fn option_fn;
     void* option_context;
     /** @brief 在解析选项后、输出元数据前计算有效值和网格规模。 */
-    void (*prepare_metadata)(void* context);
+    int (*prepare_metadata)(void* context);
     /** @brief 仅 run 动作调用；分配缓冲、保存阈值和准备候选表。 */
     int (*prepare)(void* context);
     /** @brief 执行测量并输出最终结果。 */

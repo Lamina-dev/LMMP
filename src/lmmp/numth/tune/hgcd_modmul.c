@@ -25,9 +25,38 @@
 #include "impl/mul_cache.h"
 #include "numth/gcd.h"
 #include "numth/tune/gcd_tune.h"
+#include "tune/runner.h"
+
+/*
+Tune target: HGCD_MODMUL_THRESHOLD, HGCD_MODMUL_CACHE_THRESHOLD。
+Dispatch: HGCD 的两次矩阵应用各按应用前的规模选择路径。
+Forced paths: 直接比较普通、梅森及缓存方案，并按矩阵应用前的规模分组。
+Equivalence: 对照路径使用相同输入。
+Scoring: 联合计算稳定点上各分派方案的损失。
+Oracle: 逐点核对两路矩阵应用的结果。
+*/
 
 /* 与 hgcd.c 的 lmmp_hgcd_adjust_、lmmp_hgcd_apply_mod_ 同步。调优时只替换
    子递归矩阵的应用方式，保留乘法分派、模长取整和缓存的创建与释放。 */
+
+static void mul_adjust_term(mp_ptr dst, mp_srcptr operand, mp_size_t p, mp_srcptr term,
+                            mp_size_t len, mp_size_t mn, mp_size_t capacity) {
+    if (len == 0) {
+        lmmp_zero(dst, capacity);
+        return;
+    }
+    lmmp_gcd_mul_(dst, operand, p, term, len);
+    lmmp_zero(dst + p + len, mn - len);
+}
+
+static bool apply_adjust_component(mp_ptr dst, mp_srcptr high, mp_size_t hn0, mp_srcptr add, mp_srcptr sub,
+                                   mp_size_t n, mp_size_t p, mp_size_t mn) {
+    lmmp_copy(dst + p, high, hn0);
+    lmmp_zero(dst + p + hn0, n - p - hn0);
+    lmmp_copy(dst, add, p);
+    if (lmmp_add_(dst + p, dst + p, n - p, add + p, mn) != 0) return false;
+    return lmmp_sub_(dst, dst, n, sub, p + mn) == 0;
+}
 
 static mp_size_t tune_hgcd_adjust(
     lmmp_hgcd_matrix_t*  M1,
@@ -58,92 +87,24 @@ static mp_size_t tune_hgcd_adjust(
         return 0;
     }
 
-    /*
-    det 由穿线符号跟踪（构造保证 = ±1）。零元素（长度 0）跳过乘法——
-    lmmp_mul_ 契约要求 nb>0，乘积缓冲置零以维持后续加减的定长语义。
-    乘积仅写 [0, p+n_ij)，而后续加减按 mn 定长读取 [p, p+mn)：
-    元素长度 n_ij < mn 时须补零 [p+n_ij, p+mn)，否则读到未写残留
-    */
-    int det = detsign;
-    mp_size_t n11 = M1->n[1][1], n10 = M1->n[1][0], n01 = M1->n[0][1], n00 = M1->n[0][0];
-    if (n11 != 0) {
-        lmmp_gcd_mul_(t0, ap, p, M1->m[1][1], n11); /* m11*a_lo */
-        lmmp_zero(t0 + p + n11, mn - n11);
-    } else {
-        lmmp_zero(t0, N);
-    }
-    if (n10 != 0) {
-        lmmp_gcd_mul_(t1, ap, p, M1->m[1][0], n10); /* m10*a_lo */
-        lmmp_zero(t1 + p + n10, mn - n10);
-    } else {
-        lmmp_zero(t1, N);
-    }
-    if (n01 != 0) {
-        lmmp_gcd_mul_(t2, bp, p, M1->m[0][1], n01); /* m01*b_lo */
-        lmmp_zero(t2 + p + n01, mn - n01);
-    } else {
-        lmmp_zero(t2, N);
-    }
-    if (n00 != 0) {
-        lmmp_gcd_mul_(t3, bp, p, M1->m[0][0], n00); /* m00*b_lo */
-        lmmp_zero(t3 + p + n00, mn - n00);
-    } else {
-        lmmp_zero(t3, N);
-    }
+    /* det 由穿线符号跟踪（构造保证 = ±1）。乘积仅写 [0, p+n_ij)，
+       后续加减按 mn 定长读取 [p, p+mn)，元素较短时须补零。 */
+    mul_adjust_term(t0, ap, p, M1->m[1][1], M1->n[1][1], mn, N);
+    mul_adjust_term(t1, ap, p, M1->m[1][0], M1->n[1][0], mn, N);
+    mul_adjust_term(t2, bp, p, M1->m[0][1], M1->n[0][1], mn, N);
+    mul_adjust_term(t3, bp, p, M1->m[0][0], M1->n[0][0], mn, N);
 
-    /*
-    det=+1：new_a = ha + t0 - t2，new_b = hb + t3 - t1
-    det=-1：new_a = ha + t2 - t0，new_b = hb + t1 - t3
-    */
-    mp_ptr adda = det > 0 ? t0 : t2;
-    mp_ptr suba = det > 0 ? t2 : t0;
-    mp_ptr addb = det > 0 ? t3 : t1;
-    mp_ptr subb = det > 0 ? t1 : t3;
-
-    /* new_a：低 p 位直写被加积，高位段为 ha 再加被加积高位，最后整体减被减积 */
-    lmmp_copy(dap + p, ha, hn0);
-    lmmp_zero(dap + p + hn0, n - p - hn0);
-    lmmp_copy(dap, adda, p);
-    mp_limb_t carry = lmmp_add_(dap + p, dap + p, n - p, adda + p, mn);
-    if (carry != 0) {
+    mp_ptr adda = detsign > 0 ? t0 : t2, suba = detsign > 0 ? t2 : t0;
+    mp_ptr addb = detsign > 0 ? t3 : t1, subb = detsign > 0 ? t1 : t3;
+    if (!apply_adjust_component(dap, ha, hn0, adda, suba, n, p, mn) ||
+        !apply_adjust_component(dbp, hb, hn0, addb, subb, n, p, mn)) {
         sc->used = mark;
         return 0;
     }
-    mp_limb_t borrow = lmmp_sub_(dap, dap, n, suba, p + mn);
-    if (borrow != 0) {
-        sc->used = mark;
-        return 0; /* 过冲：new_a < 0 */
-    }
 
-    /* new_b：同构 */
-    lmmp_copy(dbp + p, hb, hn0);
-    lmmp_zero(dbp + p + hn0, n - p - hn0);
-    lmmp_copy(dbp, addb, p);
-    carry = lmmp_add_(dbp + p, dbp + p, n - p, addb + p, mn);
-    if (carry != 0) {
-        sc->used = mark;
-        return 0;
-    }
-    borrow = lmmp_sub_(dbp, dbp, n, subb, p + mn);
-    if (borrow != 0) {
-        sc->used = mark;
-        return 0; /* 过冲：new_b < 0 */
-    }
-
-    /*
-    结果分量经加减抵消，长度无进位信息可用，须扫描获取（数对输出）；
-    返回公共长度 rn = max(la,lb)，blen 出参单独给出分量 b 的长度
-    （供上层校验，免去二次扫描）。数对为零填充公共长度表示：输出
-    需将两分量补零至 rn（上层的规范化序比较按公共长度读取）
-    */
-    mp_size_t la = n;
-    while (la > 0 && dap[la - 1] == 0) {
-        --la;
-    }
-    mp_size_t lb = n;
-    while (lb > 0 && dbp[lb - 1] == 0) {
-        --lb;
-    }
+    mp_size_t la = n, lb = n;
+    while (la > 0 && dap[la - 1] == 0) --la;
+    while (lb > 0 && dbp[lb - 1] == 0) --lb;
     mp_size_t rn = la > lb ? la : lb;
     lmmp_zero(dap + la, rn - la);
     lmmp_zero(dbp + lb, rn - lb);
@@ -198,6 +159,30 @@ static void tune_hgcd_fold_mod(mp_ptr dst, mp_srcptr src, mp_size_t sn, mp_size_
  *      （M1->n<rn 保证落在模内）。fa/fb 各被两个矩阵元素乘，经
  *       lmmp_mul_mersenne_cache_ 系列复用其前向 FFT 变换
  */
+static void apply_mod_products(lmmp_hgcd_matrix_t* M1, mp_srcptr fa, mp_srcptr fb, mp_size_t rn,
+                               int use_cache, mp_ptr t11, mp_ptr t01, mp_ptr t00, mp_ptr t10) {
+    mp_size_t m00 = M1->n[0][0], m01 = M1->n[0][1], m10 = M1->n[1][0], m11 = M1->n[1][1];
+    mp_size_t ml1 = LMMP_MAX(m00, m01), ml2 = LMMP_MAX(m10, m11);
+    lmmp_zero(M1->m[0][0] + m00, ml1 - m00);
+    lmmp_zero(M1->m[0][1] + m01, ml1 - m01);
+    lmmp_zero(M1->m[1][0] + m10, ml2 - m10);
+    lmmp_zero(M1->m[1][1] + m11, ml2 - m11);
+    if (use_cache) {
+        fft_gr_cache ca, cb;
+        lmmp_mul_mersenne_cache_init_(t11, rn, M1->m[1][1], ml2, fa, rn, &ca);
+        lmmp_mul_mersenne_cache_(t10, M1->m[1][0], &ca);
+        lmmp_mul_mersenne_cache_init_(t01, rn, M1->m[0][1], ml1, fb, rn, &cb);
+        lmmp_mul_mersenne_cache_(t00, M1->m[0][0], &cb);
+        lmmp_fft_gr_cache_free_(&ca);
+        lmmp_fft_gr_cache_free_(&cb);
+    } else {
+        lmmp_mul_mersenne_(t11, rn, fa, rn, M1->m[1][1], ml2);
+        lmmp_mul_mersenne_(t10, rn, fa, rn, M1->m[1][0], ml2);
+        lmmp_mul_mersenne_(t01, rn, fb, rn, M1->m[0][1], ml1);
+        lmmp_mul_mersenne_(t00, rn, fb, rn, M1->m[0][0], ml1);
+    }
+}
+
 static mp_size_t tune_hgcd_apply_mod(
     lmmp_hgcd_matrix_t*  M1,
     int                  detsign,
@@ -211,92 +196,31 @@ static mp_size_t tune_hgcd_apply_mod(
     lmmp_hgcd_scratch_t* sc
 ) {
     mp_size_t mark = sc->used;
-    mp_size_t m00 = M1->n[0][0];
-    mp_size_t m01 = M1->n[0][1];
-    mp_size_t m10 = M1->n[1][0];
-    mp_size_t m11 = M1->n[1][1];
-    mp_size_t an = n;
-    /* 数对为零填充公共长度表示，b 真实长度显式信息不可得，须扫描
-       （下限不变量保证 bn >= fl，扫描量有界） */
     mp_size_t bn = lmmp_gcd_norm_(bp, n);
-
-    mp_size_t nn = tune_hgcd_bound(an, bn, m00, m01, m10, m11);
-
-    mp_size_t rn = use_cache ? lmmp_fft_next_size_(nn + 1)      /* 缓存档：仅 fft 尺寸可用 */
-                             : lmmp_mersenne_next_size_(nn + 1); /* 分发档：细粒度低 padding */
+    mp_size_t nn = tune_hgcd_bound(n, bn, M1->n[0][0], M1->n[0][1], M1->n[1][0], M1->n[1][1]);
+    mp_size_t rn = use_cache ? lmmp_fft_next_size_(nn + 1) : lmmp_mersenne_next_size_(nn + 1);
     if (rn <= lmmp_gcd_matrix_maxlen_(M1) || rn > n + 1) {
         *blen = 0;
         sc->used = mark;
-        return 0; /* 尺寸关系异常（防御） */
+        return 0;
     }
 
-    /* 梅森折叠与填充 */
-    mp_ptr fa = lmmp_hgcd_salloc_(sc, rn);
-    mp_ptr fb = lmmp_hgcd_salloc_(sc, rn);
-    tune_hgcd_fold_mod(fa, ap, an, rn);
+    mp_ptr fa = lmmp_hgcd_salloc_(sc, rn), fb = lmmp_hgcd_salloc_(sc, rn);
+    tune_hgcd_fold_mod(fa, ap, n, rn);
     tune_hgcd_fold_mod(fb, bp, bn, rn);
-
-    mp_ptr t11 = lmmp_hgcd_salloc_(sc, rn);
-    mp_ptr t01 = lmmp_hgcd_salloc_(sc, rn);
-    mp_ptr t00 = lmmp_hgcd_salloc_(sc, rn);
-    mp_ptr t10 = lmmp_hgcd_salloc_(sc, rn);
-    /*
-    逐元素长度可能相差且可为 0（矩阵元素平衡，通常 0~2 limb），显式补零
-    对齐到 ml（行列式非零保证 ml1/ml2 >= 1）：缓存版须等长操作数，
-    分发版亦须 nb>=1
-    */
-    mp_size_t ml1 = LMMP_MAX(m00, m01);
-    mp_size_t ml2 = LMMP_MAX(m10, m11);
-    lmmp_zero(M1->m[0][0] + m00, ml1 - m00);
-    lmmp_zero(M1->m[0][1] + m01, ml1 - m01);
-    lmmp_zero(M1->m[1][0] + m10, ml2 - m10);
-    lmmp_zero(M1->m[1][1] + m11, ml2 - m11);
-    if (use_cache) {
-        /* fa/fb 前向变换缓存，第二次模乘省去一次全尺寸前向变换 */
-        fft_gr_cache ca, cb;
-        lmmp_mul_mersenne_cache_init_(t11, rn, M1->m[1][1], ml2, fa, rn, &ca);
-        lmmp_mul_mersenne_cache_(t10, M1->m[1][0], &ca);
-        lmmp_mul_mersenne_cache_init_(t01, rn, M1->m[0][1], ml1, fb, rn, &cb);
-        lmmp_mul_mersenne_cache_(t00, M1->m[0][0], &cb);
-        lmmp_fft_gr_cache_free_(&ca);
-        lmmp_fft_gr_cache_free_(&cb);
-    } else {
-        /* 分发入口不缓存（长操作数 fa/fb 置于 numa 满足 nb<=na 契约） */
-        lmmp_mul_mersenne_(t11, rn, fa, rn, M1->m[1][1], ml2);
-        lmmp_mul_mersenne_(t10, rn, fa, rn, M1->m[1][0], ml2);
-        lmmp_mul_mersenne_(t01, rn, fb, rn, M1->m[0][1], ml1);
-        lmmp_mul_mersenne_(t00, rn, fb, rn, M1->m[0][0], ml1);
-    }
+    mp_ptr t11 = lmmp_hgcd_salloc_(sc, rn), t01 = lmmp_hgcd_salloc_(sc, rn);
+    mp_ptr t00 = lmmp_hgcd_salloc_(sc, rn), t10 = lmmp_hgcd_salloc_(sc, rn);
+    apply_mod_products(M1, fa, fb, rn, use_cache, t11, t01, t00, t10);
 
     /* 模减 x - y (mod B^rn-1)。借位时减 1，将加 B^rn 改为加 B^rn-1。 */
-    mp_ptr va, vb;
-    mp_limb_t cy;
-    if (detsign > 0) {
-        va = t11; vb = t00;
-        cy = lmmp_sub_n_(va, t11, t01, rn);
-        if (cy) lmmp_dec(va);
-        cy = lmmp_sub_n_(vb, t00, t10, rn);
-        if (cy) lmmp_dec(vb);
-    } else {
-        va = t01; vb = t10;
-        cy = lmmp_sub_n_(va, t01, t11, rn);
-        if (cy) lmmp_dec(va);
-        cy = lmmp_sub_n_(vb, t10, t00, rn);
-        if (cy) lmmp_dec(vb);
-    }
+    mp_ptr va = detsign > 0 ? t11 : t01, sa = detsign > 0 ? t01 : t11;
+    mp_ptr vb = detsign > 0 ? t00 : t10, sb = detsign > 0 ? t10 : t00;
+    if (lmmp_sub_n_(va, va, sa, rn)) lmmp_dec(va);
+    if (lmmp_sub_n_(vb, vb, sb, rn)) lmmp_dec(vb);
 
-    /* 真值校验：结果必须落在 nn limb 内（负值回绕会产生接近 rn 的长度） */
-    /* 模减回绕结果无进位信息，长度须扫描（数对中间量） */
-    mp_size_t alen = lmmp_gcd_norm_(va, rn);
-    mp_size_t lb = lmmp_gcd_norm_(vb, rn);
-    if (alen > nn || lb > nn) {
-        *blen = 0;
-        sc->used = mark;
-        return 0; /* 过冲 */
-    }
-
+    mp_size_t alen = lmmp_gcd_norm_(va, rn), lb = lmmp_gcd_norm_(vb, rn);
     mp_size_t rn_out = alen > lb ? alen : lb;
-    if (rn_out == 0) {
+    if (alen > nn || lb > nn || rn_out == 0) {
         *blen = 0;
         sc->used = mark;
         return 0;
@@ -438,7 +362,7 @@ static bool measure_paths(hgcd_input* in, int path, point* row, unsigned round, 
     if (!gcd_tune_measure(call_apply, &mersenne, &other, options, &pair, ratio))
         return false;
 
-    printf("%u %c %d %llu %llu %llu %s %llu %.6f %.6f %.6f %.4f %.4f %u %d\n", round + 1,
+    lmmp_tune_verbosef(options, "%u %c %d %llu %llu %llu %s %llu %.6f %.6f %.6f %.4f %.4f %u %d\n", round + 1,
            row->stage == FIRST ? 'A' : 'B', row->n, (unsigned long long)in->p,
            (unsigned long long)lmmp_gcd_matrix_maxlen_(&in->matrix), (unsigned long long)lmmp_gcd_norm_(in->b, in->n),
            path == ADJUST ? "adjust" : "cache", (unsigned long long)mod_n, pair.low_us, pair.high_us, *ratio,
@@ -487,21 +411,54 @@ static double cache_cost(double loss[][MAX_N + 2], unsigned n) {
     return loss[MERSENNE][n] + loss[CACHE][MAX_N + 1] - loss[CACHE][n];
 }
 
-static void recommend(const point* rows, unsigned count, unsigned rounds, int stage) {
+static void report_hgcd_stage(const lmmp_tune_options* options, double loss[][MAX_N + 2], unsigned count,
+                              unsigned points, unsigned cache_points, int stage, unsigned best_low,
+                              unsigned best_cache, double best, unsigned low_min, unsigned low_max,
+                              unsigned cache_min, unsigned cache_max) {
+    const char* label = stage == FIRST ? "A" : stage == SECOND ? "B" : "joint";
+    const double scale = 100. / points;
+    const double current = (low_cost(loss, HGCD_MODMUL_THRESHOLD) + cache_cost(loss, HGCD_MODMUL_CACHE_THRESHOLD)) * scale;
+    const double adjust_only = loss[ADJUST][MAX_N + 1] * scale;
+    const double current_low = (low_cost(loss, HGCD_MODMUL_THRESHOLD) + cache_cost(loss, MAX_N + 1)) * scale;
+    unsigned best_fixed_cache = LMMP_MAX(HGCD_MODMUL_THRESHOLD, CACHE_MIN);
+    for (unsigned cache = best_fixed_cache + 1; cache <= MAX_N + 1; ++cache)
+        if (cache_cost(loss, cache) < cache_cost(loss, best_fixed_cache)) best_fixed_cache = cache;
+    const double fixed_pair = (low_cost(loss, HGCD_MODMUL_THRESHOLD) + cache_cost(loss, best_fixed_cache)) * scale;
+    lmmp_tune_verbosef(options, "# stage=%s points=%u cache_points=%u best=%u,%u loss_pct=%.5f within_0.1pp_low=%u..%u "
+                       "within_0.1pp_cache=%u..%u current=%u,%u current_loss_pct=%.5f\n",
+                       label, points, cache_points, best_low, best_cache, best, low_min, low_max, cache_min, cache_max,
+                       HGCD_MODMUL_THRESHOLD, HGCD_MODMUL_CACHE_THRESHOLD, current);
+    lmmp_tune_verbosef(options, "# stage=%s adjust_only_loss_pct=%.5f current_low_no_cache_loss_pct=%.5f "
+                       "current_low_best_cache=%u current_low_best_cache_loss_pct=%.5f\n",
+                       label, adjust_only, current_low, best_fixed_cache, fixed_pair);
+    if (stage == STAGE_COUNT) {
+        char canonical[144], flat[120], losses[96];
+        snprintf(canonical, sizeof(canonical), "recommended joint (%s,%s) = (%u,%u)",
+                 low_parameter, cache_parameter, best_low, best_cache);
+        snprintf(flat, sizeof(flat), "flat range   low=%u..%u cache=%u..%u (within 0.10 pp, all near-optimal pairs)",
+                 low_min, low_max, cache_min, cache_max);
+        snprintf(losses, sizeof(losses), "loss         %.5f%% recommended, %.5f%% current", best, current);
+        const char* const details[] = {flat, losses};
+        const lmmp_tune_result_text report = {
+            .details = details, .detail_count = ARRAY_SIZE(details), .canonical = canonical,
+            .stable_points = points, .total_points = count, .available = true,
+        };
+        lmmp_tune_print_result_text(&report);
+    }
+}
+
+static void recommend(const lmmp_tune_options* options, const point* rows, unsigned count, unsigned rounds, int stage) {
     double (*loss)[MAX_N + 2] = lmmp_alloc(PATH_COUNT * sizeof(*loss));
     memset(loss, 0, PATH_COUNT * sizeof(*loss));
     unsigned points = 0, cache_points = 0;
     for (unsigned i = 0; i < count; ++i) {
         const point* row = &rows[i];
-        if (stage != STAGE_COUNT && row->stage != stage)
-            continue;
+        if (stage != STAGE_COUNT && row->stage != stage) continue;
         double adjust = gcd_tune_median(row->adjust_ratios, rounds);
         double cache = gcd_tune_median(row->cache_ratios, rounds);
-        if (adjust <= 0 || (row->n >= CACHE_MIN && cache <= 0))
-            continue;
+        if (adjust <= 0 || (row->n >= CACHE_MIN && cache <= 0)) continue;
         double fastest = LMMP_MIN(1., adjust);
-        if (cache > 0)
-            fastest = LMMP_MIN(fastest, cache);
+        if (cache > 0) fastest = LMMP_MIN(fastest, cache);
         unsigned k = row->n + 1;
         loss[ADJUST][k] += adjust / fastest - 1.;
         loss[MERSENNE][k] += 1. / fastest - 1.;
@@ -514,21 +471,20 @@ static void recommend(const point* rows, unsigned count, unsigned rounds, int st
 
     const char* label = stage == FIRST ? "A" : stage == SECOND ? "B" : "joint";
     if (!points || !cache_points) {
-        printf("# stage=%s insufficient stable points; recommendation withheld\n", label);
+        lmmp_tune_verbosef(options, "stage=%s insufficient stable points\n", label);
+        if (stage == STAGE_COUNT)
+            lmmp_tune_print_unavailable("insufficient stable HGCD measurements, including cache", points, count);
         lmmp_free(loss);
         return;
     }
     for (int path = ADJUST; path < PATH_COUNT; ++path)
-        for (int n = 1; n <= MAX_N + 1; ++n)
-            loss[path][n] += loss[path][n - 1];
+        for (int n = 1; n <= MAX_N + 1; ++n) loss[path][n] += loss[path][n - 1];
     double scale = 100. / points;
     unsigned best_low = MIN_N, best_cache = CACHE_MIN, prefix_low = MIN_N;
     double best = INFINITY;
     for (unsigned cache = MIN_N; cache <= MAX_N + 1; ++cache) {
-        if (low_cost(loss, cache) < low_cost(loss, prefix_low))
-            prefix_low = cache;
-        if (cache < CACHE_MIN)
-            continue;
+        if (low_cost(loss, cache) < low_cost(loss, prefix_low)) prefix_low = cache;
+        if (cache < CACHE_MIN) continue;
         double candidate = (low_cost(loss, prefix_low) + cache_cost(loss, cache)) * scale;
         if (candidate < best) {
             best = candidate;
@@ -538,16 +494,14 @@ static void recommend(const point* rows, unsigned count, unsigned rounds, int st
     }
 
     unsigned low_min = best_low, low_max = best_low, cache_min = best_cache, cache_max = best_cache;
-    double suffix_cache = INFINITY;
+    double suffix_cache = INFINITY, prefix_cost = INFINITY;
     for (unsigned low = MAX_N + 1; low >= MIN_N; --low) {
-        if (low >= CACHE_MIN)
-            suffix_cache = LMMP_MIN(suffix_cache, cache_cost(loss, low));
+        if (low >= CACHE_MIN) suffix_cache = LMMP_MIN(suffix_cache, cache_cost(loss, low));
         if ((low_cost(loss, low) + suffix_cache) * scale <= best + 0.1) {
             low_min = LMMP_MIN(low_min, low);
             low_max = LMMP_MAX(low_max, low);
         }
     }
-    double prefix_cost = INFINITY;
     for (unsigned cache = MIN_N; cache <= MAX_N + 1; ++cache) {
         prefix_cost = LMMP_MIN(prefix_cost, low_cost(loss, cache));
         if (cache >= CACHE_MIN && (prefix_cost + cache_cost(loss, cache)) * scale <= best + 0.1) {
@@ -555,55 +509,19 @@ static void recommend(const point* rows, unsigned count, unsigned rounds, int st
             cache_max = LMMP_MAX(cache_max, cache);
         }
     }
-
-    double current = (low_cost(loss, HGCD_MODMUL_THRESHOLD) + cache_cost(loss, HGCD_MODMUL_CACHE_THRESHOLD)) * scale;
-    double adjust_only = loss[ADJUST][MAX_N + 1] * scale;
-    double current_low = (low_cost(loss, HGCD_MODMUL_THRESHOLD) + cache_cost(loss, MAX_N + 1)) * scale;
-    unsigned best_fixed_cache = LMMP_MAX(HGCD_MODMUL_THRESHOLD, CACHE_MIN);
-    for (unsigned cache = best_fixed_cache + 1; cache <= MAX_N + 1; ++cache)
-        if (cache_cost(loss, cache) < cache_cost(loss, best_fixed_cache))
-            best_fixed_cache = cache;
-    double fixed_pair = (low_cost(loss, HGCD_MODMUL_THRESHOLD) + cache_cost(loss, best_fixed_cache)) * scale;
-    printf("# stage=%s points=%u cache_points=%u best=%u,%u loss_pct=%.5f within_0.1pp_low=%u..%u "
-           "within_0.1pp_cache=%u..%u current=%u,%u current_loss_pct=%.5f\n",
-           label, points, cache_points, best_low, best_cache, best, low_min, low_max, cache_min, cache_max,
-           HGCD_MODMUL_THRESHOLD, HGCD_MODMUL_CACHE_THRESHOLD, current);
-    printf("# stage=%s adjust_only_loss_pct=%.5f current_low_no_cache_loss_pct=%.5f "
-           "current_low_best_cache=%u current_low_best_cache_loss_pct=%.5f\n",
-           label, adjust_only, current_low, best_fixed_cache, fixed_pair);
-    if (stage == STAGE_COUNT)
-        printf("recommended joint (%s,%s) = (%u,%u)\n", low_parameter, cache_parameter, best_low, best_cache);
+    report_hgcd_stage(options, loss, count, points, cache_points, stage, best_low, best_cache, best,
+                      low_min, low_max, cache_min, cache_max);
     lmmp_free(loss);
 }
 
-int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    options.min_ms = 0.20;
-    options.max_retry = 1;
-    unsigned rounds = 5;
-    if (!lmmp_tune_parse_ex(argc, argv, &options, gcd_tune_parse_rounds, &rounds))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage(program);
-        puts("  --rounds N        odd scan count, default 5; 0 checks inputs and results only");
-        puts("  Program defaults: --min-ms 0.20 --max-retry 1");
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_INFO) {
-        printf("program=%s\npaths=adjust,mersenne,cache\n", program);
-        puts("dispatch_size=pair size immediately before application; stage B sampled after the library's bridge");
-        puts("input_limb_grid=45..144/1,148..320/4,328..768/8,800..1536/32,1600..6144/64,6400..16384/256"
-             " plus current boundaries +/- 1");
-        puts("candidate_limb_grids=45..16385/1,256..16385/1; low <= cache; 16385 disables a path on this grid");
-        puts("cache setup and free timed; high-half recursion and matrix composition excluded");
-        lmmp_tune_print_env();
-    }
-    if (options.action == LMMP_TUNE_CURRENT || options.action == LMMP_TUNE_INFO) {
-        lmmp_tune_print_current(low_parameter, HGCD_MODMUL_THRESHOLD, HGCD_MODMUL_THRESHOLD);
-        lmmp_tune_print_current(cache_parameter, HGCD_MODMUL_CACHE_THRESHOLD, HGCD_MODMUL_CACHE_THRESHOLD);
-        return EXIT_SUCCESS;
-    }
+static void configure_options(lmmp_tune_options* options, void* opaque) {
+    (void)opaque;
+    options->min_ms = 0.20;
+    options->max_retry = 1;
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    const unsigned rounds = *(const unsigned*)opaque;
     if (HGCD_MODMUL_THRESHOLD < MIN_N || HGCD_MODMUL_THRESHOLD > MAX_N + 1 ||
         HGCD_MODMUL_CACHE_THRESHOLD < CACHE_MIN || HGCD_MODMUL_CACHE_THRESHOLD > MAX_N + 1 ||
         HGCD_MODMUL_THRESHOLD > HGCD_MODMUL_CACHE_THRESHOLD) {
@@ -611,8 +529,6 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
     point* rows = lmmp_alloc((MAX_N - MIN_N + 1) * STAGE_COUNT * sizeof(*rows));
     unsigned count = 0;
     for (int n = MIN_N; n <= MAX_N; ++n) {
@@ -623,22 +539,47 @@ int main(int argc, char** argv) {
             rows[count++] = (point){.n = n, .stage = FIRST};
         rows[count++] = (point){.n = n, .stage = SECOND};
     }
-    printf("# program=%s points=%u rounds=%u samples=%u min_ms=%.3f seed=%llu\n",
-           program, count, rounds, options.samples, options.min_ms, options.seed);
-    lmmp_tune_print_env_comment();
-    puts("# round stage n p matrix_n bn path modulus_n mersenne_us path_us path_over_mersenne "
-         "mersenne_mad path_mad retries stable");
+    lmmp_tune_verbosef(options,
+                       "# round stage n p matrix_n bn path modulus_n mersenne_us path_us path_over_mersenne "
+                       "mersenne_mad path_mad retries stable\n");
+    lmmp_tune_progress_begin(progress, "HGCD stages and rounds", count * LMMP_MAX(1U, rounds));
     bool ok = true;
     for (unsigned round = 0; round < LMMP_MAX(1U, rounds) && ok; ++round) {
         unsigned checked = 0, skipped = 0;
-        for (unsigned i = 0; i < count && ok; ++i)
-            ok = run_point(&rows[i], round, rounds != 0, &options, &checked, &skipped);
-        printf("# round=%u checks_passed=%u stage_B_skipped=%u\n", round + 1, checked, skipped);
+        for (unsigned i = 0; i < count && ok; ++i) {
+            ok = run_point(&rows[i], round, rounds != 0, options, &checked, &skipped);
+            if (ok) lmmp_tune_progress_step(progress, "round=%u n=%d", round + 1, rows[i].n);
+        }
+        lmmp_tune_verbosef(options, "# round=%u checks_passed=%u stage_B_skipped=%u\n", round + 1, checked, skipped);
     }
+    lmmp_tune_progress_finish(progress);
     if (ok && rounds)
         for (int stage = FIRST; stage <= STAGE_COUNT; ++stage)
-            recommend(rows, count, rounds, stage);
+            recommend(options, rows, count, rounds, stage);
+    if (ok && !rounds)
+        lmmp_tune_print_unavailable("correctness checks passed in --rounds 0 mode", 0, 0);
     lmmp_free(rows);
-    lmmp_global_deinit();
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+int main(int argc, char** argv) {
+    unsigned rounds = 5;
+    static const char* const help[] = {"  --rounds N        odd scan count, default 5; 0 checks results only"};
+    const lmmp_tune_param_value parameters[] = {
+        {"HGCD_MODMUL_THRESHOLD", (double)HGCD_MODMUL_THRESHOLD, (double)HGCD_MODMUL_THRESHOLD, false, false},
+        {"HGCD_MODMUL_CACHE_THRESHOLD", (double)HGCD_MODMUL_CACHE_THRESHOLD, (double)HGCD_MODMUL_CACHE_THRESHOLD, false, false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = program, .consumer = "First and second HGCD matrix application",
+        .params = parameters, .param_count = ARRAY_SIZE(parameters),
+        .candidates = "45..16385 and 256..16385, step 1; low <= cache",
+        .inputs = "45..16384 limb segmented grid and current boundaries +/-1",
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec, .run = run_tuning,
+        .configure_options = configure_options,
+        .extra_help = help, .extra_help_count = ARRAY_SIZE(help),
+        .option_fn = gcd_tune_parse_rounds, .option_context = &rounds,
+    };
+    return lmmp_tune_main(argc, argv, &app, &rounds);
 }
