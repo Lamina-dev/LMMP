@@ -111,7 +111,7 @@ lmmp_strong_rng_t* lmmp_strong_rng_init_(mp_size_t k, unsigned seed) {
     return rng;
 }
 
-void lmmp_strong_rng_extern_(lmmp_strong_rng_t* rng, mp_size_t k) {
+void lmmp_strong_rng_extend_(lmmp_strong_rng_t* rng, mp_size_t k) {
     lmmp_param_assert(rng != NULL);
     lmmp_param_assert(k > 0);
     if (k <= rng->stream.k) return;

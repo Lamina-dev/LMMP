@@ -87,15 +87,15 @@ TEST_CASE("rng/strong", strong_random) {
     lmmp_free(b);
 }
 
-TEST_CASE("rng/strong", strong_rng_extern_reproducible) {
+TEST_CASE("rng/strong", strong_rng_extend_reproducible) {
     // 回归：扩容时新增状态曾未初始化（realloc 不清零，且初始化循环上界在更新 k 之前取值）
     const mp_size_t k1 = 8;
     const mp_size_t k2 = 24;
 
     lmmp_strong_rng_t* a = lmmp_strong_rng_init_(k1, 7);
-    lmmp_strong_rng_extern_(a, k2);
+    lmmp_strong_rng_extend_(a, k2);
     lmmp_strong_rng_t* b = lmmp_strong_rng_init_(k1, 7);
-    lmmp_strong_rng_extern_(b, k2);
+    lmmp_strong_rng_extend_(b, k2);
 
     mp_ptr ra = alloc_limbs(k2);
     mp_ptr rb = alloc_limbs(k2);
@@ -118,5 +118,5 @@ void test_random(void) {
     TEST_RUN("rng/basic", seed_random_reproducible);
     TEST_RUN("rng/basic", global_random_reproducible);
     TEST_RUN("rng/strong", strong_random);
-    TEST_RUN("rng/strong", strong_rng_extern_reproducible);
+    TEST_RUN("rng/strong", strong_rng_extend_reproducible);
 }

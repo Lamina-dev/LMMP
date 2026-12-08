@@ -626,13 +626,13 @@ LMMP_NOINLINE static int is2_notrial_i_(mp_limb_t lo, mp_limb_t hi) {
     }
 }
 
-int lmmp_is_prime_2_notrial_(mp_limb_t lo, mp_limb_t hi) {
+int lmmp_prob_prime_2_notrial_(mp_limb_t lo, mp_limb_t hi) {
     lmmp_param_assert(hi > 0);
     if ((lo & 1) == 0) return 0;
     return is2_notrial_i_(lo, hi);
 }
 
-int lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi) {
+int lmmp_prob_prime_2_(mp_limb_t lo, mp_limb_t hi) {
     lmmp_param_assert(hi > 0);
     slong i;
 

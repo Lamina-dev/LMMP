@@ -20,7 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-/* 128 位档（is_prime_2_）验证：写死常数表（Mersenne/SWbound/ψ₁₂ 邻域/
+/* 128 位档（prob_prime_2_）验证：写死常数表（Mersenne/SWbound/ψ₁₂ 邻域/
    Carmichael 对抗语料/ctz 回归向量 ~200 条）+ Proth 运行时证书
    （a^((n-1)/2) ≡ -1 经 lmmp_powmod_ 独立梯子，普罗斯定理：有证书 ⟺
    素数）+ 素数乘积（SW 界下确定性拒绝）+ 平方数（Lucas 防御路径）。 */
@@ -234,12 +234,12 @@ static const struct prime_vector { u64 lo, hi; bool expect; } vec128[] = {
 /* notrial 变体：判定集合与全函数精确一致（试除仅承担合数侧廉价早拒，
    不改变结论）；含小因子合数（MR 侧应同样拒绝）与素数两侧 */
 static void check_prime_2_agreement(mp_limb_t lo, mp_limb_t hi, const char *what) {
-    int full = lmmp_is_prime_2_(lo, hi);
-    int nt = lmmp_is_prime_2_notrial_(lo, hi);
+    int full = lmmp_prob_prime_2_(lo, hi);
+    int nt = lmmp_prob_prime_2_notrial_(lo, hi);
     TEST_CHECK_MSG(nt == full, what);
 }
 
-TEST_CASE("numth/prime", is_prime_2_notrial) {
+TEST_CASE("numth/prime", prob_prime_2_notrial) {
     /* 边界与分档代表（含偶数拒、psi_12/13 邻域、BPSW 档素数） */
     check_prime_2_agreement(0x0000000000000000ull, 0x0000000000000001ull, "2^64 even");
     check_prime_2_agreement(0x000000000000000dull, 0x0000000000000001ull, "2^64+13");
@@ -267,7 +267,7 @@ TEST_CASE("numth/prime", is_prime_2_notrial) {
     }
 }
 
-TEST_CASE("numth/prime", is_prime_2) {
+TEST_CASE("numth/prime", prob_prime_2) {
     struct prime_case { u64 hi, lo; bool expect; const char* what; } cases[] = {
         {0x7fffffffffffffffull, 0xffffffffffffffffull, true, "2^127-1 Mersenne"},
         {0xffffffffffffffffull, 0xffffffffffffff61ull, true, "2^128-159 largest prime < 2^128"},
@@ -289,13 +289,13 @@ TEST_CASE("numth/prime", is_prime_2) {
     };
     for (size_t c_index = 0; c_index < ARRAY_SIZE(cases); ++c_index) {
         const struct prime_case c = cases[c_index];
-        TEST_CHECK_MSG(lmmp_is_prime_2_(c.lo, c.hi) == expect2(c.lo, c.hi, c.expect), c.what);
+        TEST_CHECK_MSG(lmmp_prob_prime_2_(c.lo, c.hi) == expect2(c.lo, c.hi, c.expect), c.what);
     }
 
     /* 硬编码向量（含 65..128 bit 随机、素数、SWbound 邻域、psi_12/13） */
     for (size_t v_index = 0; v_index < ARRAY_SIZE(vec128); ++v_index) {
         const struct prime_vector v = vec128[v_index];
-        TEST_CHECK_MSG(lmmp_is_prime_2_(v.lo, v.hi) == expect2(v.lo, v.hi, v.expect), "vec128");
+        TEST_CHECK_MSG(lmmp_prob_prime_2_(v.lo, v.hi) == expect2(v.lo, v.hi, v.expect), "vec128");
     }
 
     /* Proth 认证素数 65..127 bit（k*2^t+1）：被测命中即证书复核（硬断言），
@@ -308,8 +308,8 @@ TEST_CASE("numth/prime", is_prime_2) {
             for (int t = groups[g][0]; t <= groups[g][1] && found[g] < 2; ++t) {
                 for (uint k = 3; k < 999 && found[g] < 2; k += 2) {
                     mp_size_t nn = k2t_limbs(n, t, k, 1);
-                    if (nn > 2) break;  // N >= 2^128：超出 is_prime_2_ 契约域
-                    int r = lmmp_is_prime_2_(n[0], n[1]);
+                    if (nn > 2) break;  // N >= 2^128：超出 prob_prime_2_ 契约域
+                    int r = lmmp_prob_prime_2_(n[0], n[1]);
                     if (r != 0) {
                         TEST_CHECK_MSG(proth_cert_g(k, t, 17), "proth prime certified");
                         TEST_CHECK_MSG(r == (g == 0 ? 1 : 2), "proth prime category");
@@ -333,7 +333,7 @@ TEST_CASE("numth/prime", is_prime_2) {
             while (!ref_is_prime64(q)) q += 2;
             mp_limb_t prod[2];
             lmmp_mullh_(p, q, prod); /* ~68 bit < SW */
-            TEST_CHECK_MSG(lmmp_is_prime_2_(prod[0], prod[1]) == 0, "semiprime < SW rejected");
+            TEST_CHECK_MSG(lmmp_prob_prime_2_(prod[0], prod[1]) == 0, "semiprime < SW rejected");
         }
     }
 
@@ -343,16 +343,16 @@ TEST_CASE("numth/prime", is_prime_2) {
         TEST_CHECK(ref_is_prime64(p));
         mp_limb_t sq[2];
         lmmp_mullh_(p, p, sq);
-        TEST_CHECK_MSG(lmmp_is_prime_2_(sq[0], sq[1]) == 0, "square rejected");
+        TEST_CHECK_MSG(lmmp_prob_prime_2_(sq[0], sq[1]) == 0, "square rejected");
         /* 3*p^2（mullh 一步 + 乘小系数；p^2*3 < 2^128 恒成立） */
         mp_limb_t sq3[3];
         u64 hi = lmmp_mul_1_(sq3, sq, 2, 3);
         TEST_CHECK_MSG(hi == 0, "3*square fits 2 limbs");
-        TEST_CHECK_MSG(lmmp_is_prime_2_(sq3[0], sq3[1]) == 0, "3*square rejected");
+        TEST_CHECK_MSG(lmmp_prob_prime_2_(sq3[0], sq3[1]) == 0, "3*square rejected");
     }
 }
 
 void test_prime2(void) {
-    TEST_RUN("numth/prime", is_prime_2_notrial);
-    TEST_RUN("numth/prime", is_prime_2);
+    TEST_RUN("numth/prime", prob_prime_2_notrial);
+    TEST_RUN("numth/prime", prob_prime_2);
 }

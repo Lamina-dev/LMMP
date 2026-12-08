@@ -20,7 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-/* >128 位档素性检验：lmmp_is_strong_lucas_ / lmmp_is_prime_n_ 判定类测试
+/* >128 位档素性检验：lmmp_strong_lucas_test_ / lmmp_prob_prime_n_ 判定类测试
    （不与参考逐值对拍）：
 
       素数侧（不能错判：错拒素数即失败，硬断言）
@@ -45,7 +45,7 @@
 
 /* 已证明素数：错拒即失败（不能错判）。全档位轮数差异已由小尺寸覆盖，
    此处抽 {0,4,7}（MR-only / BPSW / 最重混合档）控制耗时 */
-TEST_CASE("numth/prime", is_prime_n_proven_primes) {
+TEST_CASE("numth/prime", prob_prime_n_proven_primes) {
     mp_limb_t buf[512];
     for (size_t p_index = 0; p_index < ARRAY_SIZE(MP_EXP); ++p_index) {
         int p = MP_EXP[p_index];
@@ -53,21 +53,21 @@ TEST_CASE("numth/prime", is_prime_n_proven_primes) {
         const int s_values[] = {0, 4, 7};
         for (size_t s_index = 0; s_index < ARRAY_SIZE(s_values); ++s_index) {
             int s = s_values[s_index];
-            TEST_CHECK_MSG(lmmp_is_prime_n_(buf, nn, s) == 2, "proven mersenne prime tiers");
+            TEST_CHECK_MSG(lmmp_prob_prime_n_(buf, nn, s) == 2, "proven mersenne prime tiers");
         }
     }
 #ifdef NDEBUG
     /* 梅森折叠 REDC 层（312 limb >= REDC_MERSENNE_THRESHOLD=309）：单档 BPSW，
        秒级成本，仅 release 执行 */
     mp_size_t nn = mersenne_limbs(buf, MP_FOLD_EXP);
-    TEST_CHECK_MSG(lmmp_is_prime_n_(buf, nn, 4) == 2, "proven mersenne prime fold layer");
+    TEST_CHECK_MSG(lmmp_prob_prime_n_(buf, nn, 4) == 2, "proven mersenne prime fold layer");
 #endif
 }
 
 /* notrial 变体：判定集合与全函数精确一致（试除仅承担合数侧廉价早拒）。
    小因子合数在全函数走试除拒、在 notrial 走 MR 拒，结论须相同；
    随机奇数流按档位全量对照 */
-TEST_CASE("numth/prime", is_prime_n_notrial_agree) {
+TEST_CASE("numth/prime", prob_prime_n_notrial_agree) {
     const int STR[] = {0, 4, 7};
     mp_limb_t p[512], t1[512];
 
@@ -75,7 +75,7 @@ TEST_CASE("numth/prime", is_prime_n_notrial_agree) {
     mp_size_t pn = mersenne_limbs(p, 521);
     for (size_t s_index = 0; s_index < ARRAY_SIZE(STR); ++s_index) {
         int s = STR[s_index];
-        TEST_CHECK_MSG(lmmp_is_prime_n_notrial_(p, pn, s) == lmmp_is_prime_n_(p, pn, s), "proven prime agree");
+        TEST_CHECK_MSG(lmmp_prob_prime_n_notrial_(p, pn, s) == lmmp_prob_prime_n_(p, pn, s), "proven prime agree");
     }
 
     /* 偶数：同拒（notrial 的奇偶短路） */
@@ -83,7 +83,7 @@ TEST_CASE("numth/prime", is_prime_n_notrial_agree) {
     lmmp_dec(t1);
     for (size_t s_index = 0; s_index < ARRAY_SIZE(STR); ++s_index) {
         int s = STR[s_index];
-        TEST_CHECK_MSG(lmmp_is_prime_n_notrial_(t1, pn, s) == lmmp_is_prime_n_(t1, pn, s), "even agree");
+        TEST_CHECK_MSG(lmmp_prob_prime_n_notrial_(t1, pn, s) == lmmp_prob_prime_n_(t1, pn, s), "even agree");
     }
 
     /* 小因子 3 / 97：全函数试除拒，notrial MR 拒 */
@@ -95,7 +95,7 @@ TEST_CASE("numth/prime", is_prime_n_notrial_agree) {
         mp_size_t fn = limbs_norm(t1, pn + 1);
         for (size_t s_index = 0; s_index < ARRAY_SIZE(STR); ++s_index) {
             int s = STR[s_index];
-            TEST_CHECK_MSG(lmmp_is_prime_n_notrial_(t1, fn, s) == lmmp_is_prime_n_(t1, fn, s),
+            TEST_CHECK_MSG(lmmp_prob_prime_n_notrial_(t1, fn, s) == lmmp_prob_prime_n_(t1, fn, s),
                            "small factor agree");
         }
     }
@@ -111,7 +111,7 @@ TEST_CASE("numth/prime", is_prime_n_notrial_agree) {
             a[0] |= 1;
             for (size_t s_index = 0; s_index < ARRAY_SIZE(STR); ++s_index) {
                 int s = STR[s_index];
-                TEST_CHECK_MSG(lmmp_is_prime_n_notrial_(a, n, s) == lmmp_is_prime_n_(a, n, s),
+                TEST_CHECK_MSG(lmmp_prob_prime_n_notrial_(a, n, s) == lmmp_prob_prime_n_(a, n, s),
                                "random odd agree");
             }
         }
@@ -120,7 +120,7 @@ TEST_CASE("numth/prime", is_prime_n_notrial_agree) {
 }
 
 /* 确定性拒绝：偶数 / 小因子（<= 全档最小试除上界 100）/ 素数平方（Lucas 半部） */
-TEST_CASE("numth/prime", is_prime_n_deterministic_reject) {
+TEST_CASE("numth/prime", prob_prime_n_deterministic_reject) {
     mp_limb_t p[512], t1[512], t2[1024];
     mp_size_t pn = mersenne_limbs(p, 521);
 
@@ -128,7 +128,7 @@ TEST_CASE("numth/prime", is_prime_n_deterministic_reject) {
     lmmp_copy(t1, p, pn);
     lmmp_dec(t1);
     for (int s = 0; s <= 7; ++s)
-        TEST_CHECK_MSG(lmmp_is_prime_n_(t1, pn, s) == 0, "even rejected");
+        TEST_CHECK_MSG(lmmp_prob_prime_n_(t1, pn, s) == 0, "even rejected");
 
     /* 小因子 3 / 97：试除必拦（全档上界 >= 100） */
     const u64 f_values[] = {3ull, 97ull};
@@ -138,7 +138,7 @@ TEST_CASE("numth/prime", is_prime_n_deterministic_reject) {
         lmmp_mul_(t1, p, pn, fb, 1);
         mp_size_t fn = limbs_norm(t1, pn + 1);
         for (int s = 0; s <= 7; ++s)
-            TEST_CHECK_MSG(lmmp_is_prime_n_(t1, fn, s) == 0, "small factor rejected");
+            TEST_CHECK_MSG(lmmp_prob_prime_n_(t1, fn, s) == 0, "small factor rejected");
     }
 
     /* 小因子 @ 4 链档（70 limb，尾 t=2 非对齐）：M4423*3 首块即拦 */
@@ -148,7 +148,7 @@ TEST_CASE("numth/prime", is_prime_n_deterministic_reject) {
         lmmp_mul_(t1, p, pn4, fb, 1);
         mp_size_t fn = limbs_norm(t1, pn4 + 1);
         for (int s = 0; s <= 7; ++s)
-            TEST_CHECK_MSG(lmmp_is_prime_n_(t1, fn, s) == 0, "small factor k4 function rejected");
+            TEST_CHECK_MSG(lmmp_prob_prime_n_(t1, fn, s) == 0, "small factor k4 function rejected");
     }
 
     /* 小因子 9973 @ 8 链档（312 limb=39*8，尾 t=0 零长度）：仅 s=7（上界
@@ -158,7 +158,7 @@ TEST_CASE("numth/prime", is_prime_n_deterministic_reject) {
         mp_limb_t fb[1] = {9973ull};
         lmmp_mul_(t2, p, pn8, fb, 1);
         mp_size_t fn = limbs_norm(t2, pn8 + 1);
-        TEST_CHECK_MSG(lmmp_is_prime_n_(t2, fn, 7) == 0, "small factor k8 function full sweep rejected");
+        TEST_CHECK_MSG(lmmp_prob_prime_n_(t2, fn, 7) == 0, "small factor k8 function full sweep rejected");
     }
 
     /* 素数平方：s >= 4 的 Lucas 半部（D 搜索必行至延迟 perfsqr/gcd 出口）
@@ -170,7 +170,7 @@ TEST_CASE("numth/prime", is_prime_n_deterministic_reject) {
         lmmp_sqr_(t2, t1, qn);
         mp_size_t sn = limbs_norm(t2, 2 * qn);
         for (int s = 0; s <= 7; ++s) {
-            int r = lmmp_is_prime_n_(t2, sn, s);
+            int r = lmmp_prob_prime_n_(t2, sn, s);
             if (s >= 4)
                 TEST_CHECK_MSG(r == 0, "prime square rejected by lucas tiers");
             else
@@ -183,14 +183,14 @@ TEST_CASE("numth/prime", is_prime_n_deterministic_reject) {
     强 Lucas 单测：素数必过（定理级，硬断言）；平方数与 gcd(|D|,n)>1
     必拒（D 搜索必经出口，硬断言）；一般构造合数允许误判
 */
-TEST_CASE("numth/prime", is_strong_lucas_n) {
+TEST_CASE("numth/prime", strong_lucas_test_n) {
     mp_limb_t p[512], q[512], t1[1024], t2[1024];
 
     /* 已证素数必过（Mersenne，各 D 命中深度） */
     for (size_t e_index = 0; e_index < ARRAY_SIZE(MP_EXP); ++e_index) {
         int e = MP_EXP[e_index];
         mp_size_t pn = mersenne_limbs(p, e);
-        TEST_CHECK_MSG(lmmp_is_strong_lucas_(p, pn) == 1, "lucas proven prime pass");
+        TEST_CHECK_MSG(lmmp_strong_lucas_test_(p, pn) == 1, "lucas proven prime pass");
     }
 
     /* 素数平方必拒 */
@@ -200,7 +200,7 @@ TEST_CASE("numth/prime", is_strong_lucas_n) {
         mp_size_t qn = mersenne_limbs(q, e);
         lmmp_sqr_(t1, q, qn);
         mp_size_t sn = limbs_norm(t1, 2 * qn);
-        TEST_CHECK_MSG(lmmp_is_strong_lucas_(t1, sn) == 0, "lucas square reject");
+        TEST_CHECK_MSG(lmmp_strong_lucas_test_(t1, sn) == 0, "lucas square reject");
     }
 
     /* gcd(|D|,n) > 1 必拒：5|n 的乘积在首个 D=5 处 (5|n)=0 → j==0 */
@@ -211,7 +211,7 @@ TEST_CASE("numth/prime", is_strong_lucas_n) {
         mp_limb_t fb[1] = {(mp_limb_t)f};
         lmmp_mul_(t1, p, pn, fb, 1);
         mp_size_t fn = limbs_norm(t1, pn + 1);
-        TEST_CHECK_MSG(lmmp_is_strong_lucas_(t1, fn) == 0, "lucas gcd-D reject");
+        TEST_CHECK_MSG(lmmp_strong_lucas_test_(t1, fn) == 0, "lucas gcd-D reject");
     }
 
     /* 非平方含平方因子（p^2*q / p^3）与一般构造合数：允许误判（==1），
@@ -222,18 +222,18 @@ TEST_CASE("numth/prime", is_strong_lucas_n) {
         lmmp_sqr_(t2, q, qn);                     /* p^2 */
         mp_size_t sn = limbs_norm(t2, 2 * qn);
         lmmp_mul_(t1, t2, sn, p, rn);             /* p^2 * q */
-        int r = lmmp_is_strong_lucas_(t1, limbs_norm(t1, sn + rn));
+        int r = lmmp_strong_lucas_test_(t1, limbs_norm(t1, sn + rn));
         TEST_CHECK_MSG(r == 0 || r == 1, "lucas p^2*q (misjudge allowed)");
         lmmp_mul_(t1, t2, sn, q, qn);             /* p^3 */
-        r = lmmp_is_strong_lucas_(t1, limbs_norm(t1, sn + qn));
+        r = lmmp_strong_lucas_test_(t1, limbs_norm(t1, sn + qn));
         TEST_CHECK_MSG(r == 0 || r == 1, "lucas p^3 (misjudge allowed)");
 
         mp_size_t nn = k2t_limbs(t1, 128, 1, 1); /* F7 = 2^128+1 */
-        r = lmmp_is_strong_lucas_(t1, nn);
+        r = lmmp_strong_lucas_test_(t1, nn);
         TEST_CHECK_MSG(r == 0 || r == 1, "lucas F7 (misjudge allowed)");
 
         nn = mersenne_limbs(t1, 137);            /* M137（Mersenne 合数） */
-        r = lmmp_is_strong_lucas_(t1, nn);
+        r = lmmp_strong_lucas_test_(t1, nn);
         TEST_CHECK_MSG(r == 0 || r == 1, "lucas mersenne composite (misjudge allowed)");
     }
 }
@@ -242,7 +242,7 @@ TEST_CASE("numth/prime", is_strong_lucas_n) {
     构造性 SPRP-2 与 Carmichael 对抗：基 2 轮构造性放行，随机轮/Lucas 按
     概率拒判——允许误判（返回 2 合法），仅拒绝崩溃与非法返回值。
 */
-TEST_CASE("numth/prime", is_prime_n_constructive_spsp) {
+TEST_CASE("numth/prime", prob_prime_n_constructive_spsp) {
     const u64 n_values[] = {2047ull, 3277ull, 4033ull, 4681ull, 8321ull, 15841ull, 29341ull};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
         u64 n = n_values[n_index];
@@ -257,7 +257,7 @@ TEST_CASE("numth/prime", is_prime_n_constructive_spsp) {
         int p = MC_EXP[p_index];
         mp_size_t nn = mersenne_limbs(buf, p);
         for (int s = 0; s <= 7; ++s) {
-            int r = lmmp_is_prime_n_(buf, nn, s);
+            int r = lmmp_prob_prime_n_(buf, nn, s);
             if (p == 131 && s >= 1)
                 TEST_CHECK_MSG(r == 0, "M131 factor 263 caught by trial bound >=300");
             else
@@ -272,7 +272,7 @@ TEST_CASE("numth/prime", is_prime_n_constructive_spsp) {
         int k = k_values[k_index];
         mp_size_t nn = k2t_limbs(buf, 1 << k, 1, 1);
         for (int s = 0; s <= 7; ++s) {
-            int r = lmmp_is_prime_n_(buf, nn, s);
+            int r = lmmp_prob_prime_n_(buf, nn, s);
             TEST_CHECK_MSG(r == 0 || r == 2, "fermat composite (misjudge allowed)");
         }
     }
@@ -294,7 +294,7 @@ TEST_CASE("numth/prime", is_prime_n_constructive_spsp) {
     for (size_t c_index = 0; c_index < ARRAY_SIZE(carm); ++c_index) {
         const struct carmichael_case c = carm[c_index];
         for (int s = 0; s <= 7; ++s) {
-            int r = lmmp_is_prime_n_(c.l, 3, s);
+            int r = lmmp_prob_prime_n_(c.l, 3, s);
             TEST_CHECK_MSG(r == 0 || r == 2, "carmichael adversarial (misjudge allowed)");
         }
     }
@@ -302,7 +302,7 @@ TEST_CASE("numth/prime", is_prime_n_constructive_spsp) {
 
 /* p1*p2 / p1*p2*p3 乘积合数：素因子均为已证素数或确定性 u64 素数，
    无小因子（试除不可达），允许概率性误判 */
-TEST_CASE("numth/prime", is_prime_n_product_composites) {
+TEST_CASE("numth/prime", prob_prime_n_product_composites) {
     mp_limb_t a[512], b[512], t1[1024], t2[1024];
     mp_size_t an = mersenne_limbs(a, 521); /* 9 limb */
     mp_size_t bn = mersenne_limbs(b, 607); /* 10 limb */
@@ -311,7 +311,7 @@ TEST_CASE("numth/prime", is_prime_n_product_composites) {
     lmmp_mul_(t1, b, bn, a, an);
     mp_size_t dn = limbs_norm(t1, an + bn);
     for (int s = 0; s <= 7; ++s) {
-        int r = lmmp_is_prime_n_(t1, dn, s);
+        int r = lmmp_prob_prime_n_(t1, dn, s);
         TEST_CHECK_MSG(r == 0 || r == 2, "semiprime product (misjudge allowed)");
     }
 
@@ -322,7 +322,7 @@ TEST_CASE("numth/prime", is_prime_n_product_composites) {
     const int s_values[] = {0, 4, 7};
     for (size_t s_index = 0; s_index < ARRAY_SIZE(s_values); ++s_index) {
         int s = s_values[s_index];
-        int r = lmmp_is_prime_n_(t2, en, s);
+        int r = lmmp_prob_prime_n_(t2, en, s);
         TEST_CHECK_MSG(r == 0 || r == 2, "triprime product (misjudge allowed)");
     }
 
@@ -337,7 +337,7 @@ TEST_CASE("numth/prime", is_prime_n_product_composites) {
     lmmp_mul_(t2, t1, 4, f[2], 2);
     mp_size_t nn = (t2[3] != 0) ? 4 : 3;
     for (int s = 0; s <= 7; ++s) {
-        int r = lmmp_is_prime_n_(t2, nn, s);
+        int r = lmmp_prob_prime_n_(t2, nn, s);
         TEST_CHECK_MSG(r == 0 || r == 2, "u64 triple product (misjudge allowed)");
     }
 }
@@ -347,7 +347,7 @@ TEST_CASE("numth/prime", is_prime_n_product_composites) {
     {127,128,129} / {191,192,193} / {255,256,257}（nn = 3/4/5）。素性经
     Proth 证书判定：认证为素数则硬断言全档 ==2，否则按合数容许域
 */
-TEST_CASE("numth/prime", is_prime_n_v2_boundary) {
+TEST_CASE("numth/prime", prob_prime_n_v2_boundary) {
     mp_limb_t n[512];
     const int t_values[] = {127, 128, 129, 191, 192, 193, 255, 256, 257};
     for (size_t t_index = 0; t_index < ARRAY_SIZE(t_values); ++t_index) {
@@ -355,7 +355,7 @@ TEST_CASE("numth/prime", is_prime_n_v2_boundary) {
         mp_size_t nn = k2t_limbs(n, t, 3, 1);
         bool prime = proth_certified(n, nn, t);
         for (int s = 0; s <= 7; ++s) {
-            int r = lmmp_is_prime_n_(n, nn, s);
+            int r = lmmp_prob_prime_n_(n, nn, s);
             if (prime)
                 TEST_CHECK_MSG(r == 2, "proth-certified prime at v2 boundary");
             else
@@ -365,11 +365,11 @@ TEST_CASE("numth/prime", is_prime_n_v2_boundary) {
 }
 
 void test_prime_n(void) {
-    TEST_RUN("numth/prime", is_prime_n_proven_primes);
-    TEST_RUN("numth/prime", is_prime_n_notrial_agree);
-    TEST_RUN("numth/prime", is_prime_n_deterministic_reject);
-    TEST_RUN("numth/prime", is_strong_lucas_n);
-    TEST_RUN("numth/prime", is_prime_n_constructive_spsp);
-    TEST_RUN("numth/prime", is_prime_n_product_composites);
-    TEST_RUN("numth/prime", is_prime_n_v2_boundary);
+    TEST_RUN("numth/prime", prob_prime_n_proven_primes);
+    TEST_RUN("numth/prime", prob_prime_n_notrial_agree);
+    TEST_RUN("numth/prime", prob_prime_n_deterministic_reject);
+    TEST_RUN("numth/prime", strong_lucas_test_n);
+    TEST_RUN("numth/prime", prob_prime_n_constructive_spsp);
+    TEST_RUN("numth/prime", prob_prime_n_product_composites);
+    TEST_RUN("numth/prime", prob_prime_n_v2_boundary);
 }

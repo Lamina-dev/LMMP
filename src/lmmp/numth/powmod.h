@@ -65,7 +65,7 @@
 
 /* REDC 梯子上下文：模数一侧的全部预计算（ninv/one/m1/梅森折叠分派）与工作区。
    arena 分段布局（lmmp_mont_need_，随规模与 anchors 裁剪）：
-     anchors：one(n) | m1(n)          —— 蒙域 ±1 探测基准（is_prime_n 用）
+     anchors：one(n) | m1(n)          —— 蒙域 ±1 探测基准（prob_prime_n 用）
      basecase（n < REDC_BASECASE_THRESHOLD）：无 core 段
      中层：ninv(n) | q(n) | mscratch(2n) | mulhi(2n)                == 6n
      梅森折叠层（n >= REDC_MERSENNE_THRESHOLD）：mulhi(2n) 换

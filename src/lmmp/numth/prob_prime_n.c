@@ -41,7 +41,7 @@
     > (log n)^(1/3)）知窄基底类的最坏/对抗情形弱于全宽随机轮，本"1+n"
     搭配定位于随机候选（keygen）场景。
 
-    Proth 形状独立入口 lmmp_is_prothprime_(k, n)（判 k*2^n+1，k 奇 < 2^32，
+    Proth 形状独立入口 lmmp_prob_proth_prime_(k, n)（判 k*2^n+1，k 奇 < 2^32，
     契约 k>0 奇、n>0）
 */
 
@@ -70,7 +70,7 @@ FIXME: 不使用固定的试除上限，而是根据输入的长度来决定试�
 static const ushort ipn_trial_bound[8] = {100, 300, 1000, 3000, 1000, 3000, 5000, 10000};
 
 /* 蒙域加倍 x+x-m。值 < 2m：进位回绕（2x >= B^n）时 B^n 与 m 的差额由
-   减法借位在 B^n 下恰巧抵消，回绕结果即 2x-m（见 is_prime_2.c mont2_dbl）*/
+   减法借位在 B^n 下恰巧抵消，回绕结果即 2x-m（见 prob_prime_2.c mont2_dbl）*/
 static inline void ipn_mont_dbl_(mp_ptr dst, mp_srcptr x, const lmmp_mont_t* restrict mc) {
     mp_limb_t c = lmmp_add_n_(dst, x, x, mc->n);
     if (c)
@@ -329,7 +329,7 @@ static int ipn_sprp_1_(
 }
 
 /* (b|A) 二进制算法：A 奇，b < A（移位/比较/减法，几次迭代），
-   与 is_prime_2.c 的 jacobi_small 同源 */
+   与 prob_prime_2.c 的 jacobi_small 同源 */
 static inline int ipn_jacobi_small_(ulong b, ulong A) {
     int sign = 1;
     if (b == 0) return 0;
@@ -445,7 +445,7 @@ static int ipn_lucas_i_(
     }
 
     /*
-       BFW 强化（Baillie-Fiori-Wagstaff 2021，同 is_prime_2.c）：判据
+       BFW 强化（Baillie-Fiori-Wagstaff 2021，同 prob_prime_2.c）：判据
        命中不早退，链尾统一追加 vpsp（V_{n+1} ≡ 2Q）与 Q-Euler
        （Q^{(n+1)/2} ≡ ±Q）检查，素数必然全过、合数严格多拒。代价：
        s>=2（n ≡ 3 mod 4）命中者本付 Q^d 重建，仅 +1 平方 REDC；s=1
@@ -503,7 +503,7 @@ static int ipn_lucas_i_(
     return hit;
 }
 
-int lmmp_is_strong_lucas_(mp_srcptr np, mp_size_t nn) {
+int lmmp_strong_lucas_test_(mp_srcptr np, mp_size_t nn) {
     lmmp_param_assert(np != NULL);
     lmmp_param_assert(nn > 2 && np[nn - 1] > 0);
     lmmp_param_assert(np[0] % 2 == 1);
@@ -643,7 +643,7 @@ composite:
     return 0;
 }
 
-int lmmp_is_prime_n_(mp_srcptr np, mp_size_t nn, int strength) {
+int lmmp_prob_prime_n_(mp_srcptr np, mp_size_t nn, int strength) {
     lmmp_param_assert(np != NULL);
     lmmp_param_assert(nn > 2 && np[nn - 1] > 0);
     lmmp_param_assert(strength >= 0 && strength <= 7);
@@ -656,7 +656,7 @@ int lmmp_is_prime_n_(mp_srcptr np, mp_size_t nn, int strength) {
     return ipn_notrial_i_(np, nn, strength);
 }
 
-int lmmp_is_prime_n_notrial_(mp_srcptr np, mp_size_t nn, int strength) {
+int lmmp_prob_prime_n_notrial_(mp_srcptr np, mp_size_t nn, int strength) {
     lmmp_param_assert(np != NULL);
     lmmp_param_assert(nn > 2 && np[nn - 1] > 0);
     lmmp_param_assert(strength >= 0 && strength <= 7);
@@ -712,8 +712,8 @@ static int ipn_proth_i_(mp_srcptr np, mp_size_t nn, ulong kk, mp_bitcnt_t ne) {
     }
     if (j == 0) return 0; /* gcd(a,N) > 1 且 a < N（N > 2^64 > a）*/
     if (j == 1) {
-        if (nn == 2) return lmmp_is_prime_2_(np[0], np[1]);
-        return lmmp_is_prime_n_(np, nn, 4);
+        if (nn == 2) return lmmp_prob_prime_2_(np[0], np[1]);
+        return lmmp_prob_prime_n_(np, nn, 4);
     }
 
     TEMP_DECL;
@@ -765,7 +765,7 @@ static int ipn_proth_i_(mp_srcptr np, mp_size_t nn, ulong kk, mp_bitcnt_t ne) {
     return ret;
 }
 
-int lmmp_is_prothprime_(uint k, mp_size_t n) {
+int lmmp_prob_proth_prime_(uint k, mp_size_t n) {
     lmmp_param_assert(k > 0 && n > 0);
     lmmp_param_assert((k & 1) == 1);
     ulong kk = k;
@@ -776,11 +776,11 @@ int lmmp_is_prothprime_(uint k, mp_size_t n) {
     if (ne + bk <= 64) return lmmp_is_prime_ulong_((kk << ne) + 1) ? 1 : 0;
 
     /* ne < 64：kk 簇低位与 limb0 的 1 共享 limb（N < 2^32*2^63 < 2^96，恰
-       双 limb），非稀疏形状——走 lmmp_is_prime_2_ 三态路径值透传
+       双 limb），非稀疏形状——走 lmmp_prob_prime_2_ 三态路径值透传
        （<SWbound 确定性返回 1，之上 BPSW 型返回 2） */
     if (ne < 64) {
         u128 N = ((u128)kk << ne) + 1;
-        return lmmp_is_prime_2_((mp_limb_t)N, (mp_limb_t)(N >> 64));
+        return lmmp_prob_prime_2_((mp_limb_t)N, (mp_limb_t)(N >> 64));
     }
 
     /* 普罗斯定理驱动域：ne >= 64 ⟹ N >= 2^64 且 limb0 恒为纯 1（kk 簇整

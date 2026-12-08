@@ -117,7 +117,7 @@ LMMP_API lmmp_strong_rng_t* lmmp_strong_rng_init_(mp_size_t k, unsigned seed);
  * @warning rng!=NULL, k>0
  * @note 若k<=rng->stream.k，则不进行任何操作。否则，将rng内部状态拓展至k维度。
  */
-LMMP_API void lmmp_strong_rng_extern_(lmmp_strong_rng_t* rng, mp_size_t k);
+LMMP_API void lmmp_strong_rng_extend_(lmmp_strong_rng_t* rng, mp_size_t k);
 
 /**
  * @brief 销毁强随机数生成器
