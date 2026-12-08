@@ -113,7 +113,7 @@ static bool check_path(const lmmp_tune_bench* bench, mp_srcptr q) {
     return lmmp_cmp_(result, q, context->qn) == 0;
 }
 
-static void prepare_metadata(void* opaque) {
+static int prepare_metadata(void* opaque) {
     tune_state* state = opaque;
     const mp_size_t basecase = lmmp_tune_DIVEXACT_BASECASE_THRESHOLD;
     const mp_size_t min_dn = basecase > 2 ? basecase : 3;
@@ -126,6 +126,7 @@ static void prepare_metadata(void* opaque) {
         state->dn_points[state->dn_count++] = upper;
     }
     state->spec->total_points = 4 * state->dn_count;
+    return EXIT_SUCCESS;
 }
 
 static int prepare_tuning(void* opaque) {

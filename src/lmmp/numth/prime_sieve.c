@@ -20,19 +20,21 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/prime_table.h"
-#include "mparam.h"
 #include "impl/inlines.h"
+#include "impl/lmmp_sync.h"
+#include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
+#include "mparam.h"
 
 
 typedef struct prime_int {
-    lmmp_hardware_buffer_t storage;  // mod-30 位图（1 为素数，字节 b 位 s 代表数 30b+res8[s]）
-    uint map_size;               // 已填充的位图字数
-    uint max;                    // 位图记录的最大值
+    lmmp_hardware_buffer_t storage;  // mod-30 位图（1 为素数，字节 b 位 s 代表数 30b+res8[s]），仅锁内写
+    uint map_size;                   // 已填充的位图字数，仅锁内写
+    _Atomic uint max;                // 已开放读取的最大值，恒字对齐（240*k-1）
 } prime_int;
 
-static LMMP_THREAD_LOCAL prime_int global_prime_int_table;
+static prime_int global_prime_int_table;
+LMMP_MUTEX_DEFINE(prime_sieve_lock);
 
 #define G global_prime_int_table
 
@@ -117,17 +119,31 @@ static void fill_pattern(uchar* restrict dst, uint b0, uint bend, const uchar* r
 }
 
 void lmmp_prime_int_table_init_(uint n) {
-    if (n < PRIME_SHORT_TABLE_N || G.max >= n)
+    if (n < PRIME_SHORT_TABLE_N || lmmp_load_acquire(&G.max) >= n)
         return;
 
+    lmmp_mutex_lock(&prime_sieve_lock);
+    /* 锁内再查一次：并发首建只构建一次。 */
+    if (lmmp_load_acquire(&G.max) >= n) {
+        lmmp_mutex_unlock(&prime_sieve_lock);
+        return;
+    }
+
     uint old_size = G.map_size; // 旧表字数（0 表示首次初始化）
-    uint old_max = G.max;
+    uint old_max = lmmp_load_acquire(&G.max);
     uint new_size = prime_table_words(n);
+
+    /* 整字对齐发布：筛到第 new_size 个字的全部位，使 max 恒为 240*k-1。
+     * 扩容时旧字已发布、永不再写，新标记只落在旧字数之上的新字，消除末字竞争。
+     * n_eff 用 ulong 中间量避免 240*new_size 回绕，钳制到 MP_UINT_MAX。 */
+    ulong n_eff = (ulong)new_size * 240 - 1;
+    if (n_eff > MP_UINT_MAX) n_eff = MP_UINT_MAX;
+    lmmp_debug_assert(new_size > old_size); // 整字对齐后每次扩容必增字
 
     // 按 uint 全域定容，扩展时保留旧位图的地址。
     const size_t limit = (size_t)prime_table_words(MP_UINT_MAX) * sizeof(lmmp_bitset_t);
     uchar* restrict p = lmmp_grow_hardware_buffer(&G.storage, (size_t)new_size * sizeof(lmmp_bitset_t), limit);
-    uint limit_idx = wheel_leq_idx(n); // 有效位上界（含），对应 <= n 的最大 wheel 数
+    uint limit_idx = wheel_leq_idx((uint)n_eff); // 有效位上界（含），对应 <= n_eff 的最大 wheel 数
     uint skip_num = 0, skip_to = 0;    // 扩容时旧区域之后的第一个 wheel 数及其位下标
     if (old_max != 0) {
         // 宽类型算后继 wheel 数：old_max 贴近 2^32 时 uint 中间量回绕，得到
@@ -145,7 +161,7 @@ void lmmp_prime_int_table_init_(uint n) {
         }
     }
 
-    ushort sqrt_n = n > 4294836225 ? 0xffff : (ushort)sqrt(n);
+    ushort sqrt_n = n_eff > 4294836225UL ? 0xffff : (ushort)sqrt((double)n_eff);
     uint max_idx = lmmp_prime_cnt16_(sqrt_n); // 筛质数个数上界（不含），质数从下标 5（=13）起
 
     /*
@@ -251,7 +267,9 @@ void lmmp_prime_int_table_init_(uint n) {
         p[0] = 0xFE;
     }
     G.map_size = new_size;
-    G.max = n;
+    /* 先写数据与 map_size，再 release 推进 max；读者见 max 即见其下全部位。 */
+    lmmp_store_release(&G.max, (uint)n_eff);
+    lmmp_mutex_unlock(&prime_sieve_lock);
 }
 
 int lmmp_is_prime_table_(uint p) {
@@ -260,7 +278,7 @@ int lmmp_is_prime_table_(uint p) {
         if (prime_short_table[i - 1] == p)
             return 1;
         return 0;
-    } else if (p > G.max) {
+    } else if (p > lmmp_load_acquire(&G.max)) {
         return -1;
     } else {
         // p>=3
@@ -277,7 +295,6 @@ int lmmp_is_prime_table_(uint p) {
 
 void lmmp_prime_cache_init_(prime_cache_t* cache, uint n) {
     lmmp_param_assert(n > 2);
-    lmmp_param_assert(n <= G.max);
     cache->marker = (lmmp_temp_marker_t){0};
     cache->pp = lmmp_temp_alloc(&cache->marker, lmmp_alloc_bytes(PRIME_CACHE_SIZE, sizeof(uint)));
     cache->size = 0;
@@ -344,7 +361,7 @@ void lmmp_prime_cache_next_(prime_cache_t* cache) {
         ulong base = (ulong)cache->end_idx * 240;
         DEC_WORD(m, base)
         lmmp_debug_assert(size <= PRIME_CACHE_SIZE);
-        cache->start_idx = G.map_size;
+        cache->start_idx = cache->end_idx + 1; // 越过末字，标记迭代结束（不锁外读全局字数）
         cache->size = size;
         cache->is_end = 1;
         return;
@@ -382,7 +399,9 @@ ushort lmmp_prime_cnt16_(ushort n) {
 }
 
 void lmmp_prime_int_table_free_(void) {
+    lmmp_mutex_lock(&prime_sieve_lock);
     lmmp_free_hardware_buffer(&G.storage);
-    G.max = 0;
+    lmmp_store_release(&G.max, 0);
     G.map_size = 0;
+    lmmp_mutex_unlock(&prime_sieve_lock);
 }

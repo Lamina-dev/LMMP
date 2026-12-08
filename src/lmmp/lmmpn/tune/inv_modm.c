@@ -26,8 +26,17 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/common.h"
+#include "tune/runner.h"
 #include "tune/params.h"
+
+/*
+Tune target: INV_MODM_THRESHOLD。
+Dispatch: 逆元牛顿迭代按阈值选择余量乘积的实现。
+Forced paths: 在完整递归入口中绑定候选阈值。
+Equivalence: 对照路径使用相同输入。
+Scoring: 按相同输入计入各候选的耗时。
+Oracle: 用逆元的乘积恒等式验证。
+*/
 
 /* 牛顿步残差积 plain ↔ 梅森分派阈值：INV_MODM_THRESHOLD 在 newton_ 每步内部
    （na<T || mn>=na+nr → plain mul，否则 mul_mersenne_ 分发 dc/fft），不是
@@ -100,164 +109,124 @@ static int check_identity(mp_srcptr numa, mp_size_t na, mp_srcptr in, mp_ptr scr
     return 1;
 }
 
-static void print_info(void) {
-    printf("program=tune_lmmpn_inv_modm\n");
-    printf("parameter=INV_MODM_THRESHOLD\n");
-    printf("consumer=invappr_newton_ per-step residual product gate (dispatch mersenne dc/fft)\n");
-    printf("binding_mode=runtime-branch\n");
-    printf("default=%llu\n", (unsigned long long)INV_MODM_THRESHOLD);
-    printf("current=%llu\n", (unsigned long long)lmmp_tune_INV_MODM_THRESHOLD);
-    printf("candidate_range=%d..%d step=%d\n", CANDIDATE_MIN, CANDIDATE_MAX, CANDIDATE_STEP);
-    printf("input_range=root na %d..%d step=%d (full deployed scan)\n", MIN_N, MAX_N, STEP_N);
-    lmmp_tune_print_env();
+typedef struct {
+    mp_ptr storage;
+    mp_ptr numa, out, ref, scratch;
+    double scores[CANDIDATE_MAX + 1];
+    unsigned long counts[CANDIDATE_MAX + 1];
+    mp_size_t saved_threshold;
+    unsigned stable_points, unstable_points;
+    bool threshold_saved;
+} tune_state;
+
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
+    const mp_size_t stride = MAX_N + 4;
+    state->storage = alloc_limbs(3 * stride + 6 * MAX_N + 16);
+    if (state->storage == NULL) {
+        fprintf(stderr, "cannot allocate tune buffers\n");
+        return EXIT_FAILURE;
+    }
+    state->numa = state->storage;
+    state->out = state->numa + stride;
+    state->ref = state->out + stride;
+    state->scratch = state->ref + stride;
+    state->saved_threshold = lmmp_tune_INV_MODM_THRESHOLD;
+    state->threshold_saved = true;
+    return EXIT_SUCCESS;
+}
+
+static void cleanup_tuning(void* opaque) {
+    tune_state* state = opaque;
+    if (state->threshold_saved) lmmp_tune_INV_MODM_THRESHOLD = state->saved_threshold;
+    if (state->storage != NULL) lmmp_free(state->storage);
+}
+
+static int measure_size(tune_state* state, const lmmp_tune_options* options, mp_size_t n) {
+    fill_random(state->numa, n, (mp_limb_t)(options->seed + 4 * n));
+    lmmp_tune_INV_MODM_THRESHOLD = state->saved_threshold;
+    lmmp_invappr_newton_(state->ref, state->numa, n);
+    if (!check_identity(state->numa, n, state->ref, state->scratch)) {
+        fprintf(stderr, "inv identity mismatch at n=%llu\n", (unsigned long long)n);
+        return EXIT_FAILURE;
+    }
+    /* 参考曲线：全 plain（T=MAX_N+1）与全 mersenne（T=1） */
+    for (int pass = 0; pass < 2; ++pass) {
+        measure_context ctx = {.dst = state->out, .numa = state->numa, .na = n,
+                               .bind_threshold = pass == 0 ? MAX_N + 1 : 1};
+        lmmp_tune_bench bench = {.bind = bind_threshold, .reset = reset_output, .call = call_newton, .context = &ctx};
+        double us, mad;
+        unsigned retries;
+        if (!lmmp_tune_measure(&bench, options, &us, &mad, &retries)) {
+            fprintf(stderr, "reference measurement failed at n=%llu pass=%d\n", (unsigned long long)n, pass);
+            return EXIT_FAILURE;
+        }
+        lmmp_tune_verbosef(options, "# ref n=%llu %s us=%.6f mad=%.6f retries=%u\n", (unsigned long long)n,
+                           pass == 0 ? "all_plain" : "all_mersenne", us, mad, retries);
+    }
+    for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; candidate += CANDIDATE_STEP) {
+        measure_context ctx = {.dst = state->out, .numa = state->numa, .na = n,
+                               .bind_threshold = (mp_size_t)candidate};
+        lmmp_tune_INV_MODM_THRESHOLD = (mp_size_t)candidate;
+        lmmp_invappr_newton_(state->out, state->numa, n);
+        lmmp_tune_INV_MODM_THRESHOLD = state->saved_threshold;
+        if (!check_identity(state->numa, n, state->out, state->scratch)) {
+            fprintf(stderr, "candidate identity mismatch at n=%llu T=%d\n", (unsigned long long)n, candidate);
+            return EXIT_FAILURE;
+        }
+        lmmp_tune_bench bench = {.bind = bind_threshold, .reset = reset_output, .call = call_newton, .context = &ctx};
+        double us, mad;
+        unsigned retries;
+        if (!lmmp_tune_measure(&bench, options, &us, &mad, &retries)) {
+            fprintf(stderr, "measurement failed at n=%llu T=%d\n", (unsigned long long)n, candidate);
+            return EXIT_FAILURE;
+        }
+        int stable = mad <= options->mad_limit;
+        if (stable) ++state->stable_points;
+        else ++state->unstable_points;
+        lmmp_tune_verbosef(options, "%llu %d %.6f %.6f %u %d\n", (unsigned long long)n, candidate, us, mad, retries,
+                           stable);
+        state->scores[candidate] += us;
+        ++state->counts[candidate];
+    }
+    return EXIT_SUCCESS;
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    tune_state* state = opaque;
+    lmmp_tune_verbosef(options, "# candidate_range=%d..%d step=%d input=root na %d..%d step=%d\n", CANDIDATE_MIN,
+                       CANDIDATE_MAX, CANDIDATE_STEP, MIN_N, MAX_N, STEP_N);
+    lmmp_tune_verbosef(options, "# full deployed scan: threshold gates every Newton step, no root-only curve reuse\n");
+    lmmp_tune_verbosef(options, "# INV_NEWTON=%llu pins ladder depth; MUL_MERSENNE_* unbound (default dispatch)\n",
+                       (unsigned long long)lmmp_tune_INV_NEWTON_THRESHOLD);
+    lmmp_tune_verbosef(options, "# n candidate us mad retries stable\n");
+
+    for (mp_size_t n = MIN_N; n <= MAX_N; n += STEP_N) {
+        if (measure_size(state, options, n) != EXIT_SUCCESS)
+            return EXIT_FAILURE;
+        lmmp_tune_progress_step(progress, "na=%llu", (unsigned long long)n);
+    }
+    lmmp_tune_progress_finish(progress);
+    lmmp_tune_report_scores(options, "INV_MODM_THRESHOLD", state->scores, state->counts, CANDIDATE_MIN, CANDIDATE_MAX,
+                            CANDIDATE_STEP, (int)state->saved_threshold, state->stable_points,
+                            state->stable_points + state->unstable_points, NULL, NULL);
+    return EXIT_SUCCESS;
 }
 
 int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    if (!lmmp_tune_parse(argc, argv, &options))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage("tune_lmmpn_inv_modm");
-        return EXIT_SUCCESS;
-    }
-
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    setvbuf(stdout, NULL, _IOLBF, 4096);
-    if (options.action == LMMP_TUNE_INFO) {
-        print_info();
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current("INV_MODM_THRESHOLD", (unsigned long long)INV_MODM_THRESHOLD,
-                                (unsigned long long)lmmp_tune_INV_MODM_THRESHOLD);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-
-    const mp_size_t stride = MAX_N + 4;
-    mp_ptr storage = alloc_limbs(3 * stride + 6 * MAX_N + 16);
-    if (storage == NULL) {
-        fprintf(stderr, "cannot allocate tune buffers\n");
-        lmmp_global_deinit();
-        return EXIT_FAILURE;
-    }
-    mp_ptr numa = storage;
-    mp_ptr out = numa + stride;
-    mp_ptr ref = out + stride;
-    mp_ptr scratch = ref + stride;
-    double scores[CANDIDATE_MAX + 1] = {0};
-    unsigned long counts[CANDIDATE_MAX + 1] = {0};
-    mp_size_t saved_threshold = lmmp_tune_INV_MODM_THRESHOLD;
-    unsigned stable_points = 0, unstable_points = 0;
-
-    printf("# program=tune_lmmpn_inv_modm\n");
-    printf("# parameter=INV_MODM_THRESHOLD\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)INV_MODM_THRESHOLD, options.seed, options.samples, options.min_ms, options.mad_limit);
-    printf("# candidate_range=%d..%d step=%d input=root na %d..%d step=%d\n", CANDIDATE_MIN, CANDIDATE_MAX,
-           CANDIDATE_STEP, MIN_N, MAX_N, STEP_N);
-    printf("# full deployed scan: threshold gates every Newton step, no root-only curve reuse\n");
-    printf("# INV_NEWTON=%llu pins ladder depth; MUL_MERSENNE_* unbound (default dispatch)\n",
-           (unsigned long long)lmmp_tune_INV_NEWTON_THRESHOLD);
-    lmmp_tune_print_env_comment();
-    printf("# n candidate us mad retries stable\n");
-
-    int result = EXIT_SUCCESS;
-    for (mp_size_t n = MIN_N; n <= MAX_N && result == EXIT_SUCCESS; n += STEP_N) {
-        fill_random(numa, n, (mp_limb_t)(options.seed + 4 * n));
-        /* 参考输出：默认阈值（上一轮候选测量绑定的值须先恢复）；锚点先于计时 */
-        lmmp_tune_INV_MODM_THRESHOLD = saved_threshold;
-        lmmp_invappr_newton_(ref, numa, n);
-        if (!check_identity(numa, n, ref, scratch)) {
-            fprintf(stderr, "inv identity mismatch at n=%llu\n", (unsigned long long)n);
-            result = EXIT_FAILURE;
-            break;
-        }
-        /* 参考曲线：全 plain（T=MAX_N+1）与全 mersenne（T=1） */
-        for (int pass = 0; pass < 2; ++pass) {
-            measure_context ctx = {.dst = out,
-                                   .numa = numa,
-                                   .na = n,
-                                   .bind_threshold = pass == 0 ? MAX_N + 1 : 1};
-            lmmp_tune_bench bench = {.bind = bind_threshold, .reset = reset_output, .call = call_newton, .context = &ctx};
-            double us, mad;
-            unsigned retries;
-            if (!lmmp_tune_measure(&bench, &options, &us, &mad, &retries)) {
-                fprintf(stderr, "reference measurement failed at n=%llu pass=%d\n", (unsigned long long)n, pass);
-                result = EXIT_FAILURE;
-                break;
-            }
-            printf("# ref n=%llu %s us=%.6f mad=%.6f retries=%u\n", (unsigned long long)n,
-                   pass == 0 ? "all_plain" : "all_mersenne", us, mad, retries);
-        }
-        if (result != EXIT_SUCCESS)
-            break;
-
-        for (int candidate = CANDIDATE_MIN; candidate <= CANDIDATE_MAX; candidate += CANDIDATE_STEP) {
-            measure_context ctx = {.dst = out, .numa = numa, .na = n, .bind_threshold = (mp_size_t)candidate};
-            /* 正确性：候选路径结果与参考 ±1 容差（此处用恒等式独立校验） */
-            lmmp_tune_INV_MODM_THRESHOLD = (mp_size_t)candidate;
-            lmmp_invappr_newton_(out, numa, n);
-            lmmp_tune_INV_MODM_THRESHOLD = saved_threshold;
-            if (!check_identity(numa, n, out, scratch)) {
-                fprintf(stderr, "candidate identity mismatch at n=%llu T=%d\n", (unsigned long long)n, candidate);
-                result = EXIT_FAILURE;
-                break;
-            }
-            lmmp_tune_bench bench = {.bind = bind_threshold, .reset = reset_output, .call = call_newton, .context = &ctx};
-            double us, mad;
-            unsigned retries;
-            if (!lmmp_tune_measure(&bench, &options, &us, &mad, &retries)) {
-                fprintf(stderr, "measurement failed at n=%llu T=%d\n", (unsigned long long)n, candidate);
-                result = EXIT_FAILURE;
-                break;
-            }
-            int stable = mad <= options.mad_limit;
-            if (stable)
-                ++stable_points;
-            else
-                ++unstable_points;
-            printf("%llu %d %.6f %.6f %u %d\n", (unsigned long long)n, candidate, us, mad, retries, stable);
-            scores[candidate] += us;
-            ++counts[candidate];
-        }
-    }
-
-    if (result == EXIT_SUCCESS) {
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            if (unstable_points > 0)
-                printf("# note: %u unstable point(s) retained in scoring\n", unstable_points);
-            /* 候选按步长稀疏，recommend 的逐整数遍历不适用，自行汇总 */
-            int best = CANDIDATE_MIN;
-            for (int c = CANDIDATE_MIN + CANDIDATE_STEP; c <= CANDIDATE_MAX; c += CANDIDATE_STEP)
-                if (counts[c] && scores[c] / counts[c] < scores[best] / counts[best])
-                    best = c;
-            double best_score = scores[best] / counts[best];
-            int flat_low = best, flat_high = best;
-            while (flat_low - CANDIDATE_STEP >= CANDIDATE_MIN &&
-                   scores[flat_low - CANDIDATE_STEP] / counts[flat_low - CANDIDATE_STEP] <= best_score * 1.01)
-                flat_low -= CANDIDATE_STEP;
-            while (flat_high + CANDIDATE_STEP <= CANDIDATE_MAX &&
-                   scores[flat_high + CANDIDATE_STEP] / counts[flat_high + CANDIDATE_STEP] <= best_score * 1.01)
-                flat_high += CANDIDATE_STEP;
-            for (int c = CANDIDATE_MIN; c <= CANDIDATE_MAX; c += CANDIDATE_STEP)
-                printf("# badness candidate=%d avg_us=%.6f\n", c, scores[c] / counts[c]);
-            printf("# recommended=%d\n", best);
-            printf("# recommended_avg_us=%.6f\n", best_score);
-            printf("# flat_within_1pct=%d..%d\n", flat_low, flat_high);
-            printf("# current=%llu\n", (unsigned long long)saved_threshold);
-            printf("# points=%lu\n", counts[best]);
-            printf("recommended INV_MODM_THRESHOLD = %d\n", best);
-        }
-    }
-    lmmp_tune_INV_MODM_THRESHOLD = saved_threshold;
-    lmmp_free(storage);
-    lmmp_global_deinit();
-    return result;
+    tune_state state = {0};
+    const lmmp_tune_param_value parameters[] = {
+        {"INV_MODM_THRESHOLD", (double)INV_MODM_THRESHOLD, (double)lmmp_tune_INV_MODM_THRESHOLD, false, false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_lmmpn_inv_modm", .consumer = "Residual product in invappr_newton_",
+        .params = parameters, .param_count = ARRAY_SIZE(parameters),
+        .candidates = "16..256 step 16",
+        .inputs = "Root na=32..512 step 32",
+        .total_points = (MAX_N - MIN_N) / STEP_N + 1,
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec, .prepare = prepare_tuning, .run = run_tuning, .cleanup = cleanup_tuning,
+    };
+    return lmmp_tune_main(argc, argv, &app, &state);
 }

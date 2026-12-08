@@ -287,20 +287,21 @@ LMMP_NORETURN LMMP_API void lmmp_abort(lmmp_error_t type, const char *msg, const
 
 /**
  * @brief 使用 C 标准库分配 size 字节。分配失败时调用 lmmp_abort。
- * @warning size>0。
+ * @warning size>0
  * @return 非空指针。
  */
 LMMP_API void* lmmp_alloc(size_t size);
 
 /**
  * @brief 使用 C 标准库调整内存。分配失败时调用 lmmp_abort。
- * @warning size>0。
+ * @warning size>0
  * @return 非空指针。ptr 为空时返回新分配的内存。
  */
 LMMP_API void* lmmp_realloc(void* ptr, size_t size);
 
 /**
  * @brief 以 C 标准库的 free 语义释放内存。
+ * @note ptr 可以为 NULL
  */
 LMMP_API void lmmp_free(void* ptr);
 
@@ -394,15 +395,20 @@ LMMP_API void lmmp_fill(mp_ptr begin, mp_ptr end, mp_limb_t val);
 LMMP_API void lmmp_fill_n(mp_ptr dst, mp_size_t len, mp_limb_t val);
 
 /**
- * @brief 初始化当前线程的库内持久资源。
- * @note TEMP 缓冲池、素数位图、试除表和十进制幂表在首次使用时建立。
+ * @brief 初始化当前线程的库内持久资源，并登记一个进程引用。
+ * @note TEMP 缓冲池为线程局部，首次使用时建立。素数位图、试除表和十进制幂表
+ *       为进程共享，首次使用时建立一次，供所有线程读取。本函数幂等：同一线程
+ *       重复调用只登记一个引用。
  */
 LMMP_API void lmmp_global_init(void);
 
 /**
- * @brief 释放当前线程的库内持久资源。
- * @note 释放 TEMP 缓冲池和当前线程的按需表。再次建立缓冲池时调用 lmmp_global_init。
+ * @brief 释放当前线程的库内持久资源，并注销一个进程引用。
+ * @note 释放本线程的 TEMP 缓冲池。三张共享表仅在进程引用归零（最后一个线程
+ *       注销）时释放，归零后再次 init 可重建。再次建立缓冲池时调用 lmmp_global_init。
  * @warning 当前线程须无活动 TEMP 分配。线程退出前应调用此函数以归还线程资源。
+ *          最后一次 deinit 不得与任何库调用并发；使用共享表期间须持有 init 引用。
+ *          持表锁时 fork 会使子进程死锁，仅可在单线程期 fork。
  */
 LMMP_API void lmmp_global_deinit(void);
 

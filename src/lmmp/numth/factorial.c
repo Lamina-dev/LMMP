@@ -24,6 +24,7 @@
 
 #include "numth/ele_mul.h"
 #include "impl/inlines.h"
+#include "impl/longlong.h"
 #include "mparam.h"
 #include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
@@ -160,15 +161,139 @@ mp_size_t lmmp_factors_mul_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict 
     }
 }
 
-static inline void count_factors(fac_ptr fac, uint nfactors, uint n, uint p) {
-    uint pn = n;
+static inline uint count_exp(uint n, uint p, ulong inv) {
     uint e = 0;
-    while (pn > 0) {
-        pn /= p;
-        e += pn;
+    while (n >= p) {
+        _udiv32by32_q_preinv(n, n, inv);
+        e += n;
     }
-    fac[nfactors].f = p;
-    fac[nfactors].j = e;
+    return e;
+}
+
+/*
+    当 p > sqrt(n) 时，p^2 > n，勒让德公式仅剩一次项。
+    对任一非零商 q = floor(x / p)，在区间 [p, floor(x / q)] 内商恒定；
+    取 n、a、b 三项右端点的最小值，即得该段素数共用的指数与右端点。
+*/
+static inline uint ratio_seg(uint n, uint a, uint b, uint p, uint* restrict end) {
+    uint q = n / p;
+    uint r = n / q;
+    uint e = q;
+    if (p <= a) {
+        uint qa = a / p;
+        uint ra = a / qa;
+        if (ra < r)
+            r = ra;
+        e -= qa;
+    }
+    if (p <= b) {
+        uint qb = b / p;
+        uint rb = b / qb;
+        if (rb < r)
+            r = rb;
+        e -= qb;
+    }
+    *end = r;
+    return e;
+}
+
+ushort lmmp_factors_ratio_ushort_(fac_ptr restrict fac, ushort primen, ushort n, ushort a, ushort b) {
+    lmmp_param_assert(fac != NULL);
+    lmmp_param_assert((uint)a + b <= (uint)n);
+
+    uint root = (uint)lmmp_sqrt_ulong_(n);
+    ushort nfactors = 0;
+    ushort i = 1;
+
+    // 小素数段（p <= sqrt(n)）：保留预逆取商链处理高次幂
+    for (; i < primen; ++i) {
+        uint p = prime_short_table[i];
+        if (p > root)
+            break;
+        ulong inv = MP_ULONG_MAX / p + 1;
+        uint e = count_exp(n, p, inv) - count_exp(a, p, inv) - count_exp(b, p, inv);
+        if (e > 0) {
+            fac[nfactors].f = p;
+            fac[nfactors++].j = e;
+        }
+    }
+
+    // 大素数段（p > sqrt(n)）：按整除商分段批量填指数
+    uint end = 0;
+    uint e = 0;
+    while (i < primen) {
+        uint p = prime_short_table[i];
+        if (p > end)
+            e = ratio_seg(n, a, b, p, &end);
+        if (e > 0) {
+            do {
+                fac[nfactors].f = prime_short_table[i];
+                fac[nfactors++].j = e;
+                ++i;
+            } while (i < primen && prime_short_table[i] <= end);
+        } else {
+            if (prime_short_table[primen - 1] <= end)
+                break;
+            do {
+                ++i;
+            } while (prime_short_table[i] <= end);
+        }
+    }
+    return nfactors;
+}
+
+uint lmmp_factors_ratio_(fac_ptr restrict fac, uint n, uint a, uint b) {
+    lmmp_param_assert(fac != NULL);
+    lmmp_param_assert(n > MP_USHORT_MAX);
+    lmmp_param_assert((ulong)a + b <= (ulong)n);
+
+    lmmp_prime_int_table_init_(n);
+    uint root = (uint)lmmp_sqrt_ulong_(n);
+    uint nfactors = 0;
+    uint end = 0;
+    uint e = 0;
+
+    prime_cache_t cache;
+    lmmp_prime_cache_init_(&cache, n);
+    while (cache.is_end == 0) {
+        lmmp_prime_cache_next_(&cache);
+        const uint* pp = cache.pp;
+        uint cnt = cache.size;
+        uint i = 0;
+
+        // 小素数段（p <= sqrt(n)）：保留预逆取商链处理高次幂
+        for (; i < cnt && pp[i] <= root; ++i) {
+            uint p = pp[i];
+            ulong inv = MP_ULONG_MAX / p + 1;
+            uint exp = count_exp(n, p, inv) - count_exp(a, p, inv) - count_exp(b, p, inv);
+            if (exp > 0) {
+                fac[nfactors].f = p;
+                fac[nfactors++].j = exp;
+            }
+        }
+
+        // 大素数段（p > sqrt(n)）：按整除商分段，跨批次延续 [end, e]
+        while (i < cnt) {
+            uint p = pp[i];
+            if (p > end)
+                e = ratio_seg(n, a, b, p, &end);
+            if (e > 0) {
+                do {
+                    fac[nfactors].f = pp[i];
+                    fac[nfactors++].j = e;
+                    ++i;
+                } while (i < cnt && pp[i] <= end);
+            } else {
+                if (pp[cnt - 1] <= end)
+                    break;
+                do {
+                    ++i;
+                } while (pp[i] <= end);
+            }
+        }
+    }
+    lmmp_prime_cache_free_(&cache);
+    return nfactors;
 }
 
 mp_size_t lmmp_odd_factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n) {
@@ -176,22 +301,9 @@ mp_size_t lmmp_odd_factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n) {
     lmmp_param_assert(rn > 0);
     lmmp_param_assert(n > MP_USHORT_MAX);
 
-    lmmp_prime_int_table_init_(n);
     TEMP_DECL;
-    uint nfactors = lmmp_prime_size_(n);
-    fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
-    nfactors = 0;
-
-    prime_cache_t cache;
-    lmmp_prime_cache_init_(&cache, n);
-    while (cache.is_end == 0) {
-        lmmp_prime_cache_next_(&cache);
-        for (uint i = 0; i < cache.size; i++) {
-            // 对于阶乘n!，对于所有小于等于n的质数，贡献都至少为1
-            count_factors(fac, nfactors++, n, cache.pp[i]);
-        }
-    }
-    lmmp_prime_cache_free_(&cache);
+    fac_ptr restrict fac = TALLOC_TYPE(lmmp_prime_size_(n), fac_t);
+    uint nfactors = lmmp_factors_ratio_(fac, n, 0, 0);
 
     rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 

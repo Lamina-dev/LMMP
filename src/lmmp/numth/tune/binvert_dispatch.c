@@ -193,8 +193,8 @@ static void finish_tuning(const tune_state* state, const lmmp_tune_options* opti
              result.recommended / 256.0);
     snprintf(flat, sizeof(flat), "flat range   %.0f..%.0f (slopes %.4f..%.4f)", result.flat_low, result.flat_high,
              result.flat_low / 256.0, result.flat_high / 256.0);
-    snprintf(canonical, sizeof(canonical), "recommended BINVERT_UNBALANCE_SLOPE_THRESHOLD = %.0f (slope %.4f)",
-             result.recommended, result.recommended / 256.0);
+    snprintf(canonical, sizeof(canonical), "recommended BINVERT_UNBALANCE_SLOPE_THRESHOLD = %.0f",
+             result.recommended);
     const char* details[] = {recommended, flat};
     const lmmp_tune_result_text text = {.details = details,
                                         .detail_count = ARRAY_SIZE(details),

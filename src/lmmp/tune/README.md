@@ -4,6 +4,31 @@ This directory contains the shared tune layer. Every tune program must keep the
 threshold-specific measurement model, while the common layer owns the command line,
 output, progress, result calculation, and lifecycle.
 
+## Sampling and reports
+
+The shared one-dimensional and three-path scans measure the ends and interior
+of short intervals across the legal input grid (independently for each shape in
+multi-shape three-path ladders). They add points around changes
+in the faster path, close timings, and unstable readings. An interval can be
+left sparse when the measured points agree on a faster path by more than the
+sampling margin. Scores use the original input grid, with linear interpolation
+inside the agreed intervals so that measuring an interval more densely does
+not give it more weight. The final report includes the actual measurement count.
+Use a full grid to check for changes narrower than the spacing of the sampled
+points.
+
+For the inverse square-root and cube-root residual scans, thresholds that select
+the same path at every recursion level of a shape share one whole-entry timing.
+The current threshold is measured separately for each shape. Use `--full-grid`
+to measure every grid point or every candidate in these programs.
+Their flat ranges use at least 0.5 percentage points of tolerance and widen
+when stable measurements of the current path against itself show more variation.
+
+`--info` describes the available input and candidate ranges. Timing progress
+goes to stderr. The final `RESULT` section goes to stdout and ends with the
+canonical recommendation when one is available. Point timings and diagnostic
+comparisons are available through `--verbose FILE`.
+
 ## Required file shape
 
 1. LGPL header and includes.

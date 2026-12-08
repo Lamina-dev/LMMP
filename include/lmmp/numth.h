@@ -930,7 +930,7 @@ LMMP_API mp_size_t lmmp_odd_nPr_ushort_(mp_ptr dst, mp_size_t rn, ulong n, ulong
  * @param rn 结果指针的 limb 长度（nPr_size_ 函数的返回值 - bits/LIMB_BITS）
  * @param n 排列数的总数
  * @param r 排列数的选择数
- * @warning 0xffffffff>=n>=r, dst!=NULL, rn>0
+ * @warning 0xffff<n<=0xffffffff, r<=n, dst!=NULL, rn>0
  * @return 返回 dst 的实际 limb 长度
  */
 LMMP_API mp_size_t lmmp_odd_nPr_uint_(mp_ptr dst, mp_size_t rn, ulong n, ulong r);

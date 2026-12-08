@@ -53,7 +53,7 @@
 // 组合数计算中，奇数部分的缓冲区长度小于此阈值时使用朴素算法
 #define BINOMIAL_RN_BASECASE_THRESHOLD 18
 // 组合数计算中，K * nPr_n > 128 * fac_n 时走 div 路径，两种长度均为估算值
-#define BINOMIAL_DIV_K_THRESHOLD 71
+#define BINOMIAL_DIV_K_THRESHOLD 64
 // 元素累乘中，低于此长度的累乘将使用朴素算法
 #define ELEM_MUL_BASECASE_THRESHOLD 32
 // binvert不平衡算法中，使用梅森变换的阈值

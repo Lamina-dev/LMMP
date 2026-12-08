@@ -91,6 +91,7 @@ void lmmp_tune_options_init(lmmp_tune_options* options) {
         .verbose_path = NULL,
         .verbose = NULL,
         .no_progress = false,
+        .full_grid = false,
     };
 }
 
@@ -158,6 +159,8 @@ bool lmmp_tune_parse_ex(int argc,
             options->verbose_path = value;
         } else if (strcmp(argv[i], "--no-progress") == 0) {
             options->no_progress = true;
+        } else if (strcmp(argv[i], "--full-grid") == 0) {
+            options->full_grid = true;
         } else if (option_fn == NULL) {
             fprintf(stderr, "unknown option '%s'\n", argv[i]);
             return false;
@@ -177,15 +180,16 @@ bool lmmp_tune_parse(int argc, char** argv, lmmp_tune_options* options) {
     return lmmp_tune_parse_ex(argc, argv, options, NULL, NULL);
 }
 
-void lmmp_tune_usage(const char* program_id) {
+void lmmp_tune_usage(const char* program_id, const lmmp_tune_options* defaults) {
     printf("Usage: %s [--run|--info|--current|--help] [options]\n", program_id);
-    puts("  --samples N       odd sample count, default 5");
-    puts("  --min-ms MS       minimum time per sample block, default 5");
-    puts("  --mad-limit X     MAD/median retry limit, default 0.05");
-    puts("  --max-retry N     maximum unstable-point retries, default 2");
+    printf("  --samples N       odd sample count, default %u\n", defaults->samples);
+    printf("  --min-ms MS       minimum time per sample block, default %g\n", defaults->min_ms);
+    printf("  --mad-limit X     MAD/median retry limit, default %g\n", defaults->mad_limit);
+    printf("  --max-retry N     maximum unstable-point retries, default %u\n", defaults->max_retry);
     puts("  --seed S          deterministic input seed");
     puts("  --verbose FILE    write raw diagnostics to FILE (recommendation stays on stdout)");
     puts("  --no-progress     suppress the progress display on stderr");
+    puts("  --full-grid       measure all points or candidates in programs supporting adaptive sampling");
 }
 
 /* 跑 iters 次调用返回总耗时（秒）。只读输入的基准整块计时；破坏输入的基准分段铺副本、
@@ -351,16 +355,11 @@ static const char* target_system_name_(void) {
 #endif
 }
 
-void lmmp_tune_print_env(void) {
-    printf("asm_backend=%s\n", asm_backend_name_());
-    printf("target_system=%s\n", target_system_name_());
-    printf("build_type=%s\n", LMMP_BUILD_TYPE_STR);
-}
-
-void lmmp_tune_print_env_comment(void) {
-    printf("# build_type=%s compiler=%s\n", LMMP_BUILD_TYPE_STR, __VERSION__);
-    printf("# target_system=%s\n", target_system_name_());
-    printf("# asm_backend=%s\n", asm_backend_name_());
+void lmmp_tune_print_env(FILE* stream, const char* prefix) {
+    fprintf(stream, "%sasm_backend=%s\n", prefix, asm_backend_name_());
+    fprintf(stream, "%starget_system=%s\n", prefix, target_system_name_());
+    fprintf(stream, "%sbuild_type=%s\n", prefix, LMMP_BUILD_TYPE_STR);
+    fprintf(stream, "%scompiler=%s\n", prefix, __VERSION__);
 }
 
 void lmmp_tune_print_current(const char* name, unsigned long long default_value, unsigned long long current_value) {
@@ -396,41 +395,6 @@ void lmmp_tune_score_point(double* scores,
                            double low_us,
                            double high_us) {
     lmmp_tune_score_point_step(scores, counts, candidate_min, candidate_max, 1, n, sub_n, low_us, high_us);
-}
-
-void lmmp_tune_recommend(const char* name,
-                         const double* scores,
-                         const unsigned long* counts,
-                         int candidate_min,
-                         int candidate_max,
-                         unsigned long long current_value) {
-    bool any_point = false;
-    for (int candidate = candidate_min; candidate <= candidate_max; ++candidate)
-        any_point = any_point || counts[candidate] != 0;
-    if (!any_point) {
-        printf("# no measurement points; recommendation withheld\n");
-        return;
-    }
-    int best = candidate_min;
-    for (int candidate = candidate_min + 1; candidate <= candidate_max; ++candidate) {
-        if (scores[candidate] < scores[best])
-            best = candidate;
-    }
-    double best_score = scores[best] / (double)counts[best];
-    int flat_low = best;
-    int flat_high = best;
-    while (flat_low > candidate_min && scores[flat_low - 1] / (double)counts[flat_low - 1] <= best_score * 1.01)
-        --flat_low;
-    while (flat_high < candidate_max && scores[flat_high + 1] / (double)counts[flat_high + 1] <= best_score * 1.01)
-        ++flat_high;
-    for (int candidate = candidate_min; candidate <= candidate_max; ++candidate)
-        printf("# badness candidate=%d avg_us=%.6f\n", candidate, scores[candidate] / (double)counts[candidate]);
-    printf("# recommended=%d\n", best);
-    printf("# recommended_avg_us=%.6f\n", best_score);
-    printf("# flat_within_1pct=%d..%d\n", flat_low, flat_high);
-    printf("# current=%llu\n", current_value);
-    printf("# points=%lu\n", counts[best]);
-    printf("recommended %s = %d\n", name, best);
 }
 
 void lmmp_tune_print_current_double(const char* name, double default_value, double current_value) {
@@ -479,22 +443,6 @@ bool lmmp_tune_add_double(double* values, unsigned* count, unsigned max_count, d
     return true;
 }
 
-void lmmp_tune_print_double_candidates(const char* name, const double* values, unsigned count) {
-    const double step = count > 1 ? values[1] - values[0] : 0.0;
-    bool regular = count > 0;
-    for (unsigned i = 2; i < count; ++i)
-        regular = regular && fabs(values[i] - values[i - 1] - step) <= 1e-9 * fabs(step);
-    if (regular) {
-        printf("# candidates %s: count=%u range=%.10g..%.10g step=%.10g\n", name, count, values[0], values[count - 1],
-               step);
-        return;
-    }
-    printf("# candidates %s: count=%u step=irregular values=", name, count);
-    for (unsigned i = 0; i < count; ++i)
-        printf(i == 0 ? "%.10g" : ",%.10g", values[i]);
-    putchar('\n');
-}
-
 /* 联合候选 (x,y) 的平均相对超出；scores 行主序，行宽 y_count */
 static double pair_excess_(const double* scores, const unsigned long* counts, unsigned y_count, unsigned x, unsigned y) {
     return scores[x * y_count + y] / (double)counts[x * y_count + y];
@@ -515,124 +463,4 @@ lmmp_tune_pair_pick lmmp_tune_pair_argmin(const double* scores,
         }
     }
     return pick;
-}
-
-/* 候选 (x,y) 有测量点且平均相对超出不超过 flat_limit */
-static bool pair_in_flat_(const double* scores,
-                          const unsigned long* counts,
-                          unsigned x_count,
-                          unsigned y_count,
-                          double flat_limit,
-                          unsigned x,
-                          unsigned y) {
-    return x < x_count && y < y_count && counts[x * y_count + y] != 0 &&
-           pair_excess_(scores, counts, y_count, x, y) <= flat_limit;
-}
-
-lmmp_tune_pair_pick lmmp_tune_recommend_pair(const char* name_x,
-                                             const char* name_y,
-                                             const double* scores,
-                                             const unsigned long* counts,
-                                             const double* candidates_x,
-                                             unsigned x_count,
-                                             const double* candidates_y,
-                                             unsigned y_count,
-                                             double current_x,
-                                             double current_y) {
-    const lmmp_tune_pair_pick best = lmmp_tune_pair_argmin(scores, counts, x_count, y_count);
-    if (isnan(best.excess)) {
-        printf("# no measurement points; recommendation withheld\n");
-        return best;
-    }
-    /* 平坦带：平均相对超出不超过最优值加 1 个百分点 */
-    const double flat_limit = best.excess + 0.01;
-    unsigned flat_pairs = 0, pairs_x_low = best.x, pairs_x_high = best.x;
-    unsigned pairs_y_low = best.y, pairs_y_high = best.y;
-    for (unsigned x = 0; x < x_count; ++x) {
-        for (unsigned y = 0; y < y_count; ++y) {
-            if (!pair_in_flat_(scores, counts, x_count, y_count, flat_limit, x, y))
-                continue;
-            ++flat_pairs;
-            pairs_x_low = x < pairs_x_low ? x : pairs_x_low;
-            pairs_x_high = x > pairs_x_high ? x : pairs_x_high;
-            pairs_y_low = y < pairs_y_low ? y : pairs_y_low;
-            pairs_y_high = y > pairs_y_high ? y : pairs_y_high;
-        }
-    }
-    /* 过最优点的两条轴切片：沿轴连续留在带内的范围 */
-    unsigned slice_x_low = best.x, slice_x_high = best.x, slice_y_low = best.y, slice_y_high = best.y;
-    while (slice_x_low > 0 && pair_in_flat_(scores, counts, x_count, y_count, flat_limit, slice_x_low - 1, best.y))
-        --slice_x_low;
-    while (pair_in_flat_(scores, counts, x_count, y_count, flat_limit, slice_x_high + 1, best.y))
-        ++slice_x_high;
-    while (slice_y_low > 0 && pair_in_flat_(scores, counts, x_count, y_count, flat_limit, best.x, slice_y_low - 1))
-        --slice_y_low;
-    while (pair_in_flat_(scores, counts, x_count, y_count, flat_limit, best.x, slice_y_high + 1))
-        ++slice_y_high;
-
-    printf("# badness matrix (percent): rows %s, columns %s\n", name_x, name_y);
-    printf("#%12s", "");
-    for (unsigned y = 0; y < y_count; ++y)
-        printf(" %9.6g", candidates_y[y]);
-    putchar('\n');
-    for (unsigned x = 0; x < x_count; ++x) {
-        printf("# %11.6g", candidates_x[x]);
-        for (unsigned y = 0; y < y_count; ++y)
-            printf(" %9.3f", 100.0 * pair_excess_(scores, counts, y_count, x, y));
-        putchar('\n');
-    }
-    /* 两个一维视图：固定一轴时另一轴的最优搭档；跳过无测量的组合，
-       从首个有测量的组合初始化，全列/全行缺测时明确输出 */
-    for (unsigned y = 0; y < y_count; ++y) {
-        unsigned best_x = 0;
-        while (best_x < x_count && counts[best_x * y_count + y] == 0)
-            ++best_x;
-        if (best_x == x_count) {
-            printf("# axis %s=%.10g no measurements\n", name_y, candidates_y[y]);
-            continue;
-        }
-        for (unsigned x = best_x + 1; x < x_count; ++x)
-            if (counts[x * y_count + y] != 0 &&
-                pair_excess_(scores, counts, y_count, x, y) < pair_excess_(scores, counts, y_count, best_x, y))
-                best_x = x;
-        printf("# axis %s=%.10g best_%s=%.10g excess=%.6f\n", name_y, candidates_y[y], name_x, candidates_x[best_x],
-               pair_excess_(scores, counts, y_count, best_x, y));
-    }
-    for (unsigned x = 0; x < x_count; ++x) {
-        unsigned best_y = 0;
-        while (best_y < y_count && counts[x * y_count + best_y] == 0)
-            ++best_y;
-        if (best_y == y_count) {
-            printf("# axis %s=%.10g no measurements\n", name_x, candidates_x[x]);
-            continue;
-        }
-        for (unsigned y = best_y + 1; y < y_count; ++y)
-            if (counts[x * y_count + y] != 0 &&
-                pair_excess_(scores, counts, y_count, x, y) < pair_excess_(scores, counts, y_count, x, best_y))
-                best_y = y;
-        printf("# axis %s=%.10g best_%s=%.10g excess=%.6f\n", name_x, candidates_x[x], name_y, candidates_y[best_y],
-               pair_excess_(scores, counts, y_count, x, best_y));
-    }
-    printf("# joint_best=(%.10g,%.10g) excess=%.6f\n", candidates_x[best.x], candidates_y[best.y], best.excess);
-    printf("# flat_within_1pct_excess: pairs=%u %s=%.10g..%.10g %s=%.10g..%.10g; slices %s=%.10g..%.10g at "
-           "%s=%.10g, %s=%.10g..%.10g at %s=%.10g\n",
-           flat_pairs, name_x, candidates_x[pairs_x_low], candidates_x[pairs_x_high], name_y,
-           candidates_y[pairs_y_low], candidates_y[pairs_y_high], name_x, candidates_x[slice_x_low],
-           candidates_x[slice_x_high], name_y, candidates_y[best.y], name_y, candidates_y[slice_y_low],
-           candidates_y[slice_y_high], name_x, candidates_x[best.x]);
-    int current_x_index = -1, current_y_index = -1;
-    for (unsigned x = 0; x < x_count && current_x_index < 0; ++x)
-        if (candidates_x[x] == current_x)
-            current_x_index = (int)x;
-    for (unsigned y = 0; y < y_count && current_y_index < 0; ++y)
-        if (candidates_y[y] == current_y)
-            current_y_index = (int)y;
-    if (current_x_index >= 0 && current_y_index >= 0 && counts[current_x_index * y_count + current_y_index] != 0)
-        printf("# current=(%.10g,%.10g) excess=%.6f\n", current_x, current_y,
-               pair_excess_(scores, counts, y_count, (unsigned)current_x_index, (unsigned)current_y_index));
-    else
-        printf("# current=(%.10g,%.10g) off candidate grid\n", current_x, current_y);
-    printf("# points=%lu\n", counts[best.x * y_count + best.y]);
-    printf("recommended joint (%s,%s) = (%.10g,%.10g)\n", name_x, name_y, candidates_x[best.x], candidates_y[best.y]);
-    return best;
 }

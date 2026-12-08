@@ -107,7 +107,13 @@ bool lmmp_tune_run_begin(lmmp_tune_options* options, const lmmp_tune_run_spec* s
     if (spec->limitation != NULL) printf("limitation   %s\n", spec->limitation);
     printf("sampling     %u samples, >= %.3g ms, MAD <= %.3g%%, retries <= %u, seed=%llu\n", options->samples,
            options->min_ms, 100.0 * options->mad_limit, options->max_retry, options->seed);
+    if (spec->adaptive) {
+        printf("grid         %s", options->full_grid ? "full" : "adaptive");
+        if (spec->total_points != 0) printf(" (up to %u points)", spec->total_points);
+        putchar('\n');
+    }
     if (options->verbose_path != NULL) printf("verbose      %s\n", options->verbose_path);
+    lmmp_tune_print_env(stdout, "");
     putchar('\n');
     fflush(stdout);
 
@@ -134,10 +140,16 @@ bool lmmp_tune_run_begin(lmmp_tune_options* options, const lmmp_tune_run_spec* s
         if (spec->limitation != NULL) fprintf(options->verbose, "# limitation %s\n", spec->limitation);
         fprintf(options->verbose, "# sampling samples=%u min_ms=%.6g mad_limit=%.6g max_retry=%u seed=%llu\n",
                 options->samples, options->min_ms, options->mad_limit, options->max_retry, options->seed);
+        if (spec->adaptive) {
+            fprintf(options->verbose, "# grid %s", options->full_grid ? "full" : "adaptive");
+            if (spec->total_points != 0) fprintf(options->verbose, " (up to %u points)", spec->total_points);
+            fputc('\n', options->verbose);
+        }
+        lmmp_tune_print_env(options->verbose, "# ");
         fflush(options->verbose);
     }
 
-    lmmp_tune_progress_begin(progress, NULL, spec->total_points);
+    lmmp_tune_progress_begin(progress, NULL, spec->adaptive && !options->full_grid ? 0 : spec->total_points);
     return true;
 }
 
@@ -398,10 +410,20 @@ lmmp_tune_result_pair lmmp_tune_compute_result_pair(const char* name_x,
     return result;
 }
 
+static void print_1d_quality_(const lmmp_tune_result_1d* result) {
+    printf("quality      %u/%u stable", result->stable_points, result->total_points);
+    if (result->quality_scope != NULL) printf(" (%s)", result->quality_scope);
+    putchar('\n');
+    if (result->quality_detail != NULL) puts(result->quality_detail);
+    if (result->grid_points != 0)
+        printf("coverage     %u/%u grid points measured\n", result->total_points, result->grid_points);
+}
+
 void lmmp_tune_print_result_1d(const lmmp_tune_result_1d* result) {
     printf("%s\nRESULT\n", separator);
     if (!result->available) {
         printf("no recommendation\nreason       %s\n", result->reason != NULL ? result->reason : "unavailable");
+        print_1d_quality_(result);
         return;
     }
     printf("recommended  ");
@@ -415,7 +437,7 @@ void lmmp_tune_print_result_1d(const lmmp_tune_result_1d* result) {
     printf("current      ");
     print_value_(result->is_double, result->current);
     putchar('\n');
-    printf("quality      %u/%u stable\n", result->stable_points, result->total_points);
+    print_1d_quality_(result);
     if (result->at_boundary)
         printf("warning      recommended value is at a candidate-grid edge; verify the supported range\n");
     printf("recommended %s = ", result->name);
@@ -423,10 +445,47 @@ void lmmp_tune_print_result_1d(const lmmp_tune_result_1d* result) {
     putchar('\n');
 }
 
+void lmmp_tune_report_scores(const lmmp_tune_options* options, const char* name,
+                            const double* scores, const unsigned long* counts, int min, int max,
+                            int step, int current, unsigned stable, unsigned total,
+                            const char* quality_scope, const char* quality_detail) {
+    if (step <= 0) step = 1;
+    if (options->verbose != NULL)
+        for (int candidate = min; candidate <= max; candidate += step)
+            if (counts[candidate] != 0)
+                lmmp_tune_verbosef(options, "candidate=%d mean_us=%.6f points=%lu\n", candidate,
+                                   scores[candidate] / (double)counts[candidate], counts[candidate]);
+    lmmp_tune_result_1d result = lmmp_tune_compute_result_1d_step(name, scores, counts, min, max, step, current,
+                                                              stable, total);
+    if (stable == 0) {
+        result.available = false;
+        result.reason = "no stable measurement points";
+    }
+    result.quality_scope = quality_scope;
+    result.quality_detail = quality_detail;
+    lmmp_tune_print_result_1d(&result);
+}
+
+void lmmp_tune_format_int_axis(char* line, size_t size, const lmmp_tune_result_1d* axis,
+                              const char* fixed_name, mp_size_t fixed_value) {
+    if (!axis->available) {
+        snprintf(line, size, "%s unavailable at %s=%llu (%u/%u stable)", axis->name, fixed_name,
+                 (unsigned long long)fixed_value, axis->stable_points, axis->total_points);
+        return;
+    }
+    snprintf(line, size, "recommended %s = %.0f at %s=%llu (current %.0f, flat %.0f..%.0f, %u/%u stable%s)",
+             axis->name, axis->recommended, fixed_name, (unsigned long long)fixed_value,
+             axis->current, axis->flat_low, axis->flat_high, axis->stable_points, axis->total_points,
+             axis->at_boundary ? ", grid edge" : "");
+}
+
 void lmmp_tune_print_result_pair(const lmmp_tune_result_pair* result) {
     printf("%s\nRESULT\n", separator);
     if (!result->available) {
         printf("no recommendation\nreason       %s\n", result->reason != NULL ? result->reason : "unavailable");
+        printf("quality      %u/%u stable\n", result->stable_points, result->total_points);
+        if (result->grid_points != 0)
+            printf("coverage     %u/%u grid points measured\n", result->total_points, result->grid_points);
         return;
     }
     printf("recommended  (");
@@ -451,6 +510,8 @@ void lmmp_tune_print_result_pair(const lmmp_tune_result_pair* result) {
     printf(", ");
     print_value_(result->y_is_double, result->current_y);
     printf(")\nquality      %u/%u stable\n", result->stable_points, result->total_points);
+    if (result->grid_points != 0)
+        printf("coverage     %u/%u grid points measured\n", result->total_points, result->grid_points);
     if (result->at_x_boundary || result->at_y_boundary)
         printf("warning      recommended value is at a candidate-grid edge; verify the supported range\n");
     printf("recommended joint (%s,%s) = (", result->name_x, result->name_y);
@@ -465,11 +526,32 @@ void lmmp_tune_print_result_text(const lmmp_tune_result_text* result) {
     if (!result->available)
         printf("no recommendation\nreason       %s\n", result->reason != NULL ? result->reason : "unavailable");
     for (unsigned i = 0; i < result->detail_count; ++i) printf("%s\n", result->details[i]);
-    if (!result->available) return;
-    printf("quality      %u/%u stable", result->stable_points, result->total_points);
-    if (result->quality_scope != NULL) printf(" (%s)", result->quality_scope);
-    putchar('\n');
-    printf("%s\n", result->canonical);
+    if (result->total_points != 0) {
+        printf("quality      %u/%u stable", result->stable_points, result->total_points);
+        if (result->quality_scope != NULL) printf(" (%s)", result->quality_scope);
+        putchar('\n');
+    }
+    if (result->grid_points != 0)
+        printf("coverage     %u/%u grid points measured\n", result->total_points, result->grid_points);
+    if (result->available && result->canonical != NULL) printf("%s\n", result->canonical);
+}
+
+void lmmp_tune_print_unavailable(const char* reason, unsigned stable_points, unsigned total_points) {
+    const lmmp_tune_result_text result = {
+        .reason = reason, .stable_points = stable_points, .total_points = total_points,
+    };
+    lmmp_tune_print_result_text(&result);
+}
+
+double lmmp_tune_aa_deviation(const double* ratios, unsigned count) {
+    double sum = 0.0;
+    unsigned stable = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!isfinite(ratios[i])) continue;
+        sum += fabs(ratios[i] - 1.0);
+        ++stable;
+    }
+    return stable != 0 ? sum / stable : 0.0;
 }
 
 void lmmp_tune_progress_sync_total(lmmp_tune_progress* progress) {

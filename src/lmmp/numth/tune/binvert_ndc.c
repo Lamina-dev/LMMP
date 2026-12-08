@@ -35,12 +35,13 @@
 
 /*
 Tune target: BINVERT_N_DC_SPLIT_THRESHOLD and BINVERT_N_DC_MODM_THRESHOLD.
-Each recursion level selects full, split or Mersenne from the two lower bounds.
-The step wrappers use the same arithmetic as production, with the low inverse
-already available. Compare split and Mersenne against full in alternating pairs.
+Dispatch: Each recursion level selects full, split or Mersenne from the two lower bounds.
+Forced paths: The step wrappers use the same arithmetic as production, with the low inverse
+already available.
+Equivalence: Compare split and Mersenne against full in alternating pairs.
 Predict a root's time from its anchored entry time plus the per-level deltas.
-Score ordered threshold pairs jointly, with each root weighted equally.
-Check the recommendation or an explicit candidate through the full entry.
+Scoring: Score ordered threshold pairs jointly, with each root weighted equally.
+Oracle: Check the recommendation or an explicit candidate through the full entry.
 */
 enum {
     MIN_NODE = 5,
@@ -534,10 +535,9 @@ static int finish_tuning(tune_state* state, const lmmp_tune_options* options, lm
                  (unsigned long long)state->best.split, (unsigned long long)state->best.modm);
         snprintf(details[detail_count++], DETAIL_LEN, "current    (%llu,%llu) loss=%+.3f pp",
                  (unsigned long long)state->saved.split, (unsigned long long)state->saved.modm, state->current_loss);
-        snprintf(canonical, sizeof(canonical), "recommended joint (%llu,%llu)",
+        snprintf(canonical, sizeof(canonical),
+                 "recommended joint (BINVERT_N_DC_SPLIT_THRESHOLD,BINVERT_N_DC_MODM_THRESHOLD) = (%llu,%llu)",
                  (unsigned long long)state->best.split, (unsigned long long)state->best.modm);
-    } else {
-        snprintf(canonical, sizeof(canonical), "no recommendation");
     }
     if (state->have_probe)
         snprintf(details[detail_count++], DETAIL_LEN, "ground vs  (%llu,%llu)",
@@ -552,7 +552,7 @@ static int finish_tuning(tune_state* state, const lmmp_tune_options* options, lm
     const lmmp_tune_result_text text = {
         .details = detail_ptrs,
         .detail_count = detail_count,
-        .canonical = canonical,
+        .canonical = state->have_joint ? canonical : NULL,
         .available = state->have_joint,
         .reason = state->have_joint ? NULL : "no stable measurement points",
         .stable_points = state->stable_roots,
@@ -631,13 +631,14 @@ static const char* const extra_help[] = {
     "  --candidate SPLIT,MODM compare these thresholds against current through the full entry",
 };
 
-static void prepare_metadata(void* opaque) {
+static int prepare_metadata(void* opaque) {
     tune_state* state = opaque;
     if (state->have_probe)
         snprintf(probe_line, sizeof(probe_line), "candidate=(%llu,%llu) replaces the joint best in ground truth",
                  (unsigned long long)state->probe.split, (unsigned long long)state->probe.modm);
     else
         snprintf(probe_line, sizeof(probe_line), "candidate=none; ground truth compares the joint best with current");
+    return EXIT_SUCCESS;
 }
 
 int main(int argc, char** argv) {

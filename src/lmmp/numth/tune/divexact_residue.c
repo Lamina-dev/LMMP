@@ -192,7 +192,6 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
         .candidate_max = CANDIDATE_MAX,
         .candidate_step = 1,
         .current = (int)state->saved_threshold,
-        .point_count = MAX_NN,
         .measure_point = measure_point,
     };
     return lmmp_tune_run_simple_1d(&spec, options, progress, state, state->scores, state->counts);
@@ -214,6 +213,7 @@ int main(int argc, char** argv) {
         .candidates = "1..97 step 1 (97 uses the scalar path for all sampled inputs)",
         .inputs = "nn=1..96, odd divisors, separate and in-place output",
         .total_points = MAX_NN,
+        .adaptive = true,
     };
     static const char* const extra_info[] = {
         "forced_paths=scalar at T=nn+1; residue at T=nn, including high inverse setup",

@@ -27,8 +27,18 @@
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/common.h"
+#include "tune/runner.h"
+#include "tune/simple.h"
 #include "tune/params.h"
+
+/*
+Tune target: BINVERT_UNBALANCE_MODM_THRESHOLD, BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD。
+Dispatch: 不平衡模逆在块更新中按短操作数长度选择普通乘积、梅森乘积或带缓存的梅森乘积。
+Forced paths: 在完整入口绑定三档，固定 na 使所有块走同一档。
+Equivalence: 对照路径使用相同输入。
+Scoring: 在同一组点比较有序候选对。
+Oracle: 低位乘积验证模逆恒等式。
+*/
 
 /* binvert unbalance 主循环 k 更新的三档梯子（梯级尺寸恒为 na；判序与生产分派一致，
    MODM 先判：na<BINVERT_UNBALANCE_MODM_THRESHOLD 时 CACHE 不参与）：
@@ -88,32 +98,6 @@ static mp_limb_t call_entry(void* opaque) {
     return context->dst[0] ^ context->dst[context->n - 1];
 }
 
-/* 候选按步长稀疏，公共 recommend 的逐整数遍历不适用，自行汇总 */
-static void recommend_stepped(const char* name, const double* scores, const unsigned long* counts, int cmin,
-                              int cmax, int cstep, mp_size_t current) {
-    int best = cmin;
-    for (int c = cmin + cstep; c <= cmax; c += cstep)
-        if (counts[c] && scores[c] / counts[c] < scores[best] / counts[best])
-            best = c;
-    double best_score = scores[best] / counts[best];
-    int flat_low = best, flat_high = best;
-    while (flat_low - cstep >= cmin && counts[flat_low - cstep] &&
-           scores[flat_low - cstep] / counts[flat_low - cstep] <= best_score * 1.01)
-        flat_low -= cstep;
-    while (flat_high + cstep <= cmax && counts[flat_high + cstep] &&
-           scores[flat_high + cstep] / counts[flat_high + cstep] <= best_score * 1.01)
-        flat_high += cstep;
-    for (int c = cmin; c <= cmax; c += cstep)
-        if (counts[c])
-            printf("# badness candidate=%d avg_us=%.6f\n", c, scores[c] / counts[c]);
-    printf("# recommended=%d\n", best);
-    printf("# recommended_avg_us=%.6f\n", best_score);
-    printf("# flat_within_1pct=%d..%d\n", flat_low, flat_high);
-    printf("# current=%llu\n", (unsigned long long)current);
-    printf("# points=%lu\n", counts[best]);
-    printf("recommended %s = %d\n", name, best);
-}
-
 /* 恒等式 oracle：a 补零到 n 后与 x 全乘，a*x == 1 (mod B^n) */
 static int check_inverse(mp_srcptr numa, mp_size_t na, mp_srcptr x, mp_size_t n, mp_ptr pad, mp_ptr prod) {
     lmmp_copy(pad, numa, na);
@@ -137,220 +121,136 @@ static int check_rung(measure_context* context, mp_size_t bind_modm, mp_size_t b
     return check_inverse(context->numa, context->na, context->dst, context->n, pad, prod);
 }
 
-static void print_info(void) {
-    printf("program=tune_numth_binvert_modm\n");
-    printf("parameters=BINVERT_UNBALANCE_MODM_THRESHOLD,BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD (unbalance k-update ladder)\n");
-    printf("consumer=lmmp_binvert_unbalance_ k-update loop (via lmmp_binvert_ unbalance rung)\n");
-    printf("binding_mode=runtime-branch\n");
-    printf("default_modm=%llu default_cache=%llu\n", (unsigned long long)BINVERT_UNBALANCE_MODM_THRESHOLD,
-           (unsigned long long)BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD);
-    printf("current_modm=%llu current_cache=%llu\n", (unsigned long long)lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD,
-           (unsigned long long)lmmp_tune_BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD);
-    printf("input=na %d..%d (segments %d..%d step %d, %d..%d step %d, %d..%d step %d) x shapes{n=3na (1 block), n=6na (4 blocks)}\n",
-           MIN_NA, MAX_NA, SEG1_LO, SEG1_HI, SEG1_STEP, SEG2_LO, SEG2_HI, SEG2_STEP, SEG3_LO, SEG3_HI, SEG3_STEP);
-    printf("modm_candidates=%d..%d step=%d; cache_candidates=%d..%d step=%d\n", MODM_CAND_MIN, MODM_CAND_MAX,
-           MODM_CAND_STEP, CACHE_CAND_MIN, CACHE_CAND_MAX, CACHE_CAND_STEP);
-    printf("forced_root_equivalence=all_n (ladder keyed by fixed na per call, no recursion)\n");
-    lmmp_tune_print_env();
+typedef struct {
+    mp_ptr storage;
+    mp_ptr numa, dst, pad, prod;
+    mp_size_t na_grid[MAX_POINTS];
+    unsigned na_count;
+    mp_size_t saved_modm, saved_cache, saved_slope;
+    bool thresholds_saved;
+} tune_state;
+
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
+    state->na_count = 0;
+    for (mp_size_t na = SEG1_LO; na <= SEG1_HI; na += SEG1_STEP) state->na_grid[state->na_count++] = na;
+    for (mp_size_t na = SEG2_LO; na <= SEG2_HI; na += SEG2_STEP) state->na_grid[state->na_count++] = na;
+    for (mp_size_t na = SEG3_LO; na <= SEG3_HI; na += SEG3_STEP) state->na_grid[state->na_count++] = na;
+
+    state->storage = alloc_limbs(MAX_NA + 4 + 3 * (MAX_N + 4) + 2 * MAX_N + 4);
+    if (state->storage == NULL) {
+        fprintf(stderr, "cannot allocate tune buffers\n");
+        return EXIT_FAILURE;
+    }
+    state->numa = state->storage;        /* [0, na) 奇底数 */
+    state->dst = state->storage + MAX_NA + 4; /* [0, n) 逆元 */
+    state->pad = state->dst + MAX_N + 4; /* 恒等式校验：底数补零到 n */
+    state->prod = state->pad + MAX_N + 4; /* 恒等式校验：全积 2n */
+    state->saved_modm = lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD;
+    state->saved_cache = lmmp_tune_BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD;
+    state->saved_slope = lmmp_tune_BINVERT_UNBALANCE_SLOPE_THRESHOLD;
+    state->thresholds_saved = true;
+    return EXIT_SUCCESS;
+}
+
+static void cleanup_tuning(void* opaque) {
+    tune_state* state = opaque;
+    if (state->thresholds_saved) {
+        lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD = state->saved_modm;
+        lmmp_tune_BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD = state->saved_cache;
+        lmmp_tune_BINVERT_UNBALANCE_SLOPE_THRESHOLD = state->saved_slope;
+    }
+    if (state->storage != NULL) lmmp_free(state->storage);
+}
+
+static int measure_ladder(void* opaque, const lmmp_tune_options* options, mp_size_t na, unsigned shape,
+                          lmmp_tune_ladder_point* point) {
+    tune_state* state = opaque;
+    mp_ptr numa = state->numa;
+    mp_ptr dst = state->dst;
+    mp_ptr pad = state->pad;
+    mp_ptr prod = state->prod;
+    const mp_size_t n = shape == 0 ? 3 * na : 6 * na;
+    const mp_size_t blocks = n / na - 2; /* 循环块数（n=k*na 时 k-2 块，另有末块 mullo） */
+
+    fill_random(numa, na, (mp_limb_t)(options->seed + 8 * n + na));
+    numa[0] |= 1;
+
+    measure_context ctx = {
+        .dst = dst, .numa = numa, .na = na, .n = n,
+        .bind_modm = state->saved_modm, .bind_cache = state->saved_cache};
+    /* A=(na+1,na+1) B=(na,na+1) C=(na,na)：镜像 k 更新选择式强制档位 */
+    const mp_size_t rung_modm[3] = {na + 1, na, na};
+    const mp_size_t rung_cache[3] = {na + 1, na + 1, na};
+    /* 正确性：三档均满足 a*x == 1 (mod B^n) */
+    for (int rung = 0; rung < 3; ++rung) {
+        if (!check_rung(&ctx, rung_modm[rung], rung_cache[rung], pad, prod)) {
+            fprintf(stderr, "inverse identity mismatch at na=%llu shape=%u rung=%d\n",
+                    (unsigned long long)na, shape, rung);
+            return EXIT_FAILURE;
+        }
+    }
+
+    double* us = point->us;
+    double mad[3];
+    unsigned retries = 0;
+    int all_stable = 1;
+    lmmp_tune_bench bench = {
+        .bind = bind_thresholds, .reset = reset_output, .call = call_entry, .context = &ctx};
+    for (int rung = 0; rung < 3; ++rung) {
+        ctx.bind_modm = rung_modm[rung];
+        ctx.bind_cache = rung_cache[rung];
+        unsigned r;
+        if (!lmmp_tune_measure(&bench, options, &us[rung], &mad[rung], &r)) {
+            fprintf(stderr, "measurement failed at na=%llu shape=%u rung=%d\n", (unsigned long long)na,
+                    shape, rung);
+            return EXIT_FAILURE;
+        }
+        if (r > retries)
+            retries = r;
+        if (mad[rung] > options->mad_limit)
+            all_stable = 0;
+    }
+    lmmp_tune_verbosef(options, "%llu %llu %llu %.6f %.6f %.6f %.6f %.6f %.6f %u %d\n", (unsigned long long)na,
+           (unsigned long long)n, (unsigned long long)blocks, us[0], mad[0], us[1], mad[1], us[2], mad[2],
+           retries, all_stable);
+
+    point->stable = all_stable != 0;
+    return EXIT_SUCCESS;
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    tune_state* state = opaque;
+    const lmmp_tune_ladder_spec scan = {
+        .sizes = state->na_grid, .size_count = state->na_count, .shape_count = SHAPE_COUNT,
+        .modm = {"BINVERT_UNBALANCE_MODM_THRESHOLD", MODM_CAND_MIN, MODM_CAND_MAX,
+                 MODM_CAND_STEP, state->saved_modm},
+        .cache = {"BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD", CACHE_CAND_MIN, CACHE_CAND_MAX,
+                  CACHE_CAND_STEP, state->saved_cache},
+        .cache_first = false, .measure = measure_ladder,
+    };
+    return lmmp_tune_run_ladder(&scan, options, progress, state);
 }
 
 int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    if (!lmmp_tune_parse(argc, argv, &options))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage("tune_numth_binvert_modm");
-        return EXIT_SUCCESS;
-    }
-
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    setvbuf(stdout, NULL, _IOLBF, 4096);
-    if (options.action == LMMP_TUNE_INFO) {
-        print_info();
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current("BINVERT_UNBALANCE_MODM_THRESHOLD",
-                                (unsigned long long)BINVERT_UNBALANCE_MODM_THRESHOLD,
-                                (unsigned long long)lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD);
-        lmmp_tune_print_current("BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD",
-                                (unsigned long long)BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD,
-                                (unsigned long long)lmmp_tune_BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-
-    /* 网格 na 列表（三段拼接） */
-    mp_size_t na_grid[MAX_POINTS];
-    unsigned na_count = 0;
-    for (mp_size_t na = SEG1_LO; na <= SEG1_HI; na += SEG1_STEP)
-        na_grid[na_count++] = na;
-    for (mp_size_t na = SEG2_LO; na <= SEG2_HI; na += SEG2_STEP)
-        na_grid[na_count++] = na;
-    for (mp_size_t na = SEG3_LO; na <= SEG3_HI; na += SEG3_STEP)
-        na_grid[na_count++] = na;
-
-    mp_ptr storage = alloc_limbs(MAX_NA + 4 + 3 * (MAX_N + 4) + 2 * MAX_N + 4);
-    if (storage == NULL) {
-        fprintf(stderr, "cannot allocate tune buffers\n");
-        lmmp_global_deinit();
-        return EXIT_FAILURE;
-    }
-    mp_ptr numa = storage;               /* [0, na) 奇底数 */
-    mp_ptr dst = storage + MAX_NA + 4;   /* [0, n) 逆元 */
-    mp_ptr pad = dst + MAX_N + 4;        /* 恒等式校验：底数补零到 n */
-    mp_ptr prod = pad + MAX_N + 4;       /* 恒等式校验：全积 2n */
-    /* 逐点三档曲线缓存：二维联合评分复用 */
-    mp_size_t point_na[MAX_POINTS];
-    double point_us[MAX_POINTS][3];
-    unsigned point_count = 0;
-    double modm_scores[MODM_CAND_MAX + 1] = {0};
-    unsigned long modm_counts[MODM_CAND_MAX + 1] = {0};
-    double cache_scores[CACHE_CAND_MAX + 1] = {0};
-    unsigned long cache_counts[CACHE_CAND_MAX + 1] = {0};
-    const mp_size_t saved_modm = lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD;
-    const mp_size_t saved_cache = lmmp_tune_BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD;
-    const mp_size_t saved_slope = lmmp_tune_BINVERT_UNBALANCE_SLOPE_THRESHOLD;
-    unsigned stable_points = 0, unstable_points = 0;
-
-    printf("# program=tune_numth_binvert_modm\n");
-    printf("# parameters=BINVERT_UNBALANCE_MODM_THRESHOLD,BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default_modm=%llu default_cache=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)BINVERT_UNBALANCE_MODM_THRESHOLD,
-           (unsigned long long)BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD, options.seed, options.samples, options.min_ms,
-           options.mad_limit);
-    printf("# rungs: A=plain B=mersenne-dispatch C=fft-cache; per-point forced binding via full entry, dispatch pinned to unbalance\n");
-    printf("# MULLO_DC keeps default (na<=%d<%llu, block mullo always dc_); MULHI_MERSENNE unbound (symmetric across rungs)\n",
-           MAX_NA, (unsigned long long)lmmp_tune_MULHI_MERSENNE_THRESHOLD);
-    lmmp_tune_print_env_comment();
-    printf("# na n blocks a_us a_mad b_us b_mad c_us c_mad retries stable\n");
-
-    int result = EXIT_SUCCESS;
-    for (unsigned na_index = 0; na_index < na_count && result == EXIT_SUCCESS; ++na_index) {
-        const mp_size_t na = na_grid[na_index];
-        for (int shape = 0; shape < SHAPE_COUNT && result == EXIT_SUCCESS; ++shape) {
-            const mp_size_t n = shape == 0 ? 3 * na : 6 * na;
-            const mp_size_t blocks = n / na - 2; /* 循环块数（n=k*na 时 k-2 块，另有末块 mullo） */
-
-            fill_random(numa, na, (mp_limb_t)(options.seed + 8 * n + na));
-            numa[0] |= 1;
-
-            measure_context ctx = {
-                .dst = dst, .numa = numa, .na = na, .n = n,
-                .bind_modm = saved_modm, .bind_cache = saved_cache};
-            /* A=(na+1,na+1) B=(na,na+1) C=(na,na)：镜像 k 更新选择式强制档位 */
-            const mp_size_t rung_modm[3] = {na + 1, na, na};
-            const mp_size_t rung_cache[3] = {na + 1, na + 1, na};
-            double us[3], mad[3];
-            unsigned retries = 0;
-            int all_stable = 1;
-            lmmp_tune_bench bench = {
-                .bind = bind_thresholds, .reset = reset_output, .call = call_entry, .context = &ctx};
-            for (int rung = 0; rung < 3; ++rung) {
-                ctx.bind_modm = rung_modm[rung];
-                ctx.bind_cache = rung_cache[rung];
-                unsigned r;
-                if (!lmmp_tune_measure(&bench, &options, &us[rung], &mad[rung], &r)) {
-                    fprintf(stderr, "measurement failed at na=%llu shape=%d rung=%d\n", (unsigned long long)na,
-                            shape, rung);
-                    result = EXIT_FAILURE;
-                    break;
-                }
-                if (r > retries)
-                    retries = r;
-                if (mad[rung] > options.mad_limit)
-                    all_stable = 0;
-            }
-            if (result != EXIT_SUCCESS)
-                break;
-            if (all_stable)
-                ++stable_points;
-            else
-                ++unstable_points;
-            printf("%llu %llu %llu %.6f %.6f %.6f %.6f %.6f %.6f %u %d\n", (unsigned long long)na,
-                   (unsigned long long)n, (unsigned long long)blocks, us[0], mad[0], us[1], mad[1], us[2], mad[2],
-                   retries, all_stable);
-
-            /* 正确性：三档均满足 a*x == 1 (mod B^n) */
-            for (int rung = 0; rung < 3; ++rung) {
-                if (!check_rung(&ctx, rung_modm[rung], rung_cache[rung], pad, prod)) {
-                    fprintf(stderr, "inverse identity mismatch at na=%llu shape=%d rung=%d\n",
-                            (unsigned long long)na, shape, rung);
-                    result = EXIT_FAILURE;
-                    break;
-                }
-            }
-            if (result != EXIT_SUCCESS)
-                break;
-
-            if (point_count < MAX_POINTS) {
-                point_na[point_count] = na;
-                for (int rung = 0; rung < 3; ++rung)
-                    point_us[point_count][rung] = us[rung];
-                ++point_count;
-            }
-            /* MODM 轴：候选 m 配默认 CACHE=c0，判序镜像生产分派（MODM 先判） */
-            for (int m = MODM_CAND_MIN; m <= MODM_CAND_MAX; m += MODM_CAND_STEP) {
-                double pick = na < (mp_size_t)m ? us[0] : (na >= saved_cache ? us[2] : us[1]);
-                modm_scores[m] += pick;
-                ++modm_counts[m];
-            }
-            /* CACHE 轴：候选 c 配默认 MODM=m0，判序镜像生产分派（MODM 先判） */
-            for (int c = CACHE_CAND_MIN; c <= CACHE_CAND_MAX; c += CACHE_CAND_STEP) {
-                double pick = na < saved_modm ? us[0] : (na >= (mp_size_t)c ? us[2] : us[1]);
-                cache_scores[c] += pick;
-                ++cache_counts[c];
-            }
-        }
-    }
-
-    if (result == EXIT_SUCCESS) {
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            if (unstable_points > 0)
-                printf("# note: %u unstable point(s) retained in scoring\n", unstable_points);
-            recommend_stepped("BINVERT_UNBALANCE_MODM_THRESHOLD", modm_scores, modm_counts, MODM_CAND_MIN,
-                              MODM_CAND_MAX, MODM_CAND_STEP, saved_modm);
-            recommend_stepped("BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD", cache_scores, cache_counts, CACHE_CAND_MIN,
-                              CACHE_CAND_MAX, CACHE_CAND_STEP, saved_cache);
-            /* 二维联合 argmin：部署选择式 na<m ? A : (na>=c ? C : B)（MODM 先判），逐点取档位曲线 */
-            int best_m = MODM_CAND_MIN, best_c = CACHE_CAND_MIN;
-            double best_total = -1.0;
-            for (int m = MODM_CAND_MIN; m <= MODM_CAND_MAX; m += MODM_CAND_STEP) {
-                for (int c = CACHE_CAND_MIN; c <= CACHE_CAND_MAX; c += CACHE_CAND_STEP) {
-                    double total = 0;
-                    for (unsigned p = 0; p < point_count; ++p) {
-                        int rung = point_na[p] < (mp_size_t)m ? 0 : (point_na[p] >= (mp_size_t)c ? 2 : 1);
-                        total += point_us[p][rung];
-                    }
-                    if (best_total < 0 || total < best_total) {
-                        best_total = total;
-                        best_m = m;
-                        best_c = c;
-                    }
-                }
-            }
-            double current_total = 0;
-            for (unsigned p = 0; p < point_count; ++p) {
-                int rung = point_na[p] < saved_modm ? 0 : (point_na[p] >= saved_cache ? 2 : 1);
-                current_total += point_us[p][rung];
-            }
-            printf("# joint_best=(%d,%d) avg_us=%.6f\n", best_m, best_c, best_total / point_count);
-            printf("# joint_current=(%llu,%llu) avg_us=%.6f\n", (unsigned long long)saved_modm,
-                   (unsigned long long)saved_cache, current_total / point_count);
-            printf("recommended joint (BINVERT_UNBALANCE_MODM,BINVERT_UNBALANCE_MODM_CACHE) = (%d,%d)\n", best_m,
-                   best_c);
-        }
-    }
-    lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD = saved_modm;
-    lmmp_tune_BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD = saved_cache;
-    lmmp_tune_BINVERT_UNBALANCE_SLOPE_THRESHOLD = saved_slope;
-    lmmp_free(storage);
-    lmmp_global_deinit();
-    return result;
+    tune_state state = {0};
+    const lmmp_tune_param_value parameters[] = {
+        {"BINVERT_UNBALANCE_MODM_THRESHOLD", (double)BINVERT_UNBALANCE_MODM_THRESHOLD,
+         (double)lmmp_tune_BINVERT_UNBALANCE_MODM_THRESHOLD, false, false},
+        {"BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD", (double)BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD,
+         (double)lmmp_tune_BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD, false, false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_numth_binvert_modm", .consumer = "Block update in lmmp_binvert_unbalance_",
+        .params = parameters, .param_count = ARRAY_SIZE(parameters),
+        .candidates = "MODM 8..512 step 8; CACHE 256..2048 step 32",
+        .inputs = "na=8..256 step 8, 272..1024 step 16, 1088..2048 step 32; n=3*na and n=6*na",
+        .total_points = SHAPE_COUNT * ((SEG1_HI - SEG1_LO) / SEG1_STEP + (SEG2_HI - SEG2_LO) / SEG2_STEP +
+                                       (SEG3_HI - SEG3_LO) / SEG3_STEP + 3),
+        .adaptive = true,
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec, .prepare = prepare_tuning, .run = run_tuning, .cleanup = cleanup_tuning,
+    };
+    return lmmp_tune_main(argc, argv, &app, &state);
 }

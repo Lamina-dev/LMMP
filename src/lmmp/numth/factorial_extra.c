@@ -24,7 +24,6 @@
 
 #include "numth/ele_mul.h"
 #include "impl/inlines.h"
-#include "impl/longlong.h"
 #include "mparam.h"
 #include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
@@ -182,26 +181,6 @@ mp_size_t lmmp_factors_mul_ushort_(mp_ptr restrict dst, mp_size_t rn, fac_ptr re
     }
 }
 
-static inline uint count_2facodd_factors(fac_ptr fac, uint nfactors, uint n, uint k, uint p) {
-    uint e = 0;
-    uint pn = n;
-    ulong inv = MP_ULONG_MAX / p + 1;
-    while (pn > 0) {
-        _udiv32by32_q_preinv(pn, pn, inv);
-        e += pn;
-    }
-    pn = k;
-    while (pn > 0) {
-        _udiv32by32_q_preinv(pn, pn, inv);
-        e -= pn;
-    }
-    if (e > 0) {
-        fac[nfactors].f = p;
-        fac[nfactors++].j = e;
-    }
-    return nfactors;
-}
-
 /**
  * @brief 计算奇数双阶乘（n!!）
  * @param dst 输出数组
@@ -213,13 +192,8 @@ static inline uint count_2facodd_factors(fac_ptr fac, uint nfactors, uint n, uin
 static mp_size_t lmmp_odd_2factorial_ushort_(mp_ptr restrict dst, mp_size_t rn, ushort n, ushort k) {
     TEMP_DECL;
     ushort primen = lmmp_prime_cnt16_(n);
-    ushort nfactors = primen;
-    fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
-    nfactors = 0;
-    for (ushort i = 1; i < primen; ++i) {
-        ushort p = prime_short_table[i];
-        nfactors = count_2facodd_factors(fac, nfactors, n, k, p);
-    }
+    fac_ptr restrict fac = TALLOC_TYPE(primen, fac_t);
+    ushort nfactors = lmmp_factors_ratio_ushort_(fac, primen, n, k, 0);
 
     rn = lmmp_factors_mul_ushort_(dst, rn, fac, nfactors);
 
@@ -236,22 +210,9 @@ static mp_size_t lmmp_odd_2factorial_ushort_(mp_ptr restrict dst, mp_size_t rn, 
  * @return 输出数组的长度
  */
 static mp_size_t lmmp_odd_2factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint k) {
-    lmmp_prime_int_table_init_(n);
     TEMP_DECL;
-    uint nfactors = lmmp_prime_size_(n);
-    fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
-    nfactors = 0;
-
-    prime_cache_t cache;
-    lmmp_prime_cache_init_(&cache, n);
-    while (cache.is_end == 0) {
-        lmmp_prime_cache_next_(&cache);
-        for (uint i = 0; i < cache.size; i++) {
-            // 对于阶乘n!，对于所有小于等于n的质数，贡献都至少为1
-            nfactors = count_2facodd_factors(fac, nfactors, n, k, cache.pp[i]);
-        }
-    }
-    lmmp_prime_cache_free_(&cache);
+    fac_ptr restrict fac = TALLOC_TYPE(lmmp_prime_size_(n), fac_t);
+    uint nfactors = lmmp_factors_ratio_(fac, n, k, 0);
 
     rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 

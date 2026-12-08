@@ -27,8 +27,17 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/common.h"
+#include "tune/runner.h"
 #include "tune/params.h"
+
+/*
+Tune target: MUL_MERSENNE_FERMAT_THRESHOLD。
+Dispatch: 递归各层按半域长度决定是否改用费马域乘法。
+Forced paths: 粗扫绑定完整递归，细扫按递归分派等价类测量。
+Equivalence: 对照路径使用相同输入。
+Scoring: 粗扫定位，细扫按同一组点计分。
+Oracle: 以梅森域乘积对拍。
+*/
 
 /* dc 递归内 mod B^n+1 半域积切换阈值（mrs_mul_core_：n>=T && mrs_fermat_usable_(n)
    走 lmmp_mul_fermat_，否则直乘后对 B^n+1 取余）。阈值在递归树每层生效（INV_MODM 型），
@@ -174,7 +183,7 @@ static int scan_coarse(mp_size_t rn, int shape, mp_srcptr numa, mp_srcptr numb, 
         return -1;
     }
     int ref_stable = ref_mad <= options->mad_limit;
-    printf("%llu %d %.6f %.6f %u %d\n", (unsigned long long)rn, shape, ref_us, ref_mad, ref_retries, ref_stable);
+    lmmp_tune_verbosef(options, "%llu %d %.6f %.6f %u %d\n", (unsigned long long)rn, shape, ref_us, ref_mad, ref_retries, ref_stable);
 
     /* 全 deployed 扫描：逐候选绑 T 走完整 dc 入口 */
     for (int ci = 0; ci < cand_count; ++ci) {
@@ -193,7 +202,7 @@ static int scan_coarse(mp_size_t rn, int shape, mp_srcptr numa, mp_srcptr numb, 
             ++*stable_points;
         else
             ++*unstable_points;
-        printf("# deployed rn=%llu shape=%d T=%llu us=%.6f mad=%.6f ratio=%.4f retries=%u stable=%d\n",
+        lmmp_tune_verbosef(options, "# deployed rn=%llu shape=%d T=%llu us=%.6f mad=%.6f ratio=%.4f retries=%u stable=%d\n",
                (unsigned long long)rn, shape, (unsigned long long)cands[ci], us, mad, us / ref_us, retries, stable);
         if (scoring) {
             scores[ci] += us;
@@ -291,142 +300,32 @@ static int scan_fine(mp_size_t rn, mp_size_t n, int level, mp_srcptr numa, const
         ++*stable_points;
     else
         ++*unstable_points;
-    printf("# fine n=%llu level=%d rn=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f retries=%u stable=%d",
+    lmmp_tune_verbosef(options, "# fine n=%llu level=%d rn=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f retries=%u stable=%d",
            (unsigned long long)n, level, (unsigned long long)rn, low_us, low_mad, high_us, high_mad, retries, stable);
     if (deep || upper) {
         const char* tag = deep ? "deep" : "upper";
-        printf(" %s_us=%.6f %s_mad=%.6f %s_retries=%u", tag, extra_us, tag, extra_mad, tag, extra_retries);
+        lmmp_tune_verbosef(options, " %s_us=%.6f %s_mad=%.6f %s_retries=%u", tag, extra_us, tag, extra_mad, tag, extra_retries);
     }
-    printf("\n");
+    lmmp_tune_verbosef(options, "\n");
     score_fine_point(scores, counts, cand_min, cand_max, n, deep, upper, low_us, high_us, extra_us);
     return 0;
 }
 
-static void print_info(void) {
-    printf("program=tune_lmmpn_mersenne_fermat\n");
-    printf("parameter=MUL_MERSENNE_FERMAT_THRESHOLD\n");
-    printf("consumer=mrs_mul_core_ half-domain product gate (every recursion level, fermat-usable sizes only)\n");
-    printf("binding_mode=runtime-branch\n");
-    printf("default=%llu\n", (unsigned long long)MUL_MERSENNE_FERMAT_THRESHOLD);
-    printf("current=%llu\n", (unsigned long long)lmmp_tune_MUL_MERSENNE_FERMAT_THRESHOLD);
-    printf("fermat_usable=n is a multiple of 2^(best_k-6); most of the candidate domain has granularity 1\n");
-    printf("coarse: candidates=usable sizes on the %d-lattice %d..%d; input=even rn %d..%d step=%d\n", COARSE_STEP,
-           CAND_MIN, CAND_MAX, MIN_N, MAX_N, STEP_N);
-    printf("        shapes{na=nb=rn scoring, nb=rn/2+1 report only}; locates the fine window only\n");
-    printf("fine: candidates=every integer within coarse best +/-%d (up to %d edge shift of %d)\n", FINE_HALF_WIDTH,
-           FINE_MAX_SHIFTS, FINE_HALF_WIDTH);
-    printf("      input=rn in {2n,4n,8n} over every usable n of the window, shape0; candidates are\n");
-    printf("      grouped by deployed path per point: paired T=n+1 (T>n) vs T=n (n/2<T<=n), plus a\n");
-    printf("      single T=n/2 run when the n/2 node is gated (T<=n/2) or T=2n+1 when 2n<window_hi\n");
-    printf("      (T>2n, level>=2); every candidate is measured at every point (same point set for all);\n");
-    printf("      recommendation comes from this phase\n");
-    printf("forced_root_equivalence=none (gate inside recursion; all candidates measured deployed)\n");
-    lmmp_tune_print_env();
-}
-
-int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    if (!lmmp_tune_parse(argc, argv, &options))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage("tune_lmmpn_mersenne_fermat");
-        return EXIT_SUCCESS;
-    }
-
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    setvbuf(stdout, NULL, _IOLBF, 4096);
-    if (options.action == LMMP_TUNE_INFO) {
-        print_info();
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current("MUL_MERSENNE_FERMAT_THRESHOLD", (unsigned long long)MUL_MERSENNE_FERMAT_THRESHOLD,
-                                (unsigned long long)lmmp_tune_MUL_MERSENNE_FERMAT_THRESHOLD);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-
-    mp_size_t cands[MAX_COARSE_CANDS];
-    int cand_count = build_coarse(cands);
-
-    const mp_size_t input_stride = FINE_MAX_RN + 4; /* 细扫网格点 rn 可达 8*CAND_MAX */
-    const mp_size_t output_stride = FINE_MAX_RN + 4;
-    mp_ptr storage = alloc_limbs(2 * input_stride + 3 * output_stride);
-    mp_ptr full = alloc_limbs(2 * FINE_MAX_RN + 2);
-    if (storage == NULL || full == NULL) {
-        fprintf(stderr, "cannot allocate tune buffers\n");
-        lmmp_global_deinit();
-        return EXIT_FAILURE;
-    }
-    mp_ptr numa = storage;
-    mp_ptr numb = numa + input_stride;
-    mp_ptr out = numb + input_stride;
-    mp_ptr ref_out = out + output_stride;
-    mp_ptr oracle_out = ref_out + output_stride;
-    work_buffers work = {.out = out, .ref_out = ref_out, .oracle_out = oracle_out, .full = full};
-    double coarse_scores[MAX_COARSE_CANDS] = {0};
-    unsigned long coarse_counts[MAX_COARSE_CANDS] = {0};
-    double fine_scores[CAND_MAX + 1] = {0};
-    unsigned long fine_counts[CAND_MAX + 1] = {0};
-    mp_size_t saved_threshold = lmmp_tune_MUL_MERSENNE_FERMAT_THRESHOLD;
-    unsigned coarse_stable = 0, coarse_unstable = 0, fine_stable = 0, fine_unstable = 0;
-
-    printf("# program=tune_lmmpn_mersenne_fermat\n");
-    printf("# parameter=MUL_MERSENNE_FERMAT_THRESHOLD\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)MUL_MERSENNE_FERMAT_THRESHOLD, options.seed, options.samples, options.min_ms,
-           options.mad_limit);
-    printf("# candidates: coarse=usable sizes on the %d-lattice (%d points); fine=every integer within coarse best\n",
-           COARSE_STEP, cand_count);
-    printf("#   +/-%d; off-lattice thresholds are distinct classes, not equivalents\n", FINE_HALF_WIDTH);
-    printf("# per-point paired deltas carry a run-specific offset of a few us; only the trend repeats across runs,\n");
-    printf("#   so read the fine result as its flat band intersected over rounds, not as an exact minimum\n");
-    printf("# ref=no-fermat curve (T=%u); DC/MODF keep defaults\n", REF_DISABLE);
-    printf("# gate unreachable while rn/2 < DC default; coarse grid half-sizes are all multiples of 64\n");
-    printf("# shape0=balanced na=nb=rn (scoring); shape1=nb=rn/2+1 (coarse only, report only)\n");
-    lmmp_tune_print_env_comment();
-
-    /* ---- 粗扫：64 格点候选 × 两形状，只用于定位细扫窗口 ---- */
-    printf("# phase=coarse rn shape ref_us ref_mad retries stable\n");
+static int scan_fine_windows(const lmmp_tune_options* options, lmmp_tune_progress* progress,
+                             work_buffers* work, mp_ptr numa, mp_size_t saved_threshold, mp_size_t* lower, mp_size_t* upper,
+                             double* fine_scores, unsigned long* fine_counts,
+                             unsigned* fine_stable, unsigned* fine_unstable) {
+    mp_size_t window_lo = *lower, window_hi = *upper;
     int result = EXIT_SUCCESS;
-    for (mp_size_t rn = MIN_N; rn <= MAX_N && result == EXIT_SUCCESS; rn += STEP_N) {
-        fill_random(numa, rn, (mp_limb_t)(options.seed + 4 * rn));
-        for (int shape = 0; shape < 2 && result == EXIT_SUCCESS; ++shape) {
-            mp_size_t na = rn, nb = shape == 0 ? rn : rn / 2 + 1;
-            if (shape == 1)
-                fill_random(numb, nb, (mp_limb_t)(options.seed + 4 * rn + 1));
-            mp_srcptr bp = shape == 0 ? numa : numb;
-            if (scan_coarse(rn, shape, numa, bp, na, nb, cands, cand_count, coarse_scores, coarse_counts, shape == 0,
-                            &work, &options, saved_threshold, &coarse_stable, &coarse_unstable) != 0)
-                result = EXIT_FAILURE;
-        }
-    }
-
-    mp_size_t window_lo = CAND_MIN, window_hi = CAND_MAX;
-    if (result == EXIT_SUCCESS) {
-        mp_size_t center = cands[best_index(coarse_scores, coarse_counts, cand_count)];
-        for (int ci = 0; ci < cand_count; ++ci)
-            if (coarse_counts[ci])
-                printf("# coarse badness candidate=%llu avg_us=%.6f\n", (unsigned long long)cands[ci],
-                       coarse_scores[ci] / coarse_counts[ci]);
-        window_lo = center > CAND_MIN + FINE_HALF_WIDTH ? center - FINE_HALF_WIDTH : CAND_MIN;
-        window_hi = center + FINE_HALF_WIDTH < CAND_MAX ? center + FINE_HALF_WIDTH : CAND_MAX;
-        printf("# coarse_recommended=%llu (64-lattice, locates the fine window only)\n", (unsigned long long)center);
-    }
-
     /* ---- 细扫：窗口内逐整数候选，按部署路径分类测量；最优落在窗口边缘时整体外移重扫 ---- */
     for (int shifts = 0; result == EXIT_SUCCESS; ++shifts) {
-        memset(fine_scores, 0, sizeof(fine_scores));
-        memset(fine_counts, 0, sizeof(fine_counts));
-        fine_stable = 0;
-        fine_unstable = 0;
-        printf("# phase=fine window=%llu..%llu step=1 (shift %d of %d)\n", (unsigned long long)window_lo,
+        memset(fine_scores, 0, (CAND_MAX + 1) * sizeof(*fine_scores));
+        memset(fine_counts, 0, (CAND_MAX + 1) * sizeof(*fine_counts));
+        *fine_stable = 0;
+        *fine_unstable = 0;
+        lmmp_tune_verbosef(options, "# phase=fine window=%llu..%llu step=1 (shift %d of %d)\n", (unsigned long long)window_lo,
                (unsigned long long)window_hi, shifts, FINE_MAX_SHIFTS);
-        printf("# fine n level rn low_us low_mad high_us high_mad retries stable [deep|upper _us _mad _retries]\n");
+        lmmp_tune_verbosef(options, "# fine n level rn low_us low_mad high_us high_mad retries stable [deep|upper _us _mad _retries]\n");
         for (mp_size_t n = window_lo; n <= window_hi && result == EXIT_SUCCESS; ++n) {
             if (!fermat_usable(n))
                 continue;
@@ -434,13 +333,15 @@ int main(int argc, char** argv) {
                 mp_size_t rn = ((mp_size_t)1 << level) * n;
                 if (rn > FINE_MAX_RN)
                     break;
-                fill_random(numa, rn, (mp_limb_t)(options.seed + 4 * rn + 2));
-                if (scan_fine(rn, n, level, numa, &work, &options, saved_threshold, window_lo, window_hi, fine_scores,
-                              fine_counts, &fine_stable, &fine_unstable) != 0)
+                fill_random(numa, rn, (mp_limb_t)(options->seed + 4 * rn + 2));
+                if (scan_fine(rn, n, level, numa, work, options, saved_threshold, window_lo, window_hi, fine_scores,
+                              fine_counts, fine_stable, fine_unstable) != 0)
                     result = EXIT_FAILURE;
+                else
+                    lmmp_tune_progress_step(progress, "fine n=%llu layer=%d", (unsigned long long)n, level);
             }
         }
-        if (result != EXIT_SUCCESS || fine_stable == 0 || shifts >= FINE_MAX_SHIFTS)
+        if (result != EXIT_SUCCESS || *fine_stable == 0 || shifts >= FINE_MAX_SHIFTS)
             break;
         mp_size_t best = window_lo;
         while (best < window_hi && fine_counts[best] == 0)
@@ -452,33 +353,139 @@ int main(int argc, char** argv) {
             /* 下缘钳制：窗口向下外移一格半宽 */
             window_hi = window_lo;
             window_lo = window_lo > CAND_MIN + FINE_HALF_WIDTH ? window_lo - FINE_HALF_WIDTH : CAND_MIN;
-            printf("# fine best=%llu sits near the lower window edge; shifting the window down\n",
+            lmmp_tune_verbosef(options, "# fine best=%llu sits near the lower window edge; shifting the window down\n",
                    (unsigned long long)best);
         } else if (best + FINE_EDGE_MARGIN >= window_hi && window_hi < CAND_MAX) {
             window_lo = window_hi;
             window_hi = window_hi + FINE_HALF_WIDTH < CAND_MAX ? window_hi + FINE_HALF_WIDTH : CAND_MAX;
-            printf("# fine best=%llu sits near the upper window edge; shifting the window up\n",
+            lmmp_tune_verbosef(options, "# fine best=%llu sits near the upper window edge; shifting the window up\n",
                    (unsigned long long)best);
         } else {
             break;
         }
     }
 
-    if (result == EXIT_SUCCESS) {
-        if (coarse_unstable > 0)
-            printf("# note: %u unstable coarse point(s) retained in scoring\n", coarse_unstable);
-        if (fine_stable == 0) {
-            printf("# no stable fine-scan points; recommendation withheld\n");
-        } else {
-            if (fine_unstable > 0)
-                printf("# note: %u unstable point(s) retained in scoring\n", fine_unstable);
-            lmmp_tune_recommend("MUL_MERSENNE_FERMAT_THRESHOLD", fine_scores, fine_counts, (int)window_lo,
-                                (int)window_hi, (unsigned long long)saved_threshold);
+    *lower = window_lo;
+    *upper = window_hi;
+    return result;
+}
+
+typedef struct {
+    mp_ptr storage, full;
+    mp_ptr numa, numb;
+    work_buffers work;
+    mp_size_t cands[MAX_COARSE_CANDS];
+    int cand_count;
+    double coarse_scores[MAX_COARSE_CANDS];
+    unsigned long coarse_counts[MAX_COARSE_CANDS];
+    double fine_scores[CAND_MAX + 1];
+    unsigned long fine_counts[CAND_MAX + 1];
+    mp_size_t saved_threshold;
+    unsigned coarse_stable, coarse_unstable, fine_stable, fine_unstable;
+    bool threshold_saved;
+} tune_state;
+
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
+    state->cand_count = build_coarse(state->cands);
+    const mp_size_t stride = FINE_MAX_RN + 4; /* 细扫网格点 rn 可达 8*CAND_MAX */
+    state->storage = alloc_limbs(5 * stride);
+    state->full = alloc_limbs(2 * FINE_MAX_RN + 2);
+    if (state->storage == NULL || state->full == NULL) {
+        fprintf(stderr, "cannot allocate tune buffers\n");
+        return EXIT_FAILURE;
+    }
+    state->numa = state->storage;
+    state->numb = state->numa + stride;
+    state->work = (work_buffers){
+        .out = state->numb + stride,
+        .ref_out = state->numb + 2 * stride,
+        .oracle_out = state->numb + 3 * stride,
+        .full = state->full,
+    };
+    state->saved_threshold = lmmp_tune_MUL_MERSENNE_FERMAT_THRESHOLD;
+    state->threshold_saved = true;
+    return EXIT_SUCCESS;
+}
+
+static void cleanup_tuning(void* opaque) {
+    tune_state* state = opaque;
+    if (state->threshold_saved) lmmp_tune_MUL_MERSENNE_FERMAT_THRESHOLD = state->saved_threshold;
+    if (state->full != NULL) lmmp_free(state->full);
+    if (state->storage != NULL) lmmp_free(state->storage);
+}
+
+static int scan_coarse_phase(tune_state* state, const lmmp_tune_options* options, lmmp_tune_progress* progress,
+                             mp_size_t* window_lo, mp_size_t* window_hi) {
+    lmmp_tune_verbosef(options, "# candidates: coarse=usable sizes on the %d-lattice (%d points); fine=every integer within coarse best\n",
+                       COARSE_STEP, state->cand_count);
+    lmmp_tune_verbosef(options, "#   +/-%d; off-lattice thresholds are distinct classes, not equivalents\n", FINE_HALF_WIDTH);
+    lmmp_tune_verbosef(options, "# per-point paired deltas carry a run-specific offset of a few us; only the trend repeats across runs,\n");
+    lmmp_tune_verbosef(options, "#   so read the fine result as its flat band intersected over rounds, not as an exact minimum\n");
+    lmmp_tune_verbosef(options, "# ref=no-fermat curve (T=%u); DC/MODF keep defaults\n", REF_DISABLE);
+    lmmp_tune_verbosef(options, "# gate unreachable while rn/2 < DC default; coarse grid half-sizes are all multiples of 64\n");
+    lmmp_tune_verbosef(options, "# shape0=balanced na=nb=rn (scoring); shape1=nb=rn/2+1 (coarse only, report only)\n");
+    lmmp_tune_verbosef(options, "# phase=coarse rn shape ref_us ref_mad retries stable\n");
+
+    for (mp_size_t rn = MIN_N; rn <= MAX_N; rn += STEP_N) {
+        fill_random(state->numa, rn, (mp_limb_t)(options->seed + 4 * rn));
+        for (int shape = 0; shape < 2; ++shape) {
+            mp_size_t na = rn, nb = shape == 0 ? rn : rn / 2 + 1;
+            if (shape == 1) fill_random(state->numb, nb, (mp_limb_t)(options->seed + 4 * rn + 1));
+            mp_srcptr bp = shape == 0 ? state->numa : state->numb;
+            if (scan_coarse(rn, shape, state->numa, bp, na, nb, state->cands, state->cand_count,
+                            state->coarse_scores, state->coarse_counts, shape == 0, &state->work, options,
+                            state->saved_threshold, &state->coarse_stable, &state->coarse_unstable) != 0)
+                return EXIT_FAILURE;
+            lmmp_tune_progress_step(progress, "coarse rn=%llu shape=%d", (unsigned long long)rn, shape);
         }
     }
-    lmmp_tune_MUL_MERSENNE_FERMAT_THRESHOLD = saved_threshold;
-    lmmp_free(full);
-    lmmp_free(storage);
-    lmmp_global_deinit();
-    return result;
+
+    mp_size_t center = state->cands[best_index(state->coarse_scores, state->coarse_counts, state->cand_count)];
+    for (int ci = 0; ci < state->cand_count; ++ci)
+        if (state->coarse_counts[ci])
+            lmmp_tune_verbosef(options, "# coarse badness candidate=%llu avg_us=%.6f\n",
+                               (unsigned long long)state->cands[ci],
+                               state->coarse_scores[ci] / state->coarse_counts[ci]);
+    *window_lo = center > CAND_MIN + FINE_HALF_WIDTH ? center - FINE_HALF_WIDTH : CAND_MIN;
+    *window_hi = center + FINE_HALF_WIDTH < CAND_MAX ? center + FINE_HALF_WIDTH : CAND_MAX;
+    lmmp_tune_verbosef(options, "# coarse_recommended=%llu (64-lattice, locates the fine window only)\n",
+                       (unsigned long long)center);
+    return EXIT_SUCCESS;
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    tune_state* state = opaque;
+    mp_size_t window_lo = CAND_MIN, window_hi = CAND_MAX;
+    if (scan_coarse_phase(state, options, progress, &window_lo, &window_hi) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (scan_fine_windows(options, progress, &state->work, state->numa, state->saved_threshold,
+                          &window_lo, &window_hi, state->fine_scores, state->fine_counts,
+                          &state->fine_stable, &state->fine_unstable) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    lmmp_tune_progress_finish(progress);
+    if (state->coarse_unstable > 0)
+        lmmp_tune_verbosef(options, "# note: %u unstable coarse point(s) retained in scoring\n", state->coarse_unstable);
+    lmmp_tune_report_scores(options, "MUL_MERSENNE_FERMAT_THRESHOLD", state->fine_scores, state->fine_counts,
+                            (int)window_lo, (int)window_hi, 1, (int)state->saved_threshold,
+                            state->fine_stable, state->fine_stable + state->fine_unstable, NULL, NULL);
+    return EXIT_SUCCESS;
+}
+
+int main(int argc, char** argv) {
+    tune_state state = {0};
+    const lmmp_tune_param_value parameters[] = {
+        {"MUL_MERSENNE_FERMAT_THRESHOLD", (double)MUL_MERSENNE_FERMAT_THRESHOLD,
+         (double)lmmp_tune_MUL_MERSENNE_FERMAT_THRESHOLD, false, false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_lmmpn_mersenne_fermat", .consumer = "Half-domain product in mrs_mul_core_",
+        .params = parameters, .param_count = ARRAY_SIZE(parameters),
+        .candidates = "coarse 128..2048 step 64 (usable); fine step 1 in +/-128 window",
+        .inputs = "coarse rn=256..4096 step 128 (2 shapes); fine rn=2n,4n,8n",
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec, .prepare = prepare_tuning, .run = run_tuning, .cleanup = cleanup_tuning,
+    };
+    return lmmp_tune_main(argc, argv, &app, &state);
 }

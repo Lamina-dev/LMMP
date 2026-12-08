@@ -24,6 +24,16 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "numth/tune/gcd_tune.h"
+#include "tune/runner.h"
+
+/*
+Tune target: GCD_HGCD_THRESHOLD。
+Dispatch: 普通与扩展最大公约数按各自的分派规模选择 Lehmer 或 HGCD。
+Forced paths: 直接比较两路，实现以分派规模对齐。
+Equivalence: 对照路径使用相同输入。
+Scoring: 汇总各形状稳定点的相对损失。
+Oracle: 校验两路与公开入口的结果。
+*/
 
 enum { GCD, GCDEXT, ENTRY_COUNT };
 enum { BALANCED, NEAR_BALANCED, UNEVEN, SHAPE_COUNT };
@@ -122,7 +132,7 @@ static bool run_point(point* row, unsigned round, bool measure, const lmmp_tune_
         gcd_tune_pair pair;
         ok = gcd_tune_measure(call_gcd, &low, &high, options, &pair, &row->ratios[round]);
         if (ok)
-            printf("%u %s %s %d %llu %llu %.6f %.6f %.6f %.4f %.4f %u %d\n", round + 1, entry_name[row->entry],
+            lmmp_tune_verbosef(options, "%u %s %s %d %llu %llu %.6f %.6f %.6f %.4f %.4f %u %d\n", round + 1, entry_name[row->entry],
                    shape_name[row->shape], row->n, (unsigned long long)un, (unsigned long long)vn,
                    pair.low_us, pair.high_us, row->ratios[round], pair.low_mad, pair.high_mad, pair.retries, pair.stable);
     }
@@ -133,7 +143,7 @@ static bool run_point(point* row, unsigned round, bool measure, const lmmp_tune_
     return ok;
 }
 
-static void recommend(const point* rows, unsigned count, unsigned rounds, int entry, int shape) {
+static void recommend(const lmmp_tune_options* options, const point* rows, unsigned count, unsigned rounds, int entry, int shape) {
     double loss[MAX_N + 2] = {0};
     unsigned points = 0;
     for (unsigned i = 0; i < count; ++i) {
@@ -152,7 +162,9 @@ static void recommend(const point* rows, unsigned count, unsigned rounds, int en
     const char* entry_label = entry == ENTRY_COUNT ? "joint" : entry_name[entry];
     const char* shape_label = shape == SHAPE_COUNT ? "all" : shape_name[shape];
     if (!points) {
-        printf("# entry=%s shape=%s no stable points; recommendation withheld\n", entry_label, shape_label);
+        lmmp_tune_verbosef(options, "entry=%s shape=%s no stable points\n", entry_label, shape_label);
+        if (entry == ENTRY_COUNT)
+            lmmp_tune_print_unavailable("no stable GCD measurements", points, count);
         return;
     }
 
@@ -165,47 +177,32 @@ static void recommend(const point* rows, unsigned count, unsigned rounds, int en
     int first = best, last = best;
     while (first > MIN_N && loss[first - 1] <= loss[best] + 0.1) --first;
     while (last < MAX_N + 1 && loss[last + 1] <= loss[best] + 0.1) ++last;
-    printf("# entry=%s shape=%s points=%u best=%d loss_pct=%.5f within_0.1pp=%d..%d current=%d current_loss_pct=%.5f\n",
+    lmmp_tune_verbosef(options, "# entry=%s shape=%s points=%u best=%d loss_pct=%.5f within_0.1pp=%d..%d current=%d current_loss_pct=%.5f\n",
            entry_label, shape_label, points, best, loss[best], first, last, GCD_HGCD_THRESHOLD, loss[GCD_HGCD_THRESHOLD]);
-    if (entry == ENTRY_COUNT)
-        printf("recommended %s = %d\n", parameter, best);
+    if (entry == ENTRY_COUNT) {
+        const lmmp_tune_result_1d report = {
+            .name = parameter, .recommended = best, .current = GCD_HGCD_THRESHOLD,
+            .flat_low = first, .flat_high = last, .flat_metric = "average loss <= best + 0.10 pp",
+            .stable_points = points, .total_points = count, .at_boundary = best == MIN_N || best == MAX_N + 1,
+            .available = true,
+        };
+        lmmp_tune_print_result_1d(&report);
+    }
 }
 
-int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    options.min_ms = 0.25;
-    options.max_retry = 1;
-    unsigned rounds = 5;
-    if (!lmmp_tune_parse_ex(argc, argv, &options, gcd_tune_parse_rounds, &rounds))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage(program);
-        puts("  --rounds N        odd scan count, default 5; 0 checks inputs and results only");
-        puts("  Program defaults: --min-ms 0.25 --max-retry 1");
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current(parameter, GCD_HGCD_THRESHOLD, GCD_HGCD_THRESHOLD);
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_INFO) {
-        printf("program=%s\nparameter=%s\npaths=lehmer,hgcd\n", program, parameter);
-        puts("dispatch_size=gcd:max(un,vn),gcdext:min(un,vn); shapes=equal,5:4,2:1");
-        puts("input_limb_grid=24..44/4,48..144/1,148..192/4,200..256/8,272..512/16,544..768/32"
-             " plus current boundary +/- 1");
-        puts("candidate_limb_grid=24..769/1; joint scoring gives equal weight to each stable point");
-        lmmp_tune_print_current(parameter, GCD_HGCD_THRESHOLD, GCD_HGCD_THRESHOLD);
-        lmmp_tune_print_env();
-        return EXIT_SUCCESS;
-    }
+static void configure_options(lmmp_tune_options* options, void* opaque) {
+    (void)opaque;
+    options->min_ms = 0.25;
+    options->max_retry = 1;
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    const unsigned rounds = *(const unsigned*)opaque;
     if (GCD_HGCD_THRESHOLD < MIN_N || GCD_HGCD_THRESHOLD > MAX_N + 1) {
         fputs("GCD_HGCD_THRESHOLD is outside the candidate grid\n", stderr);
         return EXIT_FAILURE;
     }
 
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
     point* rows = lmmp_alloc((MAX_N - MIN_N + 1) * SHAPE_COUNT * ENTRY_COUNT * sizeof(*rows));
     unsigned count = 0;
     for (int n = MIN_N; n <= MAX_N; ++n) {
@@ -216,25 +213,49 @@ int main(int argc, char** argv) {
             for (int shape = BALANCED; shape < SHAPE_COUNT; ++shape)
                 rows[count++] = (point){.n = n, .entry = entry, .shape = shape};
     }
-    printf("# program=%s points=%u rounds=%u samples=%u min_ms=%.3f seed=%llu\n",
-           program, count, rounds, options.samples, options.min_ms, options.seed);
-    lmmp_tune_print_env_comment();
-    puts("# round entry shape n un vn lehmer_us hgcd_us hgcd_over_lehmer lehmer_mad hgcd_mad retries stable");
+    lmmp_tune_verbosef(options,
+                       "# round entry shape n un vn lehmer_us hgcd_us hgcd_over_lehmer lehmer_mad hgcd_mad retries stable\n");
 
+    lmmp_tune_progress_begin(progress, "GCD shapes and rounds", count * LMMP_MAX(1U, rounds));
     bool ok = true;
     for (unsigned round = 0; round < LMMP_MAX(1U, rounds) && ok; ++round)
-        for (unsigned i = 0; i < count && ok; ++i)
-            ok = run_point(&rows[i], round, rounds != 0, &options);
+        for (unsigned i = 0; i < count && ok; ++i) {
+            ok = run_point(&rows[i], round, rounds != 0, options);
+            if (ok) lmmp_tune_progress_step(progress, "round=%u n=%d", round + 1, rows[i].n);
+        }
+    lmmp_tune_progress_finish(progress);
     if (ok) {
-        printf("# checks_passed=%u\n", count * LMMP_MAX(1U, rounds));
+        lmmp_tune_verbosef(options, "# checks_passed=%u\n", count * LMMP_MAX(1U, rounds));
         if (rounds) {
             for (int entry = GCD; entry < ENTRY_COUNT; ++entry)
                 for (int shape = BALANCED; shape <= SHAPE_COUNT; ++shape)
-                    recommend(rows, count, rounds, entry, shape);
-            recommend(rows, count, rounds, ENTRY_COUNT, SHAPE_COUNT);
+                    recommend(options, rows, count, rounds, entry, shape);
+            recommend(options, rows, count, rounds, ENTRY_COUNT, SHAPE_COUNT);
+        } else {
+            lmmp_tune_print_unavailable("correctness checks passed in --rounds 0 mode", 0, 0);
         }
     }
     lmmp_free(rows);
-    lmmp_global_deinit();
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+int main(int argc, char** argv) {
+    unsigned rounds = 5;
+    static const char* const help[] = {"  --rounds N        odd scan count, default 5; 0 checks results only"};
+    const lmmp_tune_param_value parameters[] = {
+        {"GCD_HGCD_THRESHOLD", (double)GCD_HGCD_THRESHOLD, (double)GCD_HGCD_THRESHOLD, false, false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = program, .consumer = "GCD and extended GCD Lehmer/HGCD dispatch",
+        .params = parameters, .param_count = ARRAY_SIZE(parameters),
+        .candidates = "24..769 step 1",
+        .inputs = "24..768 limb segmented grid and current +/-1; equal, 5:4, 2:1",
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec, .run = run_tuning,
+        .configure_options = configure_options,
+        .extra_help = help, .extra_help_count = ARRAY_SIZE(help),
+        .option_fn = gcd_tune_parse_rounds, .option_context = &rounds,
+    };
+    return lmmp_tune_main(argc, argv, &app, &rounds);
 }

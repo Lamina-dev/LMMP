@@ -22,10 +22,18 @@
 
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 #include "numth/redc.h"
+
+
+static inline ulong urem32_preinv(ulong t, ulong n, ulong dinv) {
+    ulong q = _umul64to64hi_(t, dinv);
+    ulong r = t - q * n;
+    if (r >= n) r += n;
+    return r;
+}
 
 uint lmmp_powmod_uint_odd_(uint base, ulong exp, uint mod) {
     lmmp_param_assert(mod > base);
@@ -33,20 +41,14 @@ uint lmmp_powmod_uint_odd_(uint base, ulong exp, uint mod) {
     lmmp_param_assert(mod > 1);
     ulong dst = 1;
     ulong b = base;
-    _udiv64_t binv = _udiv64_gen(mod);
-    ulong q;
+    ulong dinv = MP_ULONG_MAX / mod + 1;
     while (1) {
-        if (exp & 1) {
-            dst *= b;
-            q = _udiv64by64_q_preinv(dst, &binv);
-            dst -= q * mod;
-        }
+        if (exp & 1)
+            dst = urem32_preinv(dst * b, mod, dinv);
         exp >>= 1;
         if (exp == 0)
             break;
-        b *= b;
-        q = _udiv64by64_q_preinv(b, &binv);
-        b -= q * mod;
+        b = urem32_preinv(b * b, mod, dinv);
     }
     return dst;
 }

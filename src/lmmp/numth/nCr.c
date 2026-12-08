@@ -108,31 +108,6 @@ static inline ushort factor_size_short(mp_size_t rn) {
     return (ushort)approx1;
 }
 
-static inline uint count_factors(fac_ptr fac, uint nfactors, uint n, uint r, uint nr, uint p) {
-    uint pn = n;
-    uint e = 0;
-    ulong inv = MP_ULONG_MAX / p + 1;
-    while (pn > 0) {
-        _udiv32by32_q_preinv(pn, pn, inv);
-        e += pn;
-    }
-    pn = r;
-    while (pn > 0) {
-        _udiv32by32_q_preinv(pn, pn, inv);
-        e -= pn;
-    }
-    pn = nr;
-    while (pn > 0) {
-        _udiv32by32_q_preinv(pn, pn, inv);
-        e -= pn;
-    }
-    if (e > 0) {
-        fac[nfactors].f = p;
-        fac[nfactors++].j = e;
-    }
-    return nfactors;
-}
-
 /**
  * @brief 使用累乘函数计算nPr（奇数部分）
  */
@@ -266,12 +241,7 @@ mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r
         ushort nfactors = factor_size_short(rn);
         nfactors = primen < nfactors ? primen : nfactors;
         fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
-        ushort nr = n - r;
-        nfactors = 0;
-        for (ushort i = 1; i < primen; ++i) {
-            ushort p = prime_short_table[i];
-            nfactors = count_factors(fac, nfactors, n, r, nr, p);
-        }
+        nfactors = lmmp_factors_ratio_ushort_(fac, primen, (ushort)n, (ushort)(n - r), (ushort)r);
 
         rn = lmmp_factors_mul_ushort_(dst, rn, fac, nfactors);
 
@@ -339,22 +309,9 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) 
 #if defined(LMMP_TUNE)
             ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_FACTOR];
 #endif
-            lmmp_prime_int_table_init_(n);
             TEMP_DECL;
-            uint nfactors = factor_size_int(rn, n);
-            fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
-            uint nr = n - r;
-
-            nfactors = 0;
-            prime_cache_t cache;
-            lmmp_prime_cache_init_(&cache, n);
-            while (cache.is_end == 0) {
-                lmmp_prime_cache_next_(&cache);
-                for (uint i = 0; i < cache.size; ++i) {
-                    nfactors = count_factors(fac, nfactors, n, r, nr, cache.pp[i]);
-                }
-            }
-            lmmp_prime_cache_free_(&cache);
+            fac_ptr restrict fac = TALLOC_TYPE(factor_size_int(rn, n), fac_t);
+            uint nfactors = lmmp_factors_ratio_(fac, n, n - r, r);
 
             rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 

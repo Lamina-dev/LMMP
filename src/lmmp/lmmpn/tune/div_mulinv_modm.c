@@ -26,8 +26,17 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/common.h"
+#include "tune/runner.h"
 #include "tune/params.h"
+
+/*
+Tune target: DIV_MULINV_MODM_THRESHOLD, DIV_MULINV_MODM_CACHE_THRESHOLD。
+Dispatch: 块循环按除数长度选择普通乘积、梅森乘积或带缓存的梅森乘积。
+Forced paths: 在块循环内绑定三档路径，保留预逆和分派契约。
+Equivalence: 对照路径使用相同输入。
+Scoring: 两轴分别计分，另一轴保持现值。
+Oracle: 三档商和余数与现值路径相符。
+*/
 
 /* mulinv 块循环余数更新的三档梯子：
    A=plain 直乘（nb<MODM_T || mn>=nb+ni）
@@ -89,251 +98,222 @@ static mp_limb_t call_mulinv(void* opaque) {
     return qh ^ context->dstq[0] ^ numa[0];
 }
 
-/* 候选按步长稀疏，公共 recommend 的逐整数遍历不适用，自行汇总 */
-static void recommend_stepped(const char* name, const double* scores, const unsigned long* counts, int cmin,
-                              int cmax, int cstep, mp_size_t current) {
-    int best = cmin;
-    for (int c = cmin + cstep; c <= cmax; c += cstep)
-        if (counts[c] && scores[c] / counts[c] < scores[best] / counts[best])
-            best = c;
-    double best_score = scores[best] / counts[best];
-    int flat_low = best, flat_high = best;
-    while (flat_low - cstep >= cmin && scores[flat_low - cstep] / counts[flat_low - cstep] <= best_score * 1.01)
-        flat_low -= cstep;
-    while (flat_high + cstep <= cmax && scores[flat_high + cstep] / counts[flat_high + cstep] <= best_score * 1.01)
-        flat_high += cstep;
-    for (int c = cmin; c <= cmax; c += cstep)
-        printf("# badness candidate=%d avg_us=%.6f\n", c, scores[c] / counts[c]);
-    printf("# recommended=%d\n", best);
-    printf("# recommended_avg_us=%.6f\n", best_score);
-    printf("# flat_within_1pct=%d..%d\n", flat_low, flat_high);
-    printf("# current=%llu\n", (unsigned long long)current);
-    printf("# points=%lu\n", counts[best]);
-    printf("recommended %s = %d\n", name, best);
+typedef struct {
+    mp_ptr storage, anchor;
+    mp_ptr numa_orig, numb, numa_work, q_out, invappr, q_ref, r_ref;
+    double modm_scores[MODM_CAND_MAX + 1];
+    unsigned long modm_counts[MODM_CAND_MAX + 1];
+    double cache_scores[CACHE_CAND_MAX + 1];
+    unsigned long cache_counts[CACHE_CAND_MAX + 1];
+    mp_size_t saved_modm, saved_cache;
+    unsigned stable_points, unstable_points;
+    bool thresholds_saved;
+} tune_state;
+
+static int prepare_tuning(void* opaque) {
+    tune_state* state = opaque;
+    const mp_size_t stride = MAX_NA + 4;
+    const mp_size_t pool_stride = LMMP_TUNE_BATCH_COPIES * MAX_NA;
+    state->storage = alloc_limbs(5 * stride + pool_stride + MAX_NB);
+    state->anchor = alloc_limbs(MAX_NA + 8);
+    if (state->storage == NULL || state->anchor == NULL) {
+        fprintf(stderr, "cannot allocate tune buffers\n");
+        return EXIT_FAILURE;
+    }
+    state->numa_orig = state->storage;
+    state->numb = state->numa_orig + stride;
+    state->numa_work = state->numb + stride;
+    state->q_out = state->numa_work + pool_stride;
+    state->invappr = state->q_out + stride;
+    state->q_ref = state->invappr + stride; /* A 档商副本，互比基准 */
+    state->r_ref = state->q_ref + stride;   /* A 档余数副本，互比基准 */
+    state->saved_modm = lmmp_tune_DIV_MULINV_MODM_THRESHOLD;
+    state->saved_cache = lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD;
+    state->thresholds_saved = true;
+    return EXIT_SUCCESS;
 }
 
-static void print_info(void) {
-    printf("program=tune_lmmpn_div_mulinv_modm\n");
-    printf("parameters=DIV_MULINV_MODM_THRESHOLD,DIV_MULINV_MODM_CACHE_THRESHOLD (three-rung ladder)\n");
-    printf("consumer=div_mulinv_ block-loop remainder update; reached via div.c gate nb>=L && na>=2N, to_str np>=L\n");
-    printf("binding_mode=runtime-branch\n");
-    printf("default_modm=%llu default_cache=%llu\n", (unsigned long long)DIV_MULINV_MODM_THRESHOLD,
-           (unsigned long long)DIV_MULINV_MODM_CACHE_THRESHOLD);
-    printf("current_modm=%llu current_cache=%llu\n", (unsigned long long)lmmp_tune_DIV_MULINV_MODM_THRESHOLD,
-           (unsigned long long)lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD);
-    printf("input=nb %d..%d step %d x shapes{nq=4nb, na=2nb}\n", MIN_NB, MAX_NB, STEP_NB);
-    printf("modm_candidates=%d..%d step %d; cache_candidates=%d..%d step %d\n", MODM_CAND_MIN, MODM_CAND_MAX,
-           MODM_CAND_STEP, CACHE_CAND_MIN, CACHE_CAND_MAX, CACHE_CAND_STEP);
-    lmmp_tune_print_env();
+static void cleanup_tuning(void* opaque) {
+    tune_state* state = opaque;
+    if (state->thresholds_saved) {
+        lmmp_tune_DIV_MULINV_MODM_THRESHOLD = state->saved_modm;
+        lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD = state->saved_cache;
+    }
+    if (state->anchor != NULL) lmmp_free(state->anchor);
+    if (state->storage != NULL) lmmp_free(state->storage);
+}
+
+/* 正确性：三档商余数全等（A 为基准）+ 公共 div_s_ 锚点 */
+static int check_rungs(tune_state* state, mp_size_t na, mp_size_t nb, mp_size_t nq, mp_size_t ni, int shape) {
+    lmmp_copy(state->numa_work, state->numa_orig, na);
+    lmmp_tune_DIV_MULINV_MODM_THRESHOLD = nb + 1;
+    mp_limb_t qh_a = lmmp_div_mulinv_(state->q_out, state->numa_work, na, state->numb, nb, state->invappr, ni);
+    lmmp_tune_DIV_MULINV_MODM_THRESHOLD = state->saved_modm;
+    lmmp_copy(state->q_ref, state->q_out, nq);
+    lmmp_copy(state->r_ref, state->numa_work, nb);
+    for (int rung = 1; rung < 3; ++rung) {
+        lmmp_copy(state->numa_work, state->numa_orig, na);
+        lmmp_tune_DIV_MULINV_MODM_THRESHOLD = nb;
+        lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD = rung == 2 ? nb : nb + 1;
+        mp_limb_t qh_x = lmmp_div_mulinv_(state->q_out, state->numa_work, na, state->numb, nb, state->invappr, ni);
+        lmmp_tune_DIV_MULINV_MODM_THRESHOLD = state->saved_modm;
+        lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD = state->saved_cache;
+        if (qh_x != qh_a || lmmp_cmp_(state->q_out, state->q_ref, nq) != 0 ||
+            lmmp_cmp_(state->numa_work, state->r_ref, nb) != 0) {
+            fprintf(stderr, "rung result mismatch at nb=%llu shape=%d rung=%d\n", (unsigned long long)nb, shape, rung);
+            return EXIT_FAILURE;
+        }
+    }
+    lmmp_copy(state->anchor, state->numa_orig, na);
+    mp_limb_t qh_s = lmmp_div_s_(state->q_out, state->anchor, na, state->numb, nb);
+    if (qh_s != qh_a || lmmp_cmp_(state->q_out, state->q_ref, nq) != 0 ||
+        lmmp_cmp_(state->anchor, state->r_ref, nb) != 0) {
+        fprintf(stderr, "anchor mismatch at nb=%llu shape=%d\n", (unsigned long long)nb, shape);
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+
+static void score_point(tune_state* state, mp_size_t nb, const double* us, int b_feasible, int c_feasible) {
+    /* MODM 评分：候选 m 配默认 CACHE=c0；nb<m→A；mn>=nb+ni→A；否则 nb>=c0→C 余 B */
+    for (int m = MODM_CAND_MIN; m <= MODM_CAND_MAX; m += MODM_CAND_STEP) {
+        double pick;
+        if (nb < (mp_size_t)m || !b_feasible)
+            pick = us[0];
+        else if (nb >= state->saved_cache)
+            pick = c_feasible ? us[2] : us[0];
+        else
+            pick = us[1];
+        state->modm_scores[m] += pick;
+        ++state->modm_counts[m];
+    }
+    /* CACHE 评分：候选 c 配默认 MODM=m0；nb<m0→A；nb>=c 且 fft 可行→C；否则梅森可行→B 余 A */
+    for (int c = CACHE_CAND_MIN; c <= CACHE_CAND_MAX; c += CACHE_CAND_STEP) {
+        double pick;
+        if (nb < state->saved_modm)
+            pick = us[0];
+        else if (nb >= (mp_size_t)c)
+            pick = c_feasible ? us[2] : us[0];
+        else
+            pick = b_feasible ? us[1] : us[0];
+        state->cache_scores[c] += pick;
+        ++state->cache_counts[c];
+    }
+}
+
+static int measure_point(tune_state* state, const lmmp_tune_options* options, mp_size_t nb, int shape) {
+    mp_size_t na = shape == 0 ? 5 * nb : 2 * nb;
+    mp_size_t nq = na - nb;
+    mp_size_t ni = lmmp_div_inv_size_(nq, nb);
+    fill_random(state->numa_orig, na, (mp_limb_t)(options->seed + 8 * nb + shape));
+    lmmp_inv_prediv_(state->invappr, state->numb, nb, ni); /* 三路共同，排除计时 */
+
+    int b_feasible = lmmp_mersenne_next_size_(nb + 1) < nb + ni;
+    int c_feasible = lmmp_fft_next_size_(nb + 1) < nb + ni;
+    if (check_rungs(state, na, nb, nq, ni, shape) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+
+    measure_context ctx = {.dstq = state->q_out, .numa = state->numa_work, .cursor = state->numa_work,
+                           .numa_orig = state->numa_orig, .numb = state->numb, .invappr = state->invappr,
+                           .na = na, .nb = nb, .ni = ni,
+                           .bind_modm = state->saved_modm, .bind_cache = state->saved_cache};
+    lmmp_tune_bench bench = {
+        .bind = bind_thresholds, .reset_batch = reset_batch, .call = call_mulinv, .context = &ctx};
+    double us[3], mad[3];
+    unsigned retries = 0;
+    int all_stable = 1;
+    for (int rung = 0; rung < 3; ++rung) {
+        ctx.bind_modm = rung == 0 ? nb + 1 : nb;
+        ctx.bind_cache = rung == 2 ? nb : (rung == 1 ? nb + 1 : state->saved_cache);
+        unsigned r;
+        if (!lmmp_tune_measure(&bench, options, &us[rung], &mad[rung], &r)) {
+            fprintf(stderr, "measurement failed at nb=%llu shape=%d rung=%d\n", (unsigned long long)nb, shape, rung);
+            return EXIT_FAILURE;
+        }
+        if (r > retries) retries = r;
+        if (mad[rung] > options->mad_limit) all_stable = 0;
+    }
+    if (!b_feasible) us[1] = us[0];
+    if (!c_feasible) us[2] = us[0];
+    if (all_stable) ++state->stable_points;
+    else ++state->unstable_points;
+    lmmp_tune_verbosef(options, "%llu %llu %llu %.6f %.6f %.6f %.6f %.6f %.6f %d %d %u %d\n", (unsigned long long)nb,
+                       (unsigned long long)nq, (unsigned long long)ni, us[0], mad[0], us[1], mad[1], us[2], mad[2],
+                       b_feasible, c_feasible, retries, all_stable);
+    score_point(state, nb, us, b_feasible, c_feasible);
+    return EXIT_SUCCESS;
+}
+
+static void finish_tuning(const tune_state* state, const lmmp_tune_options* options) {
+    const unsigned total = state->stable_points + state->unstable_points;
+    if (options->verbose != NULL) {
+        for (int m = MODM_CAND_MIN; m <= MODM_CAND_MAX; m += MODM_CAND_STEP)
+            if (state->modm_counts[m] != 0)
+                lmmp_tune_verbosef(options, "candidate modm=%d mean_us=%.6f points=%lu\n", m,
+                                   state->modm_scores[m] / (double)state->modm_counts[m], state->modm_counts[m]);
+        for (int c = CACHE_CAND_MIN; c <= CACHE_CAND_MAX; c += CACHE_CAND_STEP)
+            if (state->cache_counts[c] != 0)
+                lmmp_tune_verbosef(options, "candidate cache=%d mean_us=%.6f points=%lu\n", c,
+                                   state->cache_scores[c] / (double)state->cache_counts[c], state->cache_counts[c]);
+    }
+    if (state->stable_points == 0) {
+        lmmp_tune_print_unavailable("no stable measurement points", 0, total);
+        return;
+    }
+    const lmmp_tune_result_1d modm = lmmp_tune_compute_result_1d_step(
+        "DIV_MULINV_MODM_THRESHOLD", state->modm_scores, state->modm_counts, MODM_CAND_MIN, MODM_CAND_MAX,
+        MODM_CAND_STEP, (int)state->saved_modm, state->stable_points, total);
+    const lmmp_tune_result_1d cache = lmmp_tune_compute_result_1d_step(
+        "DIV_MULINV_MODM_CACHE_THRESHOLD", state->cache_scores, state->cache_counts, CACHE_CAND_MIN, CACHE_CAND_MAX,
+        CACHE_CAND_STEP, (int)state->saved_cache, state->stable_points, total);
+    char modm_line[192], cache_line[192];
+    lmmp_tune_format_int_axis(modm_line, sizeof(modm_line), &modm, cache.name, state->saved_cache);
+    lmmp_tune_format_int_axis(cache_line, sizeof(cache_line), &cache, modm.name, state->saved_modm);
+    const char* const details[] = {"metric       axis average time <= best * 1.01", modm_line, cache_line};
+    const lmmp_tune_result_text report = {
+        .details = details, .detail_count = ARRAY_SIZE(details), .available = modm.available || cache.available,
+    };
+    lmmp_tune_print_result_text(&report);
+}
+
+static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
+    tune_state* state = opaque;
+    lmmp_tune_verbosef(options, "# rungs: A=plain B=mersenne-dispatch C=fft-cache; per-point forced binding, prediv excluded\n");
+    lmmp_tune_verbosef(options, "# deployment reachability: nb>=L=%llu (div.c/to_str gate); B rung and low MODM unreachable below L\n",
+                       (unsigned long long)lmmp_tune_DIV_MULINV_L_THRESHOLD);
+    lmmp_tune_verbosef(options, "# scoring: MODM candidates paired with current CACHE=%llu; CACHE candidates with current MODM=%llu\n",
+                       (unsigned long long)state->saved_cache, (unsigned long long)state->saved_modm);
+    lmmp_tune_verbosef(options, "# nb nq ni a_us a_mad b_us b_mad c_us c_mad b_feasible c_feasible retries stable\n");
+
+    for (mp_size_t nb = MIN_NB; nb <= MAX_NB; nb += STEP_NB) {
+        fill_random(state->numb, nb, (mp_limb_t)(options->seed + 8 * nb + 1));
+        for (int shape = 0; shape < 2; ++shape) {
+            if (measure_point(state, options, nb, shape) != EXIT_SUCCESS)
+                return EXIT_FAILURE;
+            lmmp_tune_progress_step(progress, "nb=%llu shape=%d", (unsigned long long)nb, shape);
+        }
+    }
+    lmmp_tune_progress_finish(progress);
+    finish_tuning(state, options);
+    return EXIT_SUCCESS;
 }
 
 int main(int argc, char** argv) {
-    lmmp_tune_options options;
-    lmmp_tune_options_init(&options);
-    if (!lmmp_tune_parse(argc, argv, &options))
-        return EXIT_FAILURE;
-    if (options.action == LMMP_TUNE_HELP) {
-        lmmp_tune_usage("tune_lmmpn_div_mulinv_modm");
-        return EXIT_SUCCESS;
-    }
-
-    lmmp_set_abort_fn(lmmp_tune_abort);
-    lmmp_global_init();
-    setvbuf(stdout, NULL, _IOLBF, 4096);
-    if (options.action == LMMP_TUNE_INFO) {
-        print_info();
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-    if (options.action == LMMP_TUNE_CURRENT) {
-        lmmp_tune_print_current("DIV_MULINV_MODM_THRESHOLD", (unsigned long long)DIV_MULINV_MODM_THRESHOLD,
-                                (unsigned long long)lmmp_tune_DIV_MULINV_MODM_THRESHOLD);
-        lmmp_tune_print_current("DIV_MULINV_MODM_CACHE_THRESHOLD", (unsigned long long)DIV_MULINV_MODM_CACHE_THRESHOLD,
-                                (unsigned long long)lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD);
-        lmmp_global_deinit();
-        return EXIT_SUCCESS;
-    }
-
-    const mp_size_t stride = MAX_NA + 4;
-    const mp_size_t pool_stride = LMMP_TUNE_BATCH_COPIES * MAX_NA;
-    mp_ptr storage = alloc_limbs(5 * stride + pool_stride + MAX_NB);
-    mp_ptr anchor = alloc_limbs(MAX_NA + 8);
-    if (storage == NULL || anchor == NULL) {
-        fprintf(stderr, "cannot allocate tune buffers\n");
-        lmmp_global_deinit();
-        return EXIT_FAILURE;
-    }
-    mp_ptr numa_orig = storage;
-    mp_ptr numb = storage + stride;
-    mp_ptr numa_work = numb + stride;
-    mp_ptr q_out = numa_work + pool_stride;
-    mp_ptr invappr = q_out + stride;
-    mp_ptr q_ref = invappr + stride; /* A 档商副本，互比基准 */
-    mp_ptr r_ref = q_ref + stride;   /* A 档余数副本，互比基准 */
-    double modm_scores[MODM_CAND_MAX + 1] = {0};
-    unsigned long modm_counts[MODM_CAND_MAX + 1] = {0};
-    double cache_scores[CACHE_CAND_MAX + 1] = {0};
-    unsigned long cache_counts[CACHE_CAND_MAX + 1] = {0};
-    mp_size_t saved_modm = lmmp_tune_DIV_MULINV_MODM_THRESHOLD;
-    mp_size_t saved_cache = lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD;
-    unsigned stable_points = 0, unstable_points = 0;
-
-    printf("# program=tune_lmmpn_div_mulinv_modm\n");
-    printf("# parameters=DIV_MULINV_MODM_THRESHOLD,DIV_MULINV_MODM_CACHE_THRESHOLD\n");
-    printf("# binding_mode=runtime-branch\n");
-    printf("# default_modm=%llu default_cache=%llu seed=%llu samples=%u min_ms=%.3f mad_limit=%.6f\n",
-           (unsigned long long)DIV_MULINV_MODM_THRESHOLD, (unsigned long long)DIV_MULINV_MODM_CACHE_THRESHOLD,
-           options.seed, options.samples, options.min_ms, options.mad_limit);
-    printf("# rungs: A=plain B=mersenne-dispatch C=fft-cache; per-point forced binding, prediv excluded\n");
-    printf("# deployment reachability: nb>=L=%llu (div.c/to_str gate); B rung and low MODM unreachable below L\n",
-           (unsigned long long)lmmp_tune_DIV_MULINV_L_THRESHOLD);
-    printf("# scoring: MODM candidates paired with default CACHE=%llu; CACHE candidates with default MODM=%llu\n",
-           (unsigned long long)saved_cache, (unsigned long long)saved_modm);
-    lmmp_tune_print_env_comment();
-    printf("# nb nq ni a_us a_mad b_us b_mad c_us c_mad b_feasible c_feasible retries stable\n");
-
-    int result = EXIT_SUCCESS;
-    for (mp_size_t nb = MIN_NB; nb <= MAX_NB && result == EXIT_SUCCESS; nb += STEP_NB) {
-        fill_random(numb, nb, (mp_limb_t)(options.seed + 8 * nb + 1));
-        for (int shape = 0; shape < 2 && result == EXIT_SUCCESS; ++shape) {
-            mp_size_t na = shape == 0 ? 5 * nb : 2 * nb;
-            mp_size_t nq = na - nb;
-            mp_size_t ni = lmmp_div_inv_size_(nq, nb);
-            fill_random(numa_orig, na, (mp_limb_t)(options.seed + 8 * nb + shape));
-            lmmp_inv_prediv_(invappr, numb, nb, ni); /* 三路共同，排除计时 */
-
-            mp_size_t mn_mrs = lmmp_mersenne_next_size_(nb + 1);
-            mp_size_t mn_fft = lmmp_fft_next_size_(nb + 1);
-            int b_feasible = mn_mrs < nb + ni;
-            int c_feasible = mn_fft < nb + ni;
-
-            measure_context ctx = {.dstq = q_out,
-                                   .numa = numa_work,
-                                   .cursor = numa_work,
-                                   .numa_orig = numa_orig,
-                                   .numb = numb,
-                                   .invappr = invappr,
-                                   .na = na,
-                                   .nb = nb,
-                                   .ni = ni,
-                                   .bind_modm = saved_modm,
-                                   .bind_cache = saved_cache};
-            lmmp_tune_bench bench = {
-                .bind = bind_thresholds, .reset_batch = reset_batch, .call = call_mulinv, .context = &ctx};
-            double us[3], mad[3];
-            unsigned retries = 0;
-            int all_stable = 1;
-            for (int rung = 0; rung < 3; ++rung) {
-                ctx.bind_modm = rung == 0 ? nb + 1 : nb;
-                ctx.bind_cache = rung == 2 ? nb : (rung == 1 ? nb + 1 : saved_cache);
-                unsigned r;
-                if (!lmmp_tune_measure(&bench, &options, &us[rung], &mad[rung], &r)) {
-                    fprintf(stderr, "measurement failed at nb=%llu shape=%d rung=%d\n", (unsigned long long)nb, shape,
-                            rung);
-                    result = EXIT_FAILURE;
-                    break;
-                }
-                if (r > retries)
-                    retries = r;
-                if (mad[rung] > options.mad_limit)
-                    all_stable = 0;
-            }
-            if (result != EXIT_SUCCESS)
-                break;
-            if (!b_feasible)
-                us[1] = us[0];
-            if (!c_feasible)
-                us[2] = us[0];
-            if (all_stable)
-                ++stable_points;
-            else
-                ++unstable_points;
-            printf("%llu %llu %llu %.6f %.6f %.6f %.6f %.6f %.6f %d %d %u %d\n", (unsigned long long)nb,
-                   (unsigned long long)nq, (unsigned long long)ni, us[0], mad[0], us[1], mad[1], us[2], mad[2],
-                   b_feasible, c_feasible, retries, all_stable);
-
-            /* 正确性：三档商余数全等（A 为基准）+ 重建锚点 */
-            lmmp_copy(numa_work, numa_orig, na);
-            lmmp_tune_DIV_MULINV_MODM_THRESHOLD = nb + 1;
-            mp_limb_t qh_a = lmmp_div_mulinv_(q_out, numa_work, na, numb, nb, invappr, ni);
-            lmmp_tune_DIV_MULINV_MODM_THRESHOLD = saved_modm;
-            lmmp_copy(q_ref, q_out, nq);
-            lmmp_copy(r_ref, numa_work, nb);
-            for (int rung = 1; rung < 3; ++rung) {
-                lmmp_copy(numa_work, numa_orig, na);
-                lmmp_tune_DIV_MULINV_MODM_THRESHOLD = nb;
-                lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD = rung == 2 ? nb : nb + 1;
-                mp_limb_t qh_x = lmmp_div_mulinv_(q_out, numa_work, na, numb, nb, invappr, ni);
-                lmmp_tune_DIV_MULINV_MODM_THRESHOLD = saved_modm;
-                lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD = saved_cache;
-                if (qh_x != qh_a || lmmp_cmp_(q_out, q_ref, nq) != 0 || lmmp_cmp_(numa_work, r_ref, nb) != 0) {
-                    fprintf(stderr, "rung result mismatch at nb=%llu shape=%d rung=%d\n", (unsigned long long)nb,
-                            shape, rung);
-                    result = EXIT_FAILURE;
-                    break;
-                }
-            }
-            if (result != EXIT_SUCCESS)
-                break;
-            /* 锚点：重算 A 路，商余数与公共 div_s_（归一化分派）全等 */
-            lmmp_copy(numa_work, numa_orig, na);
-            lmmp_tune_DIV_MULINV_MODM_THRESHOLD = nb + 1;
-            lmmp_div_mulinv_(q_out, numa_work, na, numb, nb, invappr, ni);
-            lmmp_tune_DIV_MULINV_MODM_THRESHOLD = saved_modm;
-            lmmp_copy(anchor, numa_orig, na);
-            mp_limb_t qh_s = lmmp_div_s_(q_ref, anchor, na, numb, nb);
-            if (qh_s != qh_a || lmmp_cmp_(q_out, q_ref, nq) != 0 || lmmp_cmp_(numa_work, anchor, nb) != 0) {
-                fprintf(stderr, "anchor mismatch at nb=%llu shape=%d\n", (unsigned long long)nb, shape);
-                result = EXIT_FAILURE;
-                break;
-            }
-
-            /* MODM 评分：候选 m 配默认 CACHE=c0；nb<m→A；mn>=nb+ni→A；否则 nb>=c0→C 余 B */
-            for (int m = MODM_CAND_MIN; m <= MODM_CAND_MAX; m += MODM_CAND_STEP) {
-                double pick;
-                if (nb < (mp_size_t)m || !b_feasible)
-                    pick = us[0];
-                else if (nb >= saved_cache)
-                    pick = c_feasible ? us[2] : us[0];
-                else
-                    pick = us[1];
-                modm_scores[m] += pick;
-                ++modm_counts[m];
-            }
-            /* CACHE 评分：候选 c 配默认 MODM=m0；nb<m0→A；nb>=c 且 fft 可行→C；否则梅森可行→B 余 A */
-            for (int c = CACHE_CAND_MIN; c <= CACHE_CAND_MAX; c += CACHE_CAND_STEP) {
-                double pick;
-                if (nb < saved_modm)
-                    pick = us[0];
-                else if (nb >= (mp_size_t)c)
-                    pick = c_feasible ? us[2] : us[0];
-                else
-                    pick = b_feasible ? us[1] : us[0];
-                cache_scores[c] += pick;
-                ++cache_counts[c];
-            }
-        }
-    }
-
-    if (result == EXIT_SUCCESS) {
-        if (stable_points == 0) {
-            printf("# no stable measurement points; recommendation withheld\n");
-        } else {
-            if (unstable_points > 0)
-                printf("# note: %u unstable point(s) retained in scoring\n", unstable_points);
-            printf("# note: candidates below deployment L=%llu are unreachable in current dispatch;\n",
-                   (unsigned long long)lmmp_tune_DIV_MULINV_L_THRESHOLD);
-            printf("#       interpret recommendations jointly with DIV_MULINV_L_THRESHOLD\n");
-            recommend_stepped("DIV_MULINV_MODM_THRESHOLD", modm_scores, modm_counts, MODM_CAND_MIN, MODM_CAND_MAX,
-                              MODM_CAND_STEP, saved_modm);
-            recommend_stepped("DIV_MULINV_MODM_CACHE_THRESHOLD", cache_scores, cache_counts, CACHE_CAND_MIN,
-                              CACHE_CAND_MAX, CACHE_CAND_STEP, saved_cache);
-        }
-    }
-    lmmp_tune_DIV_MULINV_MODM_THRESHOLD = saved_modm;
-    lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD = saved_cache;
-    lmmp_free(anchor);
-    lmmp_free(storage);
-    lmmp_global_deinit();
-    return result;
+    tune_state state = {0};
+    const lmmp_tune_param_value parameters[] = {
+        {"DIV_MULINV_MODM_THRESHOLD", (double)DIV_MULINV_MODM_THRESHOLD, (double)lmmp_tune_DIV_MULINV_MODM_THRESHOLD, false, false},
+        {"DIV_MULINV_MODM_CACHE_THRESHOLD", (double)DIV_MULINV_MODM_CACHE_THRESHOLD, (double)lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD, false, false},
+    };
+    const lmmp_tune_run_spec spec = {
+        .program = "tune_lmmpn_div_mulinv_modm", .consumer = "Block-loop remainder in div_mulinv_",
+        .params = parameters, .param_count = ARRAY_SIZE(parameters),
+        .candidates = "MODM 16..512 step 16; CACHE 128..2048 step 64",
+        .inputs = "nb=128..2048 step 64; shapes na=5*nb and na=2*nb",
+        .limitation = "axis recommendations use the other threshold at its current value; check division reachability",
+        .total_points = 2 * ((MAX_NB - MIN_NB) / STEP_NB + 1),
+    };
+    const lmmp_tune_app app = {
+        .spec = &spec, .prepare = prepare_tuning, .run = run_tuning, .cleanup = cleanup_tuning,
+    };
+    return lmmp_tune_main(argc, argv, &app, &state);
 }

@@ -45,6 +45,7 @@ typedef struct {
     const char* verbose_path;
     FILE* verbose;
     bool no_progress;
+    bool full_grid;
 } lmmp_tune_options;
 
 /* 破坏输入的基准每段计时前准备的输入副本上限；工作区须容纳这么多份输入 */
@@ -78,7 +79,7 @@ bool lmmp_tune_parse_ex(int argc,
                         lmmp_tune_options* options,
                         lmmp_tune_option_fn option_fn,
                         void* context);
-void lmmp_tune_usage(const char* program_id);
+void lmmp_tune_usage(const char* program_id, const lmmp_tune_options* defaults);
 
 bool lmmp_tune_measure(const lmmp_tune_bench* bench,
                        const lmmp_tune_options* options,
@@ -118,11 +119,8 @@ bool lmmp_tune_measure_pair_traced(const lmmp_tune_bench* low,
 /** @brief 调优程序统一安装的静默退出回调：把库内断言失败打印到标准错误后立即退出，避免弹窗。 */
 void lmmp_tune_abort(lmmp_error_t type, const char* message, const char* function, int line);
 
-/** @brief 把汇编后端、目标系统与构建类型逐行打印到标准输出，供 --info 使用。 */
-void lmmp_tune_print_env(void);
-
-/** @brief 把编译器、构建类型、目标系统与汇编后端以 # 注释行打印到标准输出，作为结果头。 */
-void lmmp_tune_print_env_comment(void);
+/** @brief 报告编译器、构建类型、目标系统和汇编后端。 */
+void lmmp_tune_print_env(FILE* stream, const char* prefix);
 
 /** @brief 打印单个阈值的架构默认值与当前运行时值，供 --current 使用。 */
 void lmmp_tune_print_current(const char* name, unsigned long long default_value, unsigned long long current_value);
@@ -139,9 +137,6 @@ bool lmmp_tune_add_double(double* values, unsigned* count, unsigned max_count, d
 /** @brief 打印单个 double 阈值的架构默认值与当前运行时值，供 --current 使用。 */
 void lmmp_tune_print_current_double(const char* name, double default_value, double current_value);
 
-/** @brief 打印 double 候选表的规模与步长：等差时给 range 与 step，否则如实标 irregular 并列出全部取值。 */
-void lmmp_tune_print_double_candidates(const char* name, const double* values, unsigned count);
-
 typedef struct {
     unsigned x, y;  /* 候选表下标 */
     double excess;  /* 平均相对超出 */
@@ -152,20 +147,6 @@ lmmp_tune_pair_pick lmmp_tune_pair_argmin(const double* scores,
                                           const unsigned long* counts,
                                           unsigned x_count,
                                           unsigned y_count);
-
-/** @brief 二维 double 候选 (x,y) 的联合推荐输出：逐候选 badness 矩阵（行 x 列 y，百分数）、最优对、
- *         平坦带（平均相对超出不超过最优值加 1 个百分点的候选对：个数、两轴外延、过最优点的两条轴切片）、
- *         每行每列的最优搭档、现值对的 badness，末行打印推荐对。 */
-lmmp_tune_pair_pick lmmp_tune_recommend_pair(const char* name_x,
-                                             const char* name_y,
-                                             const double* scores,
-                                             const unsigned long* counts,
-                                             const double* candidates_x,
-                                             unsigned x_count,
-                                             const double* candidates_y,
-                                             unsigned y_count,
-                                             double current_x,
-                                             double current_y);
 
 /** @brief 把单个测量点按候选阈值应选路径的耗时累加进评分：候选高于该点规模时计低路，
  *         不高于该点规模且高于 sub_n（该行高路同阈值递归子问题的规模，无此递归时传 0）
@@ -191,13 +172,5 @@ void lmmp_tune_score_point_step(double* scores,
                                 mp_size_t sub_n,
                                 double low_us,
                                 double high_us);
-
-/** @brief 汇总候选评分，向标准输出打印逐候选 badness、推荐值与 ±1% 平坦区间；无测量点时不推荐。 */
-void lmmp_tune_recommend(const char* name,
-                         const double* scores,
-                         const unsigned long* counts,
-                         int candidate_min,
-                         int candidate_max,
-                         unsigned long long current_value);
 
 #endif
