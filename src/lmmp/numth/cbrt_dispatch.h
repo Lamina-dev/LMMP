@@ -53,11 +53,19 @@ static inline double lmmp_cbrt_newton_threshold_(mp_size_t na, double exp_scale,
  * @param ns 根总 limb 数 (na + 2) / 3 + nf + 1
  * @param exp_scale 指数尺度参数 A0
  * @param min_root 最小根长参数 C
- * @return 满足分派阈值返回 true，否则返回 false
+ * @note 同时校验 lmmp_cbrt_newton_ 对归一化长度 na2 = 3*ceil(na/3) 的前置条件
+ *       3*nf >= 2*na2+3（等价于 ns >= na2+2 且 na > 0），防止近似阈值向下偏差
+ *       放行不安全候选；不满足时返回 false，由上层走分治路径。
+ * @return 满足前置条件与分派阈值返回 true，否则返回 false
  */
 static inline bool lmmp_cbrt_use_newton_(mp_size_t na, mp_size_t ns, double exp_scale, double min_root) {
+    if (na == 0)
+        return false;
     const double dns = (double)ns;
     if (dns < min_root)
+        return false;
+    const mp_size_t na2 = ((na - 1) / 3 + 1) * 3;
+    if (ns < na2 + 2)
         return false;
     return dns >= lmmp_cbrt_newton_threshold_(na, exp_scale, min_root);
 }

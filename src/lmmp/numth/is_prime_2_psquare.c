@@ -30,8 +30,6 @@
       - 试除素数 2..7919（前 1000 个素数），B = prime_short_table[1000] = 7927
       - 74 项伪平方表 L_2 .. L_373（OEIS A002189，1,184 B）
       - 无条件覆盖上界 n <= 7927 * (L_373 - 1) ≈ 2^94.7612
-      - 基底幂同时检查强 MR（修正 FLINT 遇到无 -1 见证的 Euler-Fermat Carmichael
-        数时 flint_throw 异常终止的缺陷，直接返回 0）
 */
 
 #define PS_MAX_HI 0x000000006c795149ULL

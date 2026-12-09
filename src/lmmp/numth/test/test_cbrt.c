@@ -432,6 +432,11 @@ TEST_CASE("numth/cbrt", cbrt_newton_dispatch_gate) {
         if (na <= 64)
             TEST_CHECK_MSG(check_gate_shape(na, line - 1, &seed, true, false), "cbrt_ shifted gate: below the line");
     }
+    // (5) 前置条件守卫：即使 (A0, C) 与近似偏差使阈值曲线低于 na2+2，lmmp_cbrt_use_newton_
+    //     也必须拒绝进入牛顿路径（确保 3*nf >= 2*na2+3）
+    TEST_CHECK_MSG(!lmmp_cbrt_use_newton_(4, 7, 100.0, 1.0), "guard rejects ns < na2+2 (na=4, na2=6)");
+    TEST_CHECK_MSG(!lmmp_cbrt_use_newton_(97, 100, 100.0, 38.3), "guard rejects downward-biased borderline candidate");
+    TEST_CHECK_MSG(lmmp_cbrt_use_newton_(97, 101, 100.0, 38.3), "guard allows safe ns >= na2+2 above threshold");
 }
 
 void test_cbrt(void) {

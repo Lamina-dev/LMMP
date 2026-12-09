@@ -27,6 +27,7 @@
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "impl/trialdiv.h"
 #include "cases.h"
 #include "prime_ref.h"
 
@@ -393,7 +394,22 @@ TEST_CASE("numth/prime", prob_prime_2) {
             mp_limb_t n[2] = {base[0], base[1]};
             if (rem) lmmp_sub_1_(n, n, 2, rem);
             if (p != 2 && (n[0] & 1) == 0) lmmp_add_1_(n, n, 2, p);
+            if (p >= 139)
+                TEST_CHECK_MSG(lmmp_trialdiv_2_range_(n[0], n[1], 33, 7919), "trialdiv_2_range hits 139..7919");
             TEST_CHECK_MSG(lmmp_is_prime_2_psquare_(n[0], n[1]) == 0, "psquare edge trial factor");
+        }
+        /* 对照：仅含 >2^32 素因子的 2-limb 合数不应命中 trialdiv_2_range_(..., 33, 7919) */
+        {
+            u64 p = 0x10000000full;
+            u64 q = 0x100000015ull;
+            while (!ref_is_prime64(p)) p += 2;
+            while (!ref_is_prime64(q)) q += 2;
+            mp_limb_t ctrl[2];
+            lmmp_mullh_(p, q, ctrl);
+            TEST_CHECK_MSG(!lmmp_trialdiv_2_range_(ctrl[0], ctrl[1], 33, 7919),
+                           "trialdiv_2_range misses composite without 139..7919 factors");
+            TEST_CHECK_MSG(lmmp_is_prime_2_psquare_(ctrl[0], ctrl[1]) == 0,
+                           "psquare rejects composite control without small factors");
         }
     }
 

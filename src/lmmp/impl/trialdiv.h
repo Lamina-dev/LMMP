@@ -48,7 +48,9 @@ bool lmmp_trialdiv_(mp_srcptr np, mp_size_t nn, ushort N);
  * @param N 试除上界提示
  * @warning hi>0, start_pi>=1
  * @note 复用全局试除块表，按块用 mont1_redc 两次约减至 64 位后做无分支 GM 判定；
- *       同 lmmp_trialdiv_，实际覆盖范围为所有含 <=N 素数的完整块之并
+ *       同 lmmp_trialdiv_，实际覆盖范围为所有含 <=N 素数的完整块之并；
+ *       要求 start_pi 对应的素数不超过 N，若 start_pi >= lmmp_prime_cnt16_(N)
+ *       （待测区间为空），则直接返回 false
  * @return 存在整除素数则返回 true，否则返回 false
  */
 bool lmmp_trialdiv_2_range_(mp_limb_t lo, mp_limb_t hi, ushort start_pi, ushort N);

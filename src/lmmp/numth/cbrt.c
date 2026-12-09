@@ -770,9 +770,9 @@ void lmmp_cbrt_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_size_
 
         分派条件：根长 limb 数 ns = (na+2)/3+nf+1 >= C*exp(na/A0) = C*2^(na/(A0*ln 2))，
         由 lmmp_cbrt_use_newton_ 以 ns >= C 短路加 2^f 二次近似判定，避免运行时对数调用。
-        两个宏的取值须使分界线 >= na+4 对一切 na >= 0 成立，该条件成立即 ns >= na+4，
-        nf = ns-1-(na+2)/3 便满足 lmmp_cbrt_newton_ 对归一化长度 3*ceil(na/3) 的契约
-        3*nf >= 2*na2+3，无须另行判别。
+        两个宏的取值须使分界线 >= na+4 对一切 na >= 0 成立；同时 lmmp_cbrt_use_newton_
+        显式校验 ns >= na2+2（即对归一化长度 na2 = 3*ceil(na/3) 满足 3*nf >= 2*na2+3
+        与 nf >= 2），防止阈值近似向下偏差放行不安全候选，不满足时回落分治路径。
     */
     const mp_size_t ns = (na + 2) / 3 + nf + 1;
     if (!dstr &&
