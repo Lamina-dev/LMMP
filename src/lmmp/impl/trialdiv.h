@@ -54,6 +54,18 @@ bool lmmp_trialdiv_(mp_srcptr np, mp_size_t nn, ushort N);
 bool lmmp_trialdiv_2_range_(mp_limb_t lo, mp_limb_t hi, ushort start_pi, ushort N);
 
 /**
+ * @brief Proth/Riesel 专用试除法：利用 B^w mod t 判定 k*2^n + sign 是否存在 <= N 档位的奇素数因子
+ * @param k 奇数系数（> 0，通常 < 2^32）
+ * @param n 指数（2 的幂次，> 0）
+ * @param sign 符号（+1 表 k*2^n+1，-1 表 k*2^n-1）
+ * @param N 试除上界提示
+ * @warning k>0, n>0, sign==1 || sign==-1
+ * @note 不必先装配 [np, nn] 数组；复用全局试除块表与 GM64 表，块内按 B^w mod t 算余
+ * @return 存在整除素数则返回 true，否则返回 false
+ */
+bool lmmp_trialdiv_k2n_pm1_(ulong k, mp_bitcnt_t n, int sign, ushort N);
+
+/**
  * @brief 释放全局试除块表
  */
 void lmmp_trialdiv_table_free_(void);

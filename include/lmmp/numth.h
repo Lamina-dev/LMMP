@@ -781,14 +781,24 @@ LMMP_API int lmmp_prob_prime_n_(mp_srcptr np, mp_size_t nn, int strength);
 LMMP_API int lmmp_prob_prime_n_notrial_(mp_srcptr np, mp_size_t nn, int strength);
 
 /**
- * @brief Proth 数 k*2^n+1 的素性判定（普罗斯定理）
- * @param k 系数（k < 2^32）
- * @param n 指数（2 的幂次）
- * @warning k>0 且为奇数, n>0
- * @return 0 = 合数；1 = 素数（确定性判据，本契约域可达）；
- *         2 = 极大概率为素数（BPSW 型素数；回退路径，极少触发）
+ * @brief Proth 数 k*2^n+1 的确定性素性判定（普罗斯定理）
+ * @param k 系数
+ * @param n 指数（2 的幂次，bit 数）
+ * @warning k>0, k%2==1, n>0
+ * @return 0 = 合数；1 = 素数（确定性判据）；-1 = （极低概率）未搜到有效见证，无法判定
+ * @note 本函数远快于概率性或通用确定性测试，且函数内部存在试除法，此形状建议直接调用本函数即可
  */
-LMMP_API int lmmp_prob_proth_prime_(uint k, mp_size_t n);
+LMMP_API int lmmp_is_proth_prime_(uint k, mp_bitcnt_t n);
+
+/**
+ * @brief Riesel 数 k*2^n-1 的确定性素性判定（Atnashev 2023 Lucas V 判据）
+ * @param k 系数
+ * @param n 指数（2 的幂次，bit 数）
+ * @warning k>0, k%2==1, n>0
+ * @return 0 = 合数；1 = 素数（确定性判据）；-1 = （极低概率）未搜到有效见证，无法判定
+ * @note 本函数远快于概率性或通用确定性测试，且函数内部存在试除法，此形状建议直接调用本函数即可
+ */
+LMMP_API int lmmp_is_riesel_prime_(uint k, mp_bitcnt_t n);
 
 /**
  * @brief 计算幂次方需要的limb缓冲区长度 [base,n] ^ exp

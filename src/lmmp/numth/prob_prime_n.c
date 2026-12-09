@@ -24,25 +24,22 @@
     强度分档（strength ∈ [0,7]，随机基底取自全局 RNG）。随机轮分两层：
     先跑至多 x 轮 1 limb 基底（a ∈ [3,B) 均匀，单轮最廉，尽早拒判），再跑
     至多 y 轮全域（n limb，[2,n-2] 均匀）基底：
-        档 | 基底2 MR  | 1 limb 轮 | n limb 轮 | 强 Lucas | 试除上界
-        0  |    √     |     3     |     2     |    -     |    100
-        1  |    √     |     4     |     3     |    -     |    300
-        2  |    √     |     5     |     4     |    -     |   1000
-        3  |    √     |     6     |     5     |    -     |   3000
-        4  |    √     |     -     |     -     |    √     |   1000
-        5  |    √     |     2     |     0     |    √     |   3000
-        6  |    √     |     3     |     1     |    √     |   5000
-        7  |    √     |     4     |     2     |    √     |  10000
+        档 | 基底2 MR  | 1 limb 轮 | n limb 轮 | 强 Lucas
+        0  |    √     |     3     |     2     |    -
+        1  |    √     |     4     |     3     |    -
+        2  |    √     |     5     |     4     |    -
+        3  |    √     |     6     |     5     |    -
+        4  |    √     |     -     |     -     |    √
+        5  |    √     |     2     |     0     |    √
+        6  |    √     |     3     |     1     |    √
+        7  |    √     |     4     |     2     |    √
     各档均先做基底 2 特化 MR；"至多 N 轮"指任一轮检出合数即提前终止，
-    实际执行轮数不超过 N。试除上界随强度递增：高强度下幸存者代价更大
-    （更多轮次/含 Lucas），更深的初筛以近零代价换更高的提前淘汰率。
+    实际执行轮数不超过 N。试除上界按输入长度 nn 的成本模型自适应计算
+    （饱和至 65535），不再绑定固定表。
     各档独立基底轮总数（含基底 2）为 s0..s3 = 6/8/10/12、s4..s7 = 1/3/5/7；
     1 limb 基底空间仅 2^64，由 AGP 定理（无穷多合数的最小 MR 见证
     > (log n)^(1/3)）知窄基底类的最坏/对抗情形弱于全宽随机轮，本"1+n"
     搭配定位于随机候选（keygen）场景。
-
-    Proth 形状独立入口 lmmp_prob_proth_prime_(k, n)（判 k*2^n+1，k 奇 < 2^32，
-    契约 k>0 奇、n>0）
 */
 
 #include "impl/inlines.h"
@@ -62,12 +59,13 @@ static const uchar ipn_r1_rounds[8] = {3, 4, 5, 6, 0, 2, 3, 4};
 /* 全域（n limb，[2,n-2] 均匀）基底随机 MR 轮数上限（检出合数提前终止） */
 static const uchar ipn_rn_rounds[8] = {2, 3, 4, 5, 0, 0, 1, 2};
 
-/*
-FIXME: 不使用固定的试除上限，而是根据输入的长度来决定试除多少
-*/
-
-/* 小素数试除上界（N 传给 lmmp_trialdiv_，即试除 <= N 的全部素数） */
-static const ushort ipn_trial_bound[8] = {100, 300, 1000, 3000, 1000, 3000, 5000, 10000};
+/* 试除上界成本模型：单轮基底 2 SPRP 约 O(nn*M(nn))，每块试除约 O(nn)，
+   最优点满足 B*(ln B)^2 ∝ M(nn)，以 16*nn^2 + 150 近似并饱和至 65535 */
+static inline ushort ipn_trial_bound(mp_size_t nn) {
+    ulong u = (ulong)(nn > 65535 ? 65535 : nn);
+    ulong b = u * u * 16 + 150;
+    return (ushort)(b > 65535 ? 65535 : b);
+}
 
 /* 蒙域加倍 x+x-m。值 < 2m：进位回绕（2x >= B^n）时 B^n 与 m 的差额由
    减法借位在 B^n 下恰巧抵消，回绕结果即 2x-m（见 prob_prime_2.c mont2_dbl）*/
@@ -651,7 +649,7 @@ int lmmp_prob_prime_n_(mp_srcptr np, mp_size_t nn, int strength) {
     if ((np[0] & 1) == 0) return 0;
 
     /* 小素数试除初筛：契约域 n > 2^128 大于一切表内素数，命中即合数 */
-    if (lmmp_trialdiv_(np, nn, ipn_trial_bound[strength])) return 0;
+    if (lmmp_trialdiv_(np, nn, ipn_trial_bound(nn))) return 0;
 
     return ipn_notrial_i_(np, nn, strength);
 }
@@ -664,142 +662,4 @@ int lmmp_prob_prime_n_notrial_(mp_srcptr np, mp_size_t nn, int strength) {
     if ((np[0] & 1) == 0) return 0;
 
     return ipn_notrial_i_(np, nn, strength);
-}
-
-/*
-    普罗斯定理：N = k*2^t+1（k 奇，k < 2^t）为素数 ⟺ 存在 a 使
-    a^((N-1)/2) ≡ -1 (mod N)。正向（≡ -1 ⟹ N 素）为 Pocklington 型
-    阶论证，无需分解 k：任一素因子 p 满足 ord_p(a) | N-1 且
-    ∤ (N-1)/2，故 v2(ord_p(a)) = t，2^t | p-1，p >= 2^t+1 > sqrt(N)
-    （k < 2^t ⟹ N < 2^(2t)+1），与合数必有不超 sqrt(N) 的素因子矛盾。
-    反向仅在 Jacobi(a,N) = -1 的见证上成立（N 素时 Euler 判据强制
-    a^((N-1)/2) ≡ (a|N) = -1）：故 Jacobi = 0 即 gcd(a,N) > 1 判合数
-    （本域 a < N 恒成立），首个 Jacobi = -1 的奇数 a 上单条梯子出双
-    方向定论；Jacobi = +1 的基对判决无贡献（素数给 +1，平方数亦恒给
-    +1，(a|p^2) = (a|p)^2 且 a^((p^2-1)/2) = (±1)^(p+1) = +1，两侧
-    不可区分），直接跳过。
-
-    见证搜索沿奇数 a = 3,5,7,... 至防御上界 IPN_PROTH_WITNESS_MAX。
-    终止性：唯一无 -1 见证的情形是 N 为完全平方，而本域（N >= 2^64，
-    kk < 2^32，ne = t >= 64）内平方不可能——若 N = p^2 且
-    (p-1)(p+1) = kk*2^t，记 p-1 = 2^a*u、p+1 = 2^b*v（u,v 奇，{a,b} 含 1），
-    p >= 2^32 与 uv = kk < 2^32 联立迫使小 v2 侧奇部 >= 2^31、
-    另一侧奇部 = 1，只剩 p ∈ {2^32-1, 2^33-1, 2^32+1}，均非素——
-    故 (·|N) 非平凡，必有奇素数见证 < N，搜索有限步终止（实际首见证个位数到几十）。
-
-    梯子结构：指数 (N-1)/2 = k*2^(t-1) 低 t-1 位全零——k 部分（<= 32
-    位）走 L2R 二进制梯（乘底至多 31 次全宽乘，占梯子份额可忽略，故
-    不做窗口/短乘特化），尾部 t-1 步为纯平方链。全程蒙域，终点与 m1
-    （蒙域 -1）比较，免出蒙域归约；指数无需物化为 limb 数组，两段
-    循环由 kk 与 ne 直接驱动。
-
-    蒙域上下文走稀疏模数旁路（lmmp_mont_sp_t）：驱动域内 N = 1 +
-    (kk<<s)·B^p 恒命中 +1 形（kk < 2^32 ⟹ 簇 <= 2 limb），REDC 每步
-    O(n)（伸缩恒等式坍缩，见 impl/powmod.h 稀疏节注释），梯子整体
-    平方主导；m1（蒙域 -1）经一次 redcify 除法装配 one 后取 N − one，
-    不经 lmmp_mont_t 的通用三层分派。
-*/
-
-#define IPN_PROTH_WITNESS_MAX 65535u
-
-static int ipn_proth_i_(mp_srcptr np, mp_size_t nn, ulong kk, mp_bitcnt_t ne) {
-    /* 见证搜索（纯 Jacobi，无分配）：首个 Jacobi != +1 者即决 */
-    ulong a;
-    int j = 1;
-    for (a = 3; a <= IPN_PROTH_WITNESS_MAX; a += 2) {
-        j = ipn_jacobi_D_((uint)a, 0, np, nn);
-        if (j != 1) break;
-    }
-    if (j == 0) return 0; /* gcd(a,N) > 1 且 a < N（N > 2^64 > a）*/
-    if (j == 1) {
-        if (nn == 2) return lmmp_prob_prime_2_(np[0], np[1]);
-        return lmmp_prob_prime_n_(np, nn, 4);
-    }
-
-    TEMP_DECL;
-    lmmp_mont_sp_t mc;
-    int form = lmmp_mont_sp_init_(&mc, np, nn);
-    lmmp_debug_assert(form == 1);
-    /*
-       [m1(n)]     蒙域 -1（one 装配载体转 m1）
-       [prod(2n)]  redcify/平方/乘底全积（sp REDC 被归约数）
-       [u(n)]      梯子累加器
-       [abar(n)]   蒙域基底 ā（先作普通域基底载体，eqsep 原地 redcify）
-    */
-    mp_ptr restrict m1 = TALLOC_TYPE(5 * nn, mp_limb_t);
-    mp_ptr restrict prod = m1 + nn;
-    mp_ptr restrict u = prod + 2 * nn;
-    mp_ptr restrict abar = u + nn;
-
-    /* m1 = N − one（蒙域 -1）：one = B^nn mod N 经一次 redcify 除法 */
-    lmmp_zero(m1, nn);
-    m1[0] = 1;
-    lmmp_mont_redcify_(abar, m1, nn, prod, np);
-    (void)lmmp_sub_n_(m1, np, abar, nn);
-
-    /* ā = a*B^nn mod N */
-    lmmp_zero(abar, nn);
-    abar[0] = a;
-    lmmp_mont_redcify_(abar, abar, nn, prod, np);
-
-    /* k 部分：u = ā^kk（L2R；kk <= 2^32-1） */
-    lmmp_copy(u, abar, nn);
-    for (mp_bitcnt_t i = lmmp_limb_bits_(kk) - 1; i-- > 0;) {
-        lmmp_sqr_(prod, u, nn);
-        lmmp_mont_sp_redc_(u, prod, &mc);
-        if ((kk >> i) & 1) {
-            lmmp_mul_n_(prod, u, abar, nn);
-            lmmp_mont_sp_redc_(u, prod, &mc);
-        }
-    }
-
-    for (mp_bitcnt_t i = ne - 1; i-- > 0;) {
-        lmmp_sqr_(prod, u, nn);
-        lmmp_mont_sp_redc_(u, prod, &mc);
-    }
-
-    /* a^((N-1)/2) ≡ -1 ⟺ 蒙域终值 = m1：素数（定理正向）；否则该
-       Jacobi = -1 见证下必为合数（Euler 反证） */
-    int ret = lmmp_cmp_(u, m1, nn) == 0;
-    TEMP_FREE;
-    return ret;
-}
-
-int lmmp_prob_proth_prime_(uint k, mp_size_t n) {
-    lmmp_param_assert(k > 0 && n > 0);
-    lmmp_param_assert((k & 1) == 1);
-    ulong kk = k;
-    mp_bitcnt_t ne = (mp_bitcnt_t)n;
-    uint bk = (uint)lmmp_limb_bits_(kk);
-
-    /* N < 2^64（ne + bitlen(kk) <= 64）：确定性小数路径 */
-    if (ne + bk <= 64) return lmmp_is_prime_ulong_((kk << ne) + 1) ? 1 : 0;
-
-    /* ne < 64：kk 簇低位与 limb0 的 1 共享 limb（N < 2^32*2^63 < 2^96，恰
-       双 limb），非稀疏形状——走 lmmp_prob_prime_2_（纯 BPSW 返回 2） */
-    if (ne < 64) {
-        u128 N = ((u128)kk << ne) + 1;
-        return lmmp_prob_prime_2_((mp_limb_t)N, (mp_limb_t)(N >> 64));
-    }
-
-    /* 普罗斯定理驱动域：ne >= 64 ⟹ N >= 2^64 且 limb0 恒为纯 1（kk 簇整
-       体位于 limb >= 1，稀疏形状必命中），nn >= 2，kk < 2^32 <= 2^ne（定
-       理条件 k 奇、k < 2^t 自动成立）。装配 N = kk*2^ne + 1 */
-    mp_size_t nn = (mp_size_t)((ne + bk - 1) / LIMB_BITS) + 1;
-    TEMP_DECL;
-    mp_ptr np = TALLOC_TYPE(nn, mp_limb_t);
-    lmmp_zero(np, nn);
-    np[0] = 1;
-    mp_size_t w = (mp_size_t)(ne / LIMB_BITS);
-    mp_bitcnt_t s = ne % LIMB_BITS;
-    if (s == 0) {
-        np[w] = (mp_limb_t)kk;
-    } else {
-        np[w] |= (mp_limb_t)(kk << s);
-        mp_limb_t hi = (mp_limb_t)(kk >> (LIMB_BITS - s));
-        if (hi) np[w + 1] = hi; /* hi != 0 ⟺ 顶位跨 limb ⟺ w+1 == nn-1 */
-    }
-    int ret = ipn_proth_i_(np, nn, kk, ne);
-    TEMP_FREE;
-    return ret;
 }
