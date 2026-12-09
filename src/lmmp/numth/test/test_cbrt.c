@@ -27,15 +27,15 @@
    3. 入口互比：cbrt_3/cbrt_6/cbrt_divide_/cbrt_ 生产入口；完全立方构造
       （sqr+mul 后 ±1）命中精确语义
    4. 逆立方根语义：invcbrt 下近似区间 [I-1, I]（参照经 div_+cbrt_ 库链构造）
-   5. 牛顿分派条件：lmmp_cbrt_（dstr=NULL）恰在 na/A0 + ln(C) <= ln(ns) 时走牛顿，
-      A0 = CBRT_INVNEWTON_EXP_SCALE、C = CBRT_INVNEWTON_MIN_ROOT、ns = (na+2)/3+nf+1 为
-      根长 limb 数；覆盖分界线两侧、整数部恰在根长给定时的上限两侧、根长很小、dstr != NULL
+   5. 牛顿分派条件：lmmp_cbrt_（dstr=NULL）恰在 lmmp_cbrt_use_newton_(na, ns, A0, C) 成立时
+      走牛顿，A0 = CBRT_INVNEWTON_EXP_SCALE、C = CBRT_INVNEWTON_MIN_ROOT、
+      ns = (na+2)/3+nf+1 为根长 limb 数；覆盖分界线两侧、整数部恰在根长给定时的上限两侧、
+      根长很小、dstr != NULL
 */
-
-#include <math.h>
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "numth/cbrt_dispatch.h"
 #include "cases.h"
 #include "mparam.h"
 #include "support/lmmp_test_utils.h"
@@ -289,9 +289,9 @@ TEST_CASE("numth/cbrt", invcbrt_newton_semantics) {
     }
 }
 
-/* 牛顿分派条件的判定式，与 lmmp_cbrt_ 的分派式相同 */
+/* 牛顿分派条件的判定式，与 lmmp_cbrt_ 的分派式共用 */
 static bool gate_takes_newton(mp_size_t na, mp_size_t ns) {
-    return (double)na / CBRT_INVNEWTON_EXP_SCALE + log(CBRT_INVNEWTON_MIN_ROOT) <= log((double)ns);
+    return lmmp_cbrt_use_newton_(na, ns, CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT);
 }
 
 /* 随机找一个让两条分支结果必然不同的被开方数：[numa,na] 取归一化随机值，用带余数的精确路径
@@ -385,29 +385,29 @@ static bool check_gate_shape(mp_size_t na, mp_size_t ns, u64 *seed, bool floor_o
 
 TEST_CASE("numth/cbrt", cbrt_newton_dispatch_gate) {
     u64 seed = 0xc0ffeebabe5eed1bull;
-    // (1) 固定 na（3 的倍数，两分支的结果可区分），根长取分界线 C*exp(na/A0) 两侧最近的整数：
-    //     分界线含超越数，整数形状不会恰在线上，线下的 line-1 一律分治，线上的 line+1 一律牛顿。
+    // (1) 固定 na（3 的倍数，两分支的结果可区分），根长取分界线两侧最近的整数：
+    //     线下的 line-1 一律分治，线上的 line+1 一律牛顿。
     //     每次核对要调 4~5 次大尺寸开方，大 na 的列只留两侧各一个形状；根长超过 25000 的形状
     //     不算 floor 恒等式的全立方
     const mp_size_t na_values[] = {3, 6, 15, 63, 138, 255, 381};
     for (size_t na_index = 0; na_index < ARRAY_SIZE(na_values); ++na_index) {
         const mp_size_t na = na_values[na_index];
-        const mp_size_t line = (mp_size_t)(CBRT_INVNEWTON_MIN_ROOT * exp((double)na / CBRT_INVNEWTON_EXP_SCALE));
+        const mp_size_t line =
+            (mp_size_t)lmmp_cbrt_newton_threshold_(na, CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT);
         const bool big = line > 25000;
         TEST_CHECK_MSG(check_gate_shape(na, line - 1, &seed, !big, false), "cbrt_ gate: one limb below the line");
         TEST_CHECK_MSG(check_gate_shape(na, line + 1, &seed, false, false), "cbrt_ gate: one limb above the line");
         if (na <= 63)
             TEST_CHECK_MSG(check_gate_shape(na, line, &seed, true, false), "cbrt_ gate: at floor of the line");
     }
-    // (2) 固定根长，整数部取上限 a_max = A0*(ln L - ln C) 两侧最近的 3 的倍数：不超过上限走牛顿，
-    //     越过上限走分治
+    // (2) 固定根长，整数部取上限两侧最近的 3 的倍数：不超过上限走牛顿，越过上限走分治
     const mp_size_t ns_values[] = {4200, 12000};
     for (size_t ns_index = 0; ns_index < ARRAY_SIZE(ns_values); ++ns_index) {
         const mp_size_t ns = ns_values[ns_index];
-        const double limit =
-            CBRT_INVNEWTON_EXP_SCALE * (log((double)ns) - log(CBRT_INVNEWTON_MIN_ROOT));
-        const mp_size_t within = 3 * (mp_size_t)(limit / 3.0);
-        TEST_CHECK_MSG(within < limit && limit < within + 3, "na limit lies between two multiples of 3");
+        mp_size_t within = 0;
+        while (gate_takes_newton(within + 3, ns)) within += 3;
+        TEST_CHECK_MSG(gate_takes_newton(within, ns) && !gate_takes_newton(within + 3, ns),
+                       "na limit lies between two multiples of 3");
         TEST_CHECK_MSG(check_gate_shape(within, ns, &seed, true, true), "cbrt_ gate: na within the limit");
         TEST_CHECK_MSG(check_gate_shape(within + 3, ns, &seed, true, true), "cbrt_ gate: na past the limit");
     }
@@ -426,7 +426,8 @@ TEST_CASE("numth/cbrt", cbrt_newton_dispatch_gate) {
     const mp_size_t shifted_na[] = {1, 4, 16, 64, 139, 256};
     for (size_t na_index = 0; na_index < ARRAY_SIZE(shifted_na); ++na_index) {
         const mp_size_t na = shifted_na[na_index];
-        const mp_size_t line = (mp_size_t)(CBRT_INVNEWTON_MIN_ROOT * exp((double)na / CBRT_INVNEWTON_EXP_SCALE));
+        const mp_size_t line =
+            (mp_size_t)lmmp_cbrt_newton_threshold_(na, CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT);
         TEST_CHECK_MSG(check_gate_shape(na, line + 1, &seed, false, false), "cbrt_ shifted gate: above the line");
         if (na <= 64)
             TEST_CHECK_MSG(check_gate_shape(na, line - 1, &seed, true, false), "cbrt_ shifted gate: below the line");

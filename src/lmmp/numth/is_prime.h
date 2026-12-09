@@ -278,7 +278,8 @@ static inline u128 ip2_mul_plain_small_(u128 v, ulong k, const ip2_small_ctx* ct
     u128 p_lo = ((u128)qp1 << 64) | qp0;
     u128 r = t_lo - p_lo;
     ulong r2 = t2 - qp2 - (t_lo < p_lo);
-    lmmp_debug_assert(r2 <= 1 && (r2 == 0 || r < ctx->n));
+    lmmp_debug_assert(r2 <= 1);
+    lmmp_debug_assert(r2 + (ulong)(r >= ctx->n) <= 1);
     if (r2 || r >= ctx->n) r -= ctx->n;
     return r;
 }

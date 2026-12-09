@@ -20,14 +20,13 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include <math.h>
-
-#include "mparam.h"
 #include "impl/inlines.h"
-#include "impl/tmp_alloc.h"
 #include "impl/mul_hard.h"
-#include "lmmp/numth.h"
+#include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
+#include "mparam.h"
+#include "numth/cbrt_dispatch.h"
 
 
 // divide 路径（cbrt_divide_/cbrt6_fast_）的顶 limb 归一化下限：
@@ -769,15 +768,15 @@ void lmmp_cbrt_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_size_
         的 floor 复合还原。na2 = 3*ceil(na/3) 使 na2/3+nf+1 恰等于
         (na+3nf+2)/3+1，>>t 后的写入长度与语义和内部归一化旧版一致。
 
-        分派条件：根长 limb 数 ns = (na+2)/3+nf+1 >= C*exp(na/A0)，即
-        na/A0 + ln(C) <= ln(ns)；ns < C 时右端更大，先做这一次整数比较
-        免算对数。两个宏的取值须使 C*exp(na/A0) >= na+4 对一切 na >= 0
-        成立，该条件成立即 ns >= na+4，nf = ns-1-(na+2)/3 便满足 lmmp_cbrt_newton_
-        对归一化长度 3*ceil(na/3) 的契约 3*nf >= 2*na2+3，无须另行判别。
+        分派条件：根长 limb 数 ns = (na+2)/3+nf+1 >= C*exp(na/A0) = C*2^(na/(A0*ln 2))，
+        由 lmmp_cbrt_use_newton_ 以 ns >= C 短路加 2^f 二次近似判定，避免运行时对数调用。
+        两个宏的取值须使分界线 >= na+4 对一切 na >= 0 成立，该条件成立即 ns >= na+4，
+        nf = ns-1-(na+2)/3 便满足 lmmp_cbrt_newton_ 对归一化长度 3*ceil(na/3) 的契约
+        3*nf >= 2*na2+3，无须另行判别。
     */
     const mp_size_t ns = (na + 2) / 3 + nf + 1;
-    if (!dstr && ns >= CBRT_INVNEWTON_MIN_ROOT &&
-        (double)na / CBRT_INVNEWTON_EXP_SCALE + log(CBRT_INVNEWTON_MIN_ROOT) <= log((double)ns)) {
+    if (!dstr &&
+        lmmp_cbrt_use_newton_(na, ns, CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT)) {
 #if defined(LMMP_TUNE)
         ++lmmp_tune_cbrt_newton_hits;
 #endif

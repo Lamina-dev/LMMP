@@ -28,6 +28,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
+#include "numth/cbrt_dispatch.h"
 #include "support/perf.h"
 #include "tune/runner.h"
 #include "tune/kernels.h"
@@ -108,7 +109,7 @@ typedef struct {
 
 typedef struct {
     mp_size_t na, ns;
-    double low_us, high_us, ln_ns;
+    double low_us, high_us;
 } point;
 
 /* 强制绑定的极值：A0 极大且 C 极小 ⟹ na/A0 + ln(C) << ln(ns) 恒走 newton；C 极大 ⟹ ns < C 恒走 divide */
@@ -284,13 +285,12 @@ static bool lsq_line(const double* x, const double* y, int count, double* slope,
 /* 任意 (A0,C) 在全部网格点上的平均相对超出 */
 static double pair_excess_of(const point* points, unsigned point_count, double a0, double c) {
     double sum = 0.0;
-    const double ln_c = log(c);
     if (point_count == 0)
         return NAN;
     for (unsigned i = 0; i < point_count; ++i) {
         const double low = points[i].low_us, high = points[i].high_us;
         const double faster = low < high ? low : high;
-        sum += ((double)points[i].na / a0 + ln_c <= points[i].ln_ns ? high : low) / faster - 1.0;
+        sum += (lmmp_cbrt_use_newton_(points[i].na, points[i].ns, a0, c) ? high : low) / faster - 1.0;
     }
     return sum / point_count;
 }
@@ -317,7 +317,6 @@ typedef struct {
     point points[NA_COUNT * NS_LEVELS];
     double column_ratio[NA_COUNT][NS_LEVELS]; /* 逐列各档位 newton/divide；0 表示该档未测 */
     mp_size_t column_ns[NA_COUNT][NS_LEVELS]; /* 各档位实际测量的 ns（含抖动） */
-    double ln_c[CAND_MAX];
     unsigned point_count, stable_points, unstable_points;
     double saved_scale, saved_root;
     bool thresholds_saved;
@@ -456,7 +455,6 @@ static int prepare_tuning(void* opaque) {
     b->big = b->t + 3 * MAX_ROOT + 8;
     b->sa = b->big + l_oracle;
     b->sb = b->sa + l_oracle;
-    for (unsigned y = 0; y < state->cli.c_count; ++y) state->ln_c[y] = log(state->cli.c[y]);
     state->saved_scale = lmmp_tune_CBRT_INVNEWTON_EXP_SCALE;
     state->saved_root = lmmp_tune_CBRT_INVNEWTON_MIN_ROOT;
     state->thresholds_saved = true;
@@ -563,11 +561,10 @@ static void score_point(tune_state* state, int col, int level, mp_size_t na, mp_
     state->column_ns[col][level] = ns;
     const double faster = low_us < high_us ? low_us : high_us;
     const double excess_low = low_us / faster - 1.0, excess_high = high_us / faster - 1.0;
-    const double ln_ns = log((double)ns);
-    state->points[state->point_count++] = (point){na, ns, low_us, high_us, ln_ns};
+    state->points[state->point_count++] = (point){na, ns, low_us, high_us};
     for (unsigned x = 0; x < cli->a0_count; ++x)
         for (unsigned y = 0; y < cli->c_count; ++y) {
-            const double excess = (double)na / cli->a0[x] + state->ln_c[y] <= ln_ns ? excess_high : excess_low;
+            const double excess = lmmp_cbrt_use_newton_(na, ns, cli->a0[x], cli->c[y]) ? excess_high : excess_low;
             state->scores[x * cli->c_count + y] += excess;
             ++state->counts[x * cli->c_count + y];
         }
@@ -584,9 +581,10 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
         const mp_size_t na = na_values[col];
         int low_level = 0, high_level = NS_TOP_LEVEL;
         while (low_level < NS_LEVELS &&
-               (double)ns_levels[low_level] < cli->c[0] * exp((double)na / cli->a0[cli->a0_count - 1]))
+               (double)ns_levels[low_level] < lmmp_cbrt_newton_threshold_(na, cli->a0[cli->a0_count - 1], cli->c[0]))
             ++low_level;
-        while (high_level >= 0 && (double)ns_levels[high_level] > cli->c[cli->c_count - 1] * exp((double)na / cli->a0[0]))
+        while (high_level >= 0 &&
+               (double)ns_levels[high_level] > lmmp_cbrt_newton_threshold_(na, cli->a0[0], cli->c[cli->c_count - 1]))
             --high_level;
         if (low_level >= NS_LEVELS) {
             lmmp_tune_verbosef(options, "# column na=%llu skipped: candidate boundaries above the ns ladder\n",
