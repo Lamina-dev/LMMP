@@ -23,7 +23,12 @@
 #ifndef __LMMP_IS_PRIME_H__
 #define __LMMP_IS_PRIME_H__
 
+#include "impl/inlines.h"
+#include "impl/longlong.h"
+#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
+#include "numth/redc.h"
 
 /*
     from http://probableprime.org/download/example-primality.c
@@ -46,15 +51,236 @@ extern const uint16_t dj_base49[2048];
 /* 32kb hash table：dj_base64[h] 编码 2/3 基底（bit15 选大基底，低 15 位 + 3 为第三基底） */
 extern const uint16_t dj_base64[16384];
 
+/*
+    128 位 Granlund-Montgomery 试除表（奇素数 3..137 共 32 个）：
+      [0..1] = p^(-1) mod 2^128
+      [2..3] = floor((2^128 - 1) / p)
+    0 <= n < 2^128 可被 p 整除 <=> n * p^(-1) <= floor((2^128 - 1) / p)
+*/
+extern const ulong lmmp_ip2_trial_primes_[32][4];
+
+/* 若 hi < MP_ULONG_MAX - 137，高位单独比较 (<) 与双 limb 全比较 (<=) 结果一致 */
+#define LMMP_IP2_FAST_TRIAL_BOUND (MP_ULONG_MAX - 137)
+
+/* 1.5-limb 基底 2 MR 安全上界：floor(2^96 / 12) 舍去低 64 位得高 limb 上界 357913941 */
+#define LMMP_IP2_LL_SPRP2_HI_BOUND ((mp_limb_t)357913941ULL)
+
+/* Sorenson-Webster 12/13 基底确定性 MR 上界 psi_12 与 psi_13 (SWbound) */
+#define LMMP_IP2_PSI12   ((((u128)0x437a)  << 64) | 0xe92817f9fc85b7e5ULL)
+#define LMMP_IP2_SWBOUND ((((u128)0x2be69) << 64) | 0x51adc5b22410a5fdULL)
+
 /**
  * @brief u32 档双基底强伪素数内核（基底 2 + dj_base49 哈希基底，普通域免蒙域算术）
  * @param n 待判断的数
  * @warning n>2, n%2==1
  * @note 建议调用前已过 3,5,7,11 试除（内部不试除）；
- *       供 lmmp_is_prime_uint_ 与 lmmp_is_prime_ulong_notrial_ 的 n≤2^32-1 档共享；
- *       判定集合与 mont63 双链旧实现精确一致（同基底同强 MR 语义）
+ *       供 lmmp_is_prime_uint_ 与 lmmp_is_prime_ulong_notrial_ 的 n<=2^32-1 档共享
  * @return 若 n 为素数，返回 true，否则返回 false
  */
 LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(uint n);
+
+/**
+ * @brief 1.5-limb sloppy 算术的基底 2 强伪素数测试
+ * @param lo 待测奇数低 64 位
+ * @param hi 待测奇数高 64 位
+ * @param m1_out 可选输出指针；非空时置 1 表示 2^((n-1)/2) == -1 (mod n)，否则置 0
+ * @warning hi>0, lo%2==1, hi<LMMP_IP2_LL_SPRP2_HI_BOUND
+ * @note 满足 12*n < 2^96 窗口内的输入可免蒙域预计算完成基底 2 MR，
+ *       供 SW-MR、BPSW（2^92 以内）及伪平方测试共用
+ * @return 通过基底 2 强 MR 返回 true，否则返回 false
+ */
+bool lmmp_ip2_ll_sprp2_(mp_limb_t lo, mp_limb_t hi, int* m1_out);
+
+/**
+ * @brief 全宽 2-limb 蒙域的基底 2 强伪素数测试
+ * @param lo 待测奇数低 64 位
+ * @param hi 待测奇数高 64 位
+ * @param ninv_out 可选输出指针，返回 n 对 B^2 的正逆元
+ * @param R2_out 可选输出指针，返回 B^4 mod n
+ * @param m1_out 可选输出指针；非空时置 1 表示 2^((n-1)/2) == -1 (mod n)，否则置 0
+ * @warning hi>0, lo%2==1
+ * @note 同时输出蒙域预处理量供调用方后续强 Lucas、伪平方或 GRH-MR 复用，避免重复求逆与除法
+ * @return 通过基底 2 强 MR 返回 true，否则返回 false
+ */
+bool lmmp_ip2_mont_sprp2_(mp_limb_t lo, mp_limb_t hi, u128* ninv_out, u128* R2_out, int* m1_out);
+
+/* 128 位奇数对 3..137 做两路交错 GM 试除：无因子返回 1，有因子返回 0 */
+static inline int ip2_trial_3_137_(mp_limb_t lo, mp_limb_t hi) {
+    slong i;
+#define ainv0 lmmp_ip2_trial_primes_[i][0]
+#define ainv1 lmmp_ip2_trial_primes_[i][1]
+#define abound0 lmmp_ip2_trial_primes_[i][2]
+#define abound1 lmmp_ip2_trial_primes_[i][3]
+#define binv0 lmmp_ip2_trial_primes_[i + 1][0]
+#define binv1 lmmp_ip2_trial_primes_[i + 1][1]
+#define bbound0 lmmp_ip2_trial_primes_[i + 1][2]
+#define bbound1 lmmp_ip2_trial_primes_[i + 1][3]
+
+    if (hi < LMMP_IP2_FAST_TRIAL_BOUND) {
+        for (i = 0; i < 32; i += 2) {
+            u128 a = _umul128to128_(hi, lo, ainv1, ainv0);
+            u128 b = _umul128to128_(hi, lo, binv1, binv0);
+            if ((_u128high(a) < abound1) | (_u128high(b) < bbound1)) return 0;
+        }
+    } else {
+        for (i = 0; i < 32; i += 2) {
+            u128 a = _umul128to128_(hi, lo, ainv1, ainv0);
+            u128 b = _umul128to128_(hi, lo, binv1, binv0);
+            if ((a <= (((u128)abound1 << 64) | abound0)) | (b <= (((u128)bbound1 << 64) | bbound0)))
+                return 0;
+        }
+    }
+
+#undef ainv0
+#undef ainv1
+#undef abound0
+#undef abound1
+#undef binv0
+#undef binv1
+#undef bbound0
+#undef bbound1
+    return 1;
+}
+
+/* u128 有效位数（x != 0） */
+static inline int ip2_bitlen_(u128 x) {
+    if (_u128high(x) != 0) return 128 - lmmp_leading_zeros_(_u128high(x));
+    return 64 - lmmp_leading_zeros_(_u128low(x));
+}
+
+/* 分解 x = d * 2^t（x != 0，d 奇） */
+static inline u128 ip2_factor_2adic_(u128 x, slong* t) {
+    if (_u128low(x) == 0) {
+        *t = 64 + lmmp_tailing_zeros_(_u128high(x));
+        return (u128)_u128high(x) >> (*t - 64);
+    }
+    *t = lmmp_tailing_zeros_(_u128low(x));
+    return x >> *t;
+}
+
+/* REDC(a*b)，b 为单 limb：专用于小整数转蒙域 */
+static inline u128 ip2_mont_redc_mul_1_(u128 a, ulong b, u128 n, u128 ninv) {
+    u128 lo = (u128)_u128low(a) * b;
+    u128 h = (u128)_u128high(a) * b;
+    u128 tlo = lo + (h << 64);
+    return mont2_redc((h >> 64) + (tlo < lo), tlo, n, ninv);
+}
+
+static inline u128 ip2_mont_to_mont1_(ulong x, u128 R2, u128 n, u128 ninv) {
+    return ip2_mont_redc_mul_1_(R2, x, n, ninv);
+}
+
+static inline u128 ip2_mont_to_mont2_(u128 a, u128 R2, u128 n, u128 ninv) {
+    return mont2_mul(a, R2, n, ninv);
+}
+
+static inline u128 ip2_mont_dbl_(u128 a, u128 n) {
+    u128 s = a + a;
+    if (s < a || s >= n) s -= n;
+    return s;
+}
+
+static inline u128 ip2_mont_sub_(u128 a, u128 b, u128 n) {
+    u128 r = a - b;
+    if (a < b) r += n;
+    return r;
+}
+
+static inline u128 ip2_mont_neg_(u128 a, u128 n) {
+    return a == 0 ? a : n - a;
+}
+
+/* 蒙域 SPRP 第二阶段：m1_out 非空时同步记录 b^((n-1)/2) == -1 (mod n) */
+static inline int ip2_mont_sprp_stage2_(
+    u128 y, slong t, u128 one, u128 m_1, u128 n, u128 ninv, int* m1_out
+) {
+    if (y == one) return 1;
+    if (y == m_1) {
+        if (m1_out != NULL && t == 1) *m1_out = 1;
+        return 1;
+    }
+    for (slong rem = t - 1; rem > 0; rem--) {
+        y = mont2_sqr(y, n, ninv);
+        if (y == m_1) {
+            if (m1_out != NULL && rem == 1) *m1_out = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+    5 乘小基底普通域约减上下文（供伪平方与 GRH-MR 的 3 链交错幂复用）：
+    算 (v * k) mod n，要求 v < n，k < 2^33；
+    s = clz(n1)，D = (n << s) 高 64 位，inv1 = lmmp_inv_1_(D)，
+    J = B + inv1 - 4 = (j1 << 64) | j0，u = floor((T << s) / 2^97)，
+    由 0 <= T/n - floor(u*J / 2^95) < 1 知商差在 [0|1]，一次条件减即可归约到 [0,n)
+*/
+typedef struct {
+    u128 n;
+    u128 ninv;
+    u128 R2;
+    u128 one;
+    u128 m_1;
+    ulong n0;
+    ulong n1;
+    ulong j0;
+    ulong jmask;
+    int s;
+} ip2_small_ctx;
+
+/* 计算蒙域预处理量 ninv（n 对 B^2 的正逆元）与 R2（B^4 mod n） */
+void lmmp_ip2_mont_preinv_(u128* ninv, u128* R2, u128 n);
+
+/* 3 链交错 5 乘 2-bit 固定窗奇基底 MR：遍历 prime_short_table[1 .. cnt-1]，
+   m1_out 非空时同步记录 b^((n-1)/2) == -1 (mod n) */
+int lmmp_ip2_small_3ch_mr_(
+    const ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cnt, int* m1_out
+);
+
+static inline void ip2_init_small_ctx_(ip2_small_ctx* ctx) {
+    ulong n1 = _u128high(ctx->n), n0 = _u128low(ctx->n);
+    int s = lmmp_leading_zeros_(n1);
+    ulong D = s ? ((n1 << s) | (n0 >> (64 - s))) : n1;
+    ulong inv1 = lmmp_inv_1_(D);
+    u128 J = ((u128)1 << 64) + inv1 - 4;
+    ctx->n0 = n0;
+    ctx->n1 = n1;
+    ctx->s = s;
+    ctx->j0 = (ulong)J;
+    ctx->jmask = -(ulong)(J >> 64);
+}
+
+static inline u128 ip2_mul_plain_small_(u128 v, ulong k, const ip2_small_ctx* ctx) {
+    ulong v0 = (ulong)v, v1 = (ulong)(v >> 64);
+    u128 p0 = (u128)v0 * k;
+    u128 p1 = (u128)v1 * k;
+    ulong t0 = (ulong)p0;
+    u128 mid = (p0 >> 64) + (ulong)p1;
+    ulong t1 = (ulong)mid;
+    ulong t2 = (ulong)(p1 >> 64) + (ulong)(mid >> 64);
+
+    u128 a_hi = ((u128)t2 << 64) | t1;
+    if (ctx->s) a_hi = (a_hi << ctx->s) | (t0 >> (64 - ctx->s));
+    ulong u = (ulong)(a_hi >> 33);
+
+    ulong hi_term = (ulong)(((u128)u * ctx->j0) >> 64);
+    ulong q_hat = (ulong)(((u128)hi_term + (u & ctx->jmask)) >> 31);
+
+    u128 q0 = (u128)q_hat * ctx->n0;
+    u128 q1 = (u128)q_hat * ctx->n1;
+    ulong qp0 = (ulong)q0;
+    u128 qm = (q0 >> 64) + (ulong)q1;
+    ulong qp1 = (ulong)qm;
+    ulong qp2 = (ulong)(q1 >> 64) + (ulong)(qm >> 64);
+
+    u128 t_lo = ((u128)t1 << 64) | t0;
+    u128 p_lo = ((u128)qp1 << 64) | qp0;
+    u128 r = t_lo - p_lo;
+    ulong r2 = t2 - qp2 - (t_lo < p_lo);
+    lmmp_debug_assert(r2 <= 1 && (r2 == 0 || r < ctx->n));
+    if (r2 || r >= ctx->n) r -= ctx->n;
+    return r;
+}
 
 #endif  // __LMMP_IS_PRIME_H__

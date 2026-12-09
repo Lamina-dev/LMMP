@@ -45,15 +45,15 @@
     契约 k>0 奇、n>0）
 */
 
-#include "impl/tmp_alloc.h"
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "numth/powmod.h"
 #include "impl/rand_state.h"
+#include "impl/tmp_alloc.h"
 #include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/mprand.h"
 #include "lmmp/numth.h"
+#include "numth/powmod.h"
 
 
 /* 1 limb 基底随机 MR 轮数上限（检出合数提前终止） */
@@ -776,8 +776,7 @@ int lmmp_prob_proth_prime_(uint k, mp_size_t n) {
     if (ne + bk <= 64) return lmmp_is_prime_ulong_((kk << ne) + 1) ? 1 : 0;
 
     /* ne < 64：kk 簇低位与 limb0 的 1 共享 limb（N < 2^32*2^63 < 2^96，恰
-       双 limb），非稀疏形状——走 lmmp_prob_prime_2_ 三态路径值透传
-       （<SWbound 确定性返回 1，之上 BPSW 型返回 2） */
+       双 limb），非稀疏形状——走 lmmp_prob_prime_2_（纯 BPSW 返回 2） */
     if (ne < 64) {
         u128 N = ((u128)kk << ne) + 1;
         return lmmp_prob_prime_2_((mp_limb_t)N, (mp_limb_t)(N >> 64));

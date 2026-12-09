@@ -1,0 +1,78 @@
+/**
+ *  Copyright (C) 2026 HJimmyK (Jericho Knox)
+ *
+ *  This file is part of LMMP.
+ *
+ *  LMMP is free software: you can redistribute it and/or modify it
+ *  under the terms of the GNU Lesser General Public License as
+ *  published by the Free Software Foundation; either version 3 of
+ *  the License, or (at your option) any later version.
+ *
+ *  This library is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU Lesser General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Lesser General Public
+ *  License along with this library.  If not, see
+ *  <https://www.gnu.org/licenses/>.
+ *
+ *  SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#include "impl/trialdiv.h"
+#include "impl/inlines.h"
+#include "impl/lmmp_sync.h"
+#include "impl/prime_table.h"
+#include "impl/tmp_alloc.h"
+#include "lmmp/numth.h"
+
+
+typedef struct {
+    lmmp_hardware_buffer_t storage;  // 仅锁内写（与 prime_short_table 同下标）
+    _Atomic ushort ready_cnt;        // 已初始化素数计数（>=cnt 即可无锁直读）
+} trialdiv_gm64_table;
+
+static trialdiv_gm64_table G_gm64 = {
+    .ready_cnt = 1, /* 下标 0 为素数 2（未打包） */
+};
+LMMP_MUTEX_DEFINE(trialdiv_gm64_lock);
+
+/**
+ * @brief 将 64 位 Granlund-Montgomery 试除表扩容至至少覆盖前 cnt 个素数
+ * @param cnt 目标素数个数（<= PRIME_SHORT_TABLE_SIZE）
+ */
+static void trialdiv_gm64_extend_(ushort cnt) {
+    const ushort old_cnt = lmmp_load_acquire(&G_gm64.ready_cnt);
+    if (cnt <= old_cnt) return;
+    lmmp_debug_assert(cnt <= PRIME_SHORT_TABLE_SIZE);
+    trialdiv_gm64* gm = lmmp_grow_hardware_buffer(
+        &G_gm64.storage,
+        (size_t)cnt * sizeof(trialdiv_gm64),
+        PRIME_SHORT_TABLE_SIZE * sizeof(trialdiv_gm64)
+    );
+    for (ushort j = old_cnt; j < cnt; ++j) {
+        ulong p = prime_short_table[j];
+        gm[j].inv = lmmp_binvert_ulong_(p);
+        gm[j].bound = MP_ULONG_MAX / p;
+    }
+    lmmp_store_release(&G_gm64.ready_cnt, cnt);
+}
+
+const trialdiv_gm64* lmmp_trialdiv_gm64_get_(ushort cnt) {
+    lmmp_param_assert(cnt <= PRIME_SHORT_TABLE_SIZE);
+    if (lmmp_load_acquire(&G_gm64.ready_cnt) < cnt) {
+        lmmp_mutex_lock(&trialdiv_gm64_lock);
+        if (lmmp_load_acquire(&G_gm64.ready_cnt) < cnt)
+            trialdiv_gm64_extend_(cnt);
+        lmmp_mutex_unlock(&trialdiv_gm64_lock);
+    }
+    return G_gm64.storage.data;
+}
+
+void lmmp_trialdiv_gm64_free_(void) {
+    lmmp_mutex_lock(&trialdiv_gm64_lock);
+    lmmp_free_hardware_buffer(&G_gm64.storage);
+    lmmp_store_release(&G_gm64.ready_cnt, 1);
+    lmmp_mutex_unlock(&trialdiv_gm64_lock);
+}
