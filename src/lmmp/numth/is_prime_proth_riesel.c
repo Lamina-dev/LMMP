@@ -667,8 +667,8 @@ int lmmp_is_proth_prime_(uint k, mp_bitcnt_t n) {
     ulong kk = k;
     uint bk = (uint)lmmp_limb_bits_(kk);
 
-    if (n + bk <= 64) return lmmp_is_prime_ulong_((kk << n) + 1) ? 1 : 0;
-    if (n + bk <= 128) return ip2_proth_i_(kk, n);
+    if (n <= 64 - bk) return lmmp_is_prime_ulong_((kk << n) + 1) ? 1 : 0;
+    if (n <= 128 - bk) return ip2_proth_i_(kk, n);
     return ipn_proth_i(kk, n);
 }
 
@@ -676,11 +676,13 @@ int lmmp_is_riesel_prime_(uint k, mp_bitcnt_t n) {
     lmmp_param_assert(k > 0 && n > 0);
     lmmp_param_assert((k & 1) == 1);
     ulong kk = k;
+    if (kk == 1 && (n == 64 || n == 128))
+        return 0;
     uint bk = (uint)lmmp_limb_bits_(kk);
 
-    if (n + bk <= 64 || (kk == 1 && n == 64))
+    if (n <= 64 - bk)
         return lmmp_is_prime_ulong_((kk << n) - 1) ? 1 : 0;
-    if (n + bk <= 128 || (kk == 1 && n == 128))
+    if (n <= 128 - bk)
         return ip2_riesel_i_(kk, n);
     return ipn_riesel_i(kk, n);
 }

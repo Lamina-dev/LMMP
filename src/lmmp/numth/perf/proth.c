@@ -21,6 +21,7 @@
  */
 
 #include "prime_pool.h"
+#include "impl/trialdiv.h"
 
 /* ---- Proth 形状：N = k*2^t + 1（k<=2^32） ---- */
 
@@ -54,7 +55,8 @@ static ProthPool pool_proth(uint t, int cnt, bool want_prime) {
         for (;;) {
             mp_size_t nn = proth_limbs(p.a + p.stride * i, k, t);
             bool ok = want_prime ? lmmp_is_proth_prime_(k, (mp_bitcnt_t)t) == 1
-                                 : !small_factor_q(p.a + p.stride * i, nn);
+                                 : (!lmmp_trialdiv_k2n_pm1_(k, (mp_bitcnt_t)t, 1, 65535) &&
+                                    !lmmp_trialdiv_(p.a + p.stride * i, nn, 65535));
             if (ok) break;
             k += 2;
         }

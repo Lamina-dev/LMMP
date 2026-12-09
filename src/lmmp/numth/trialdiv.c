@@ -254,6 +254,9 @@ static inline bool trialdiv_blk_hit_(ulong rem, const trialdiv_blk* b, const tri
 bool lmmp_trialdiv_k2n_pm1_(ulong k, mp_bitcnt_t n, int sign, ushort N) {
     lmmp_param_assert(k > 0 && n > 0 && (sign == 1 || sign == -1));
 
+    ushort cnt = lmmp_prime_cnt16_(N);
+    if (cnt <= 1) return false;
+
     if (n >= 4) {
         static const uchar pow2_mod5[4] = {1, 2, 4, 3};
         uint r3 = (uint)(((k % 3) * ((n & 1) ? 2u : 1u) + (sign > 0 ? 1u : 2u)) % 3);
@@ -261,9 +264,6 @@ bool lmmp_trialdiv_k2n_pm1_(ulong k, mp_bitcnt_t n, int sign, ushort N) {
         uint r5 = (uint)(((k % 5) * pow2_mod5[n & 3] + (sign > 0 ? 1u : 4u)) % 5);
         if (r5 == 0) return true;
     }
-
-    ushort cnt = lmmp_prime_cnt16_(N);
-    if (cnt <= 1) return false;
 
     if (lmmp_load_acquire(&G.ready_cnt) < cnt) {
         lmmp_mutex_lock(&trialdiv_lock);

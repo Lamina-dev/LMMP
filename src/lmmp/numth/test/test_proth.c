@@ -129,13 +129,9 @@ TEST_CASE("numth/proth", is_proth_prime_driver) {
                    "proth mul1 ks=42 span limb");
 
 #ifdef NDEBUG
-    /* 梅森折叠 REDC 档（nn=313 >= REDC_MERSENNE_THRESHOLD）：单例，仅 release 执行 */
-    int lm = lmmp_is_proth_prime_(3, 19969);
-    TEST_CHECK_MSG(lm == 0 || lm == 1, "proth fold tri-state valid");
-    if (lm == 1)
-        TEST_CHECK_MSG(proth_cert_g(3, 19969, 17), "proth fold prime certified");
-    else
-        TEST_CHECK_MSG(!proth_cert_g(3, 19969, 1), "proth fold composite consistent");
+    /* 大尺寸整块稀疏 Montgomery REDC 档（nn=313）：绕过试除，仅 release 执行 */
+    TEST_CHECK_MSG(lmmp_is_proth_prime_(3, 19968) == 0, "proth large sparse redc composite");
+    TEST_CHECK_MSG(!proth_cert_g(3, 19968, 1), "proth large sparse redc cert consistent");
 #endif
 }
 

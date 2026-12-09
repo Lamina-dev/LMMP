@@ -398,6 +398,16 @@ TEST_CASE("numth/prime", prob_prime_2) {
                 TEST_CHECK_MSG(lmmp_trialdiv_2_range_(n[0], n[1], 33, 7919), "trialdiv_2_range hits 139..7919");
             TEST_CHECK_MSG(lmmp_is_prime_2_psquare_(n[0], n[1]) == 0, "psquare edge trial factor");
         }
+        /* 7907 乘以 >65535 的素数 q（>= 2^64），使 7907 为 [139, 7919] 内唯一因子 */
+        {
+            u64 q = 0x0010000000000001ull;
+            while (!ref_is_prime64(q)) q += 2;
+            mp_limb_t n[2];
+            lmmp_mullh_(7907ull, q, n);
+            TEST_CHECK_MSG(n[1] > 0, "7907*q spans 2 limbs");
+            TEST_CHECK_MSG(lmmp_trialdiv_2_range_(n[0], n[1], 33, 7919), "trialdiv_2_range hits unique 7907");
+            TEST_CHECK_MSG(lmmp_is_prime_2_psquare_(n[0], n[1]) == 0, "psquare rejects 7907*q");
+        }
         /* 对照：仅含 >2^32 素因子的 2-limb 合数不应命中 trialdiv_2_range_(..., 33, 7919) */
         {
             u64 p = 0x10000000full;
