@@ -51,6 +51,78 @@ static inline void ll_small_sqrmod_sloppy(
     ulong* r1, ulong* r0, ulong a1, ulong a0,
     ulong n1, ulong n0, ulong minv1, ulong minv0
 ) {
+    /* a < 2^96，故 2*a1 与 a1^2 均装入单 limb。两处交叉积只取高位，
+       x64 的 mulx 两输出同寄存器时保留高位。 */
+#if defined(LMMP_ASM_X64) && !defined(LMMP_SLOPPY_NO_FUSED)
+    ulong l, h, t, u;
+    __asm__(
+        /* 平方，先倍增高 limb */
+        "lea  (%[b], %[b]), %[t]      \n\t"
+        "imul  %[b], %[b]             \n\t"
+        "mulx  %[a], %[l], %[h]       \n\t"
+        "mulx  %[t], %[t], %[u]       \n\t"
+        "add   %[t], %[h]             \n\t"
+        "adc   %[u], %[b]             \n\t"
+        /* 近似商 (b, a) */
+        "mov   %[h], %[a]             \n\t"
+        "mulx  %[v], %[t], %[t]       \n\t"
+        "mov   %[b], %[a]             \n\t"
+        "mulx  %[w], %[u], %[u]       \n\t"
+        "mulx  %[v], %[a], %[b]       \n\t"
+        "add   %[t], %[a]             \n\t"
+        "adc   $0, %[b]               \n\t"
+        "add   %[u], %[a]             \n\t"
+        "adc   $0, %[b]               \n\t"
+        /* 减去商与模数乘积的低双 limb */
+        "imul  %[n], %[b]             \n\t"
+        "mov   %[a], %[t]             \n\t"
+        "imul  %[m], %[t]             \n\t"
+        "mulx  %[n], %[a], %[u]       \n\t"
+        "sub   %[a], %[l]             \n\t"
+        "sbb   %[u], %[h]             \n\t"
+        "sub   %[b], %[h]             \n\t"
+        "sub   %[t], %[h]             \n\t"
+        : [a] "+&d"(a0), [b] "+&r"(a1), [l] "=&r"(l), [h] "=&r"(h),
+          [t] "=&r"(t), [u] "=&r"(u)
+        : [n] "r"(n0), [m] "r"(n1), [v] "r"(minv1), [w] "r"(minv0)
+        : "cc");
+    *r0 = l;
+    *r1 = h;
+#elif defined(LMMP_ASM_ARM64) && !defined(LMMP_SLOPPY_NO_FUSED)
+    ulong l, h, t, u;
+    __asm__(
+        /* 平方，先倍增高 limb */
+        "lsl   %[t], %[b], #1         \n\t"
+        "mul   %[l], %[a], %[a]       \n\t"
+        "umulh %[h], %[a], %[a]       \n\t"
+        "mul   %[u], %[a], %[t]       \n\t"
+        "umulh %[a], %[a], %[t]       \n\t"
+        "mul   %[b], %[b], %[b]       \n\t"
+        "adds  %[h], %[h], %[u]       \n\t"
+        "adc   %[b], %[b], %[a]       \n\t"
+        /* 近似商 (b, a) */
+        "umulh %[t], %[h], %[v]       \n\t"
+        "umulh %[u], %[b], %[w]       \n\t"
+        "mul   %[a], %[b], %[v]       \n\t"
+        "umulh %[b], %[b], %[v]       \n\t"
+        "adds  %[a], %[a], %[t]       \n\t"
+        "adc   %[b], %[b], xzr        \n\t"
+        "adds  %[a], %[a], %[u]       \n\t"
+        "adc   %[b], %[b], xzr        \n\t"
+        /* 减去商与模数乘积的低双 limb */
+        "mul   %[t], %[a], %[n]       \n\t"
+        "umulh %[u], %[a], %[n]       \n\t"
+        "subs  %[l], %[l], %[t]       \n\t"
+        "sbc   %[h], %[h], %[u]       \n\t"
+        "msub  %[h], %[a], %[m], %[h] \n\t"
+        "msub  %[h], %[b], %[n], %[h] \n\t"
+        : [a] "+&r"(a0), [b] "+&r"(a1), [l] "=&r"(l), [h] "=&r"(h),
+          [t] "=&r"(t), [u] "=&r"(u)
+        : [n] "r"(n0), [m] "r"(n1), [v] "r"(minv1), [w] "r"(minv0)
+        : "cc");
+    *r0 = l;
+    *r1 = h;
+#else
     ulong s[3], q[2];
     u128 t;
 
@@ -58,6 +130,7 @@ static inline void ll_small_sqrmod_sloppy(
     _umulhi128_sloppy_(s[2], s[1], minv1, minv0, q);
     t = _umul128to128_(q[1], q[0], n1, n0);
     _sub_ddmmss(*r1, *r0, s[1], s[0], _u128high(t), _u128low(t));
+#endif
 }
 
 /* 平方 + 归约到规范剩余 [0, n) */
