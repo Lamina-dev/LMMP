@@ -22,12 +22,12 @@
 
 #include "prime_pool.h"
 
-static double bench_is_strong_lucas(mp_size_t n, PrimePool kind, const bench_options *o) {
+static double bench_strong_lucas_test(mp_size_t n, PrimePool kind, const bench_options *o) {
     int cnt = pool_cnt(n);
     mp_ptr a = pool_n(n, cnt, 0x51ce77ac02ull + n, kind);
     size_t idx = 0;
     double us;
-    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_is_strong_lucas_(a + n * (idx++ % cnt), n););
+    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_strong_lucas_test_(a + n * (idx++ % cnt), n););
     lmmp_free(a);
     return us;
 }
@@ -36,7 +36,7 @@ static void run_strong_lucas(void) {
     const mp_size_t SZ[] = {3, 8, 16, 32, 64, 200};
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
         mp_size_t n = SZ[i];
-        report_n("strong_lucas coprime", n, bench_is_strong_lucas(n, PRIME_POOL_COPRIME, &bench_default), 0);
+        report_n("strong_lucas coprime", n, bench_strong_lucas_test(n, PRIME_POOL_COPRIME, &bench_default), 0);
     }
 }
 

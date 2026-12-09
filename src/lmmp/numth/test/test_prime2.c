@@ -20,13 +20,14 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-/* 128 位档（is_prime_2_）验证：写死常数表（Mersenne/SWbound/ψ₁₂ 邻域/
+/* 128 位档（prob_prime_2_）验证：写死常数表（Mersenne/SWbound/ψ₁₂ 邻域/
    Carmichael 对抗语料/ctz 回归向量 ~200 条）+ Proth 运行时证书
    （a^((n-1)/2) ≡ -1 经 lmmp_powmod_ 独立梯子，普罗斯定理：有证书 ⟺
    素数）+ 素数乘积（SW 界下确定性拒绝）+ 平方数（Lucas 防御路径）。 */
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "impl/trialdiv.h"
 #include "cases.h"
 #include "prime_ref.h"
 
@@ -231,43 +232,88 @@ static const struct prime_vector { u64 lo, hi; bool expect; } vec128[] = {
     {0x51adc5b22410a605ull, 0x000000000002be69ull, false},
 };
 
-/* notrial 变体：判定集合与全函数精确一致（试除仅承担合数侧廉价早拒，
-   不改变结论）；含小因子合数（MR 侧应同样拒绝）与素数两侧 */
-static void check_prime_2_agreement(mp_limb_t lo, mp_limb_t hi, const char *what) {
-    int full = lmmp_is_prime_2_(lo, hi);
-    int nt = lmmp_is_prime_2_notrial_(lo, hi);
-    TEST_CHECK_MSG(nt == full, what);
+/* 检查各 2-limb 判素入口与预期是否一致 */
+static void check_prime_2_all(mp_limb_t lo, mp_limb_t hi, bool expect_prime, const char *what) {
+    int bp = lmmp_prob_prime_2_(lo, hi);
+    int exp_bp = expect_prime ? 2 : 0;
+    TEST_CHECK_MSG(bp == exp_bp, what);
+    if ((lo & 1) == 0) return;
+
+    int bp_nt = lmmp_prob_prime_2_notrial_(lo, hi);
+    TEST_CHECK_MSG(bp_nt == bp, what);
+
+    int sw = lmmp_is_prime_2_sw_(lo, hi);
+    int exp_sw = less_sw(lo, hi) ? (expect_prime ? 1 : 0) : -1;
+    TEST_CHECK_MSG(sw == exp_sw, what);
+
+    int grh = lmmp_is_prime_2_grhmr_(lo, hi);
+    int exp_grh = less_sw(lo, hi) ? -1 : (expect_prime ? 1 : 0);
+    TEST_CHECK_MSG(grh == exp_grh, what);
+
+    int ps = lmmp_is_prime_2_psquare_(lo, hi);
+    int in_ps = (hi < 0x000000006c795149ull ||
+                 (hi == 0x000000006c795149ull && lo <= 0x028d1788c18da2a0ull));
+    int exp_ps = in_ps ? (expect_prime ? 1 : 0) : -1;
+    TEST_CHECK_MSG(ps == exp_ps, what);
 }
 
-TEST_CASE("numth/prime", is_prime_2_notrial) {
-    /* 边界与分档代表（含偶数拒、psi_12/13 邻域、BPSW 档素数） */
-    check_prime_2_agreement(0x0000000000000000ull, 0x0000000000000001ull, "2^64 even");
-    check_prime_2_agreement(0x000000000000000dull, 0x0000000000000001ull, "2^64+13");
-    check_prime_2_agreement(0xffffffffffffffffull, 0x7fffffffffffffffull, "2^127-1");
-    check_prime_2_agreement(0xffffffffffffff61ull, 0xffffffffffffffffull, "2^128-159");
-    check_prime_2_agreement(0x51adc5b22410a5fdull, 0x000000000002be69ull, "psi_13");
-    check_prime_2_agreement(0x51adc5b22410a68bull, 0x000000000002be69ull, "first prime > SW");
+/* 随机流互证：不预先假设素性，要求全部适用入口达成一致 */
+static void check_prime_2_random_agree(mp_limb_t lo, mp_limb_t hi, const char *what) {
+    int bp = lmmp_prob_prime_2_(lo, hi);
+    int bp_nt = lmmp_prob_prime_2_notrial_(lo, hi);
+    TEST_CHECK_MSG(bp == 0 || bp == 2, what);
+    TEST_CHECK_MSG(bp_nt == bp, what);
+    bool is_p = (bp != 0);
+
+    int sw = lmmp_is_prime_2_sw_(lo, hi);
+    TEST_CHECK_MSG(sw == (less_sw(lo, hi) ? (is_p ? 1 : 0) : -1), what);
+
+    int grh = lmmp_is_prime_2_grhmr_(lo, hi);
+    TEST_CHECK_MSG(grh == (less_sw(lo, hi) ? -1 : (is_p ? 1 : 0)), what);
+
+    int ps = lmmp_is_prime_2_psquare_(lo, hi);
+    int in_ps = (hi < 0x000000006c795149ull ||
+                 (hi == 0x000000006c795149ull && lo <= 0x028d1788c18da2a0ull));
+    TEST_CHECK_MSG(ps == (in_ps ? (is_p ? 1 : 0) : -1), what);
+}
+
+TEST_CASE("numth/prime", prob_prime_2_notrial) {
+    /* 边界与分档代表（含偶数拒、psi_12/13 邻域、2^92 1.5-limb 切分界、PS_MAX 界、BPSW 档素数） */
+    TEST_CHECK_MSG(lmmp_prob_prime_2_(0x0000000000000000ull, 0x0000000000000001ull) == 0, "2^64 even");
+    check_prime_2_all(0x000000000000000dull, 0x0000000000000001ull, true,  "2^64+13");
+    check_prime_2_all(0xffffffffffffffffull, 0x7fffffffffffffffull, true,  "2^127-1");
+    check_prime_2_all(0xffffffffffffff61ull, 0xffffffffffffffffull, true,  "2^128-159");
+    check_prime_2_all(0x51adc5b22410a5fdull, 0x000000000002be69ull, false, "psi_13");
+    check_prime_2_all(0x51adc5b22410a68bull, 0x000000000002be69ull, true,  "first prime > SW");
+    check_prime_2_all(0x028d1788c18da2a0ull, 0x000000006c795149ull, false, "PS_MAX even");
+    check_prime_2_all(0x028d1788c18da29full, 0x000000006c795149ull, false, "PS_MAX-1 comp");
+    check_prime_2_all(0x028d1788c18da2a1ull, 0x000000006c795149ull, true,  "PS_MAX+1 prime");
+    /* 2^92.4 (hi = 357913941) 切分界附近素数与合数 */
+    check_prime_2_all(0x000000000000003full, 357913940ull, true,  "prime hi=357913940 (< ll_sprp2 bound)");
+    check_prime_2_all(0x0000000000000001ull, 357913941ull, false, "comp hi=357913941 (== ll_sprp2 bound)");
+    check_prime_2_all(0x00000000000000a7ull, 357913941ull, true,  "prime hi=357913941 (== ll_sprp2 bound)");
     /* 小因子合数：3|n、5|n 与 2^64+1（17 整除），notrial 走 MR 同拒 */
-    check_prime_2_agreement(0xffffffffffffffffull, 0xffffffffffffffffull, "2^128-1 (3 divides)");
-    check_prime_2_agreement(0x0000000000000001ull, 0x0000000000000001ull, "2^64+1 Fermat");
-    check_prime_2_agreement(0x0000000000000005ull, 0x0000000000000003ull, "3*2^64+5 (5 divides)");
-    /* 随机奇数流：全量对照（确定性期望经 ref_is_prime64 不适用 128bit，
-       以两变体互证为主，位宽扫 65..128 若干代表点） */
+    check_prime_2_all(0xffffffffffffffffull, 0xffffffffffffffffull, false, "2^128-1 (3 divides)");
+    check_prime_2_all(0x0000000000000001ull, 0x0000000000000001ull, false, "2^64+1 Fermat");
+    check_prime_2_all(0x0000000000000005ull, 0x0000000000000003ull, false, "3*2^64+5 (5 divides)");
+    /* 66-bit Euler-Fermat Carmichael 1833427*3666853*5500279 (FLINT pseudosquare 异常反例) */
+    check_prime_2_all(0x012bc50aa1865489ull, 0x0000000000000002ull, false, "66-bit Euler-Fermat Carmichael");
+    /* 随机奇数流：位宽扫 65..128（含 psquare 覆盖区与 2^92 边界） */
     u64 seed = 0x6e6f747269616c32ull;
-    const uint HB[] = {1, 3, 17, 63, 64};
+    const uint HB[] = {1, 3, 17, 18, 29, 31, 63, 64};
     for (size_t hb_index = 0; hb_index < ARRAY_SIZE(HB); ++hb_index) {
         uint hb = HB[hb_index];
-        for (int i = 0; i < 200; ++i) {
+        for (int i = 0; i < 120; ++i) {
             mp_limb_t lo = xorshift64(&seed), hi = xorshift64(&seed);
             if (hb < 64) hi &= ((mp_limb_t)-1) >> (64 - hb);
             hi |= (mp_limb_t)1 << (hb - 1);
             lo |= 1;
-            check_prime_2_agreement(lo, hi, "random odd agree");
+            check_prime_2_random_agree(lo, hi, "random odd agree");
         }
     }
 }
 
-TEST_CASE("numth/prime", is_prime_2) {
+TEST_CASE("numth/prime", prob_prime_2) {
     struct prime_case { u64 hi, lo; bool expect; const char* what; } cases[] = {
         {0x7fffffffffffffffull, 0xffffffffffffffffull, true, "2^127-1 Mersenne"},
         {0xffffffffffffffffull, 0xffffffffffffff61ull, true, "2^128-159 largest prime < 2^128"},
@@ -289,35 +335,36 @@ TEST_CASE("numth/prime", is_prime_2) {
     };
     for (size_t c_index = 0; c_index < ARRAY_SIZE(cases); ++c_index) {
         const struct prime_case c = cases[c_index];
-        TEST_CHECK_MSG(lmmp_is_prime_2_(c.lo, c.hi) == expect2(c.lo, c.hi, c.expect), c.what);
+        check_prime_2_all(c.lo, c.hi, c.expect, c.what);
     }
 
     /* 硬编码向量（含 65..128 bit 随机、素数、SWbound 邻域、psi_12/13） */
     for (size_t v_index = 0; v_index < ARRAY_SIZE(vec128); ++v_index) {
         const struct prime_vector v = vec128[v_index];
-        TEST_CHECK_MSG(lmmp_is_prime_2_(v.lo, v.hi) == expect2(v.lo, v.hi, v.expect), "vec128");
+        check_prime_2_all(v.lo, v.hi, v.expect, "vec128");
     }
 
     /* Proth 认证素数 65..127 bit（k*2^t+1）：被测命中即证书复核（硬断言），
-       类别按 SW 分界；SW 两侧各一组（t 定、k 扫描——k=3 密度不足） */
+       跨 SW、psquare 与 GRH-MR 三档 */
     {
-        int found[2] = {0, 0};
-        const int groups[2][2] = {{66, 78}, {108, 126}};  // {t_lo, t_hi}：<SW 与 >SW
-        mp_limb_t n[4];  // k2t_limbs 清零 t/64+3 个 limb（t<=127 需 4）
-        for (int g = 0; g < 2; ++g) {
+        int found[3] = {0, 0, 0};
+        const int groups[3][2] = {{66, 78}, {82, 92}, {108, 126}};  // <SW, [SW, PS_MAX], >PS_MAX
+        mp_limb_t n[4];
+        for (int g = 0; g < 3; ++g) {
             for (int t = groups[g][0]; t <= groups[g][1] && found[g] < 2; ++t) {
                 for (uint k = 3; k < 999 && found[g] < 2; k += 2) {
                     mp_size_t nn = k2t_limbs(n, t, k, 1);
-                    if (nn > 2) break;  // N >= 2^128：超出 is_prime_2_ 契约域
-                    int r = lmmp_is_prime_2_(n[0], n[1]);
+                    if (nn > 2) break;
+                    int r = lmmp_prob_prime_2_(n[0], n[1]);
                     if (r != 0) {
                         TEST_CHECK_MSG(proth_cert_g(k, t, 17), "proth prime certified");
-                        TEST_CHECK_MSG(r == (g == 0 ? 1 : 2), "proth prime category");
+                        TEST_CHECK_MSG(r == 2, "prob_prime_2 pure BPSW returns 2");
+                        check_prime_2_all(n[0], n[1], true, "proth across 2-limb tests");
                         ++found[g];
                     }
                 }
             }
-            TEST_CHECK_MSG(found[g] >= 1, "proth prime coverage per SW side");
+            TEST_CHECK_MSG(found[g] >= 1, "proth prime coverage per 2-limb range");
         }
     }
 
@@ -333,7 +380,46 @@ TEST_CASE("numth/prime", is_prime_2) {
             while (!ref_is_prime64(q)) q += 2;
             mp_limb_t prod[2];
             lmmp_mullh_(p, q, prod); /* ~68 bit < SW */
-            TEST_CHECK_MSG(lmmp_is_prime_2_(prod[0], prod[1]) == 0, "semiprime < SW rejected");
+            check_prime_2_all(prod[0], prod[1], false, "semiprime < SW rejected");
+        }
+    }
+
+    /* 含 3..7919 试除边界素因子合数（验证 psquare 复用 trialdiv_2_range_ 无漏判） */
+    {
+        const u64 edge_p[] = {3, 137, 139, 149, 373, 379, 1009, 4099, 7907, 7919};
+        mp_limb_t base[2] = {1ull, 0x50000000ull};
+        for (size_t i = 0; i < ARRAY_SIZE(edge_p); ++i) {
+            u64 p = edge_p[i];
+            u64 rem = lmmp_mod_1_(base, 2, p);
+            mp_limb_t n[2] = {base[0], base[1]};
+            if (rem) lmmp_sub_1_(n, n, 2, rem);
+            if (p != 2 && (n[0] & 1) == 0) lmmp_add_1_(n, n, 2, p);
+            if (p >= 139)
+                TEST_CHECK_MSG(lmmp_trialdiv_2_range_(n[0], n[1], 33, 7919), "trialdiv_2_range hits 139..7919");
+            TEST_CHECK_MSG(lmmp_is_prime_2_psquare_(n[0], n[1]) == 0, "psquare edge trial factor");
+        }
+        /* 7907 乘以 >65535 的素数 q（>= 2^64），使 7907 为 [139, 7919] 内唯一因子 */
+        {
+            u64 q = 0x0010000000000001ull;
+            while (!ref_is_prime64(q)) q += 2;
+            mp_limb_t n[2];
+            lmmp_mullh_(7907ull, q, n);
+            TEST_CHECK_MSG(n[1] > 0, "7907*q spans 2 limbs");
+            TEST_CHECK_MSG(lmmp_trialdiv_2_range_(n[0], n[1], 33, 7919), "trialdiv_2_range hits unique 7907");
+            TEST_CHECK_MSG(lmmp_is_prime_2_psquare_(n[0], n[1]) == 0, "psquare rejects 7907*q");
+        }
+        /* 对照：仅含 >2^32 素因子的 2-limb 合数不应命中 trialdiv_2_range_(..., 33, 7919) */
+        {
+            u64 p = 0x10000000full;
+            u64 q = 0x100000015ull;
+            while (!ref_is_prime64(p)) p += 2;
+            while (!ref_is_prime64(q)) q += 2;
+            mp_limb_t ctrl[2];
+            lmmp_mullh_(p, q, ctrl);
+            TEST_CHECK_MSG(!lmmp_trialdiv_2_range_(ctrl[0], ctrl[1], 33, 7919),
+                           "trialdiv_2_range misses composite without 139..7919 factors");
+            TEST_CHECK_MSG(lmmp_is_prime_2_psquare_(ctrl[0], ctrl[1]) == 0,
+                           "psquare rejects composite control without small factors");
         }
     }
 
@@ -343,16 +429,16 @@ TEST_CASE("numth/prime", is_prime_2) {
         TEST_CHECK(ref_is_prime64(p));
         mp_limb_t sq[2];
         lmmp_mullh_(p, p, sq);
-        TEST_CHECK_MSG(lmmp_is_prime_2_(sq[0], sq[1]) == 0, "square rejected");
+        check_prime_2_all(sq[0], sq[1], false, "square rejected");
         /* 3*p^2（mullh 一步 + 乘小系数；p^2*3 < 2^128 恒成立） */
         mp_limb_t sq3[3];
         u64 hi = lmmp_mul_1_(sq3, sq, 2, 3);
         TEST_CHECK_MSG(hi == 0, "3*square fits 2 limbs");
-        TEST_CHECK_MSG(lmmp_is_prime_2_(sq3[0], sq3[1]) == 0, "3*square rejected");
+        check_prime_2_all(sq3[0], sq3[1], false, "3*square rejected");
     }
 }
 
 void test_prime2(void) {
-    TEST_RUN("numth/prime", is_prime_2_notrial);
-    TEST_RUN("numth/prime", is_prime_2);
+    TEST_RUN("numth/prime", prob_prime_2_notrial);
+    TEST_RUN("numth/prime", prob_prime_2);
 }

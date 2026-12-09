@@ -75,7 +75,7 @@ static inline mp_ptr pool_n(mp_size_t n, int cnt, mp_limb_t seed, PrimePool kind
         if (kind == PRIME_POOL_COPRIME) {
             while (small_factor_q(cur, n)) cur[0] += 2;
         } else if (kind == PRIME_POOL_PRIME) {
-            while (lmmp_is_prime_n_(cur, n, 4) == 0) cur[0] += 2;
+            while (lmmp_prob_prime_n_(cur, n, 4) == 0) cur[0] += 2;
         }
     }
     return a;

@@ -126,7 +126,7 @@ static inline u64 random_u64_prime(u64 *seed) {
     return x;
 }
 
-/* 自顶去零（乘积的顶 limb 可能为零，is_prime_n_/lucas 契约要求非零） */
+/* 自顶去零（乘积的顶 limb 可能为零，prob_prime_n_/lucas 契约要求非零） */
 static inline mp_size_t limbs_norm(const mp_limb_t* p, mp_size_t n) {
     while (n > 1 && p[n - 1] == 0) n--;
     return n;

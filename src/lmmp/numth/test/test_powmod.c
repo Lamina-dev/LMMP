@@ -26,7 +26,7 @@
       powmod_/powmod_1_/powmod_2_/powmod_odd_ 四入口一致、偶模数
       CRT 代数重建、(-1)^e 与 b=0/e=1 写死角点
    2. powlo 与 powmod_(B^n) 双算法互比（值恒相等）
-   3. REDC / mont_sp_redc：值域界 + r*B^n ≡ t (mod m) 同余重建
+   3. REDC：值域界 + r*B^n ≡ t (mod m) 同余重建
 */
 
 #include "lmmp/lmmpn.h"
@@ -58,9 +58,6 @@ static u64 powmod_ref_u64(u64 b, const u64* ep, mp_size_t en, u64 m) {
     return r;
 }
 
-// 顶部 limb 有效位数
-static int top_bits(u64 x) { return 64 - __builtin_clzll(x); }
-
 // 奇模数构造：m 随机奇归一化；b 归约到 < m（div_ 一步）
 static void make_odd_mod(mp_ptr m, mp_ptr b, mp_size_t n, u64 *seed) {
     random_limbs(m, n, seed);
@@ -79,18 +76,6 @@ static void mulmod_limbs(mp_ptr r, const mp_limb_t* a, const mp_limb_t* b, const
                   mp_ptr t, mp_ptr q) {
     lmmp_mul_(t, a, n, b, n);
     lmmp_div_(q, r, t, 2 * n, m, n);
-}
-
-// m = k*2^e + form（k <= 2^64，e >= 64）装配到 dst（容量 e/64+3），返回规范化长度
-static mp_size_t sp_shape_limbs(mp_ptr dst, u64 k, int e, int form) {
-    size_t cap = (size_t)e / 64 + 3;
-    lmmp_zero(dst, cap);
-    int s = e % 64;
-    dst[e / 64] = s ? (k << s) : k;
-    if (s) dst[e / 64 + 1] = k >> (64 - s);
-    if (form > 0) dst[0] += 1;
-    else lmmp_dec(dst);
-    return norm_len(dst, (mp_size_t)cap);
 }
 
 TEST_CASE("numth/powmod", redc_value) {
@@ -461,89 +446,10 @@ TEST_CASE("numth/powmod", powmod_even_two_adic) {
     }
 }
 
-/*
-    稀疏模数蒙域旁路 lmmp_mont_sp_redc_ 直测（含探测）：
-    - ±1 两形 × 簇偏移跨 limb 边界 × 尺寸跨 REDC 阈值；
-    - 值域 r < m 与同余 r·B^n ≡ t (mod m) 经库除法双侧取余精确比对；
-    - 探测否定侧：稠密、全 B−1、3 limb 簇均返回 0。
-*/
-TEST_CASE("numth/powmod", mont_sp_redc_value) {
-    u64 seed = 0x5ec0fefe1e55aa21ull;
-    struct modulus_case { u64 k; int e; int form; } shapes[] = {
-        {1, 64, 1}, {3, 64, 1}, {3, 65, 1}, {0xffffffffull, 127, 1},
-        {0xdeadbeefcafebull, 127, 1}, {0x123456789abcull, 129, 1},
-        {3, 300, 1}, {1, 1024, 1}, {3, 19969, 1},
-        {1, 127, -1}, {3, 64, -1}, {0xdeadbeefcafebull, 127, -1},
-        {0x123456789abcull, 191, -1}, {3, 300, -1}, {1, 19937, -1},
-    };
-    for (size_t sh_index = 0; sh_index < ARRAY_SIZE(shapes); ++sh_index) {
-        const struct modulus_case sh = shapes[sh_index];
-        size_t cap = (size_t)sh.e / 64 + 3;
-        mp_ptr m = alloc_limbs(cap), r = alloc_limbs(cap), t = alloc_limbs(2 * cap);
-        mp_size_t n = sp_shape_limbs(m, sh.k, sh.e, sh.form);
-
-        lmmp_mont_sp_t mc;
-        int form = lmmp_mont_sp_init_(&mc, m, n);
-        TEST_CHECK_MSG(form == sh.form, "sp probe form");
-
-        int samples = n > 100 ? 2 : 4;
-        for (int it = 0; it < samples; ++it) {
-            random_limbs(t, 2 * (size_t)n, &seed);
-            /* 顶半压制到 < m：顶 limb 掩码到 m 位长内，仍越则整体减 m */
-            u64 tb = (u64)top_bits(m[n - 1]);
-            t[2 * (size_t)n - 1] &= (tb == 64) ? ~(u64)0 : (((u64)1 << tb) - 1);
-            if (lmmp_cmp_(t + n, m, n) >= 0) (void)lmmp_sub_n_(t + n, t + n, m, n);
-
-            lmmp_mont_sp_redc_(r, t, &mc);
-            TEST_CHECK_MSG(lmmp_cmp_(r, m, n) < 0, "sp redc < m");
-            // r*B^n ≡ t (mod m)：经库除法双侧取余精确比对（t < m*B^n 已构造）
-            {
-                mp_ptr P = alloc_limbs(2 * n), q = alloc_limbs(n + 2), rm = alloc_limbs(n),
-                       rt = alloc_limbs(n);
-                lmmp_zero(P, 2 * n);
-                memcpy(P + n, r, (size_t)n * 8);  // P = r*B^n
-                lmmp_div_(q, rm, P, 2 * n, m, n);
-                lmmp_div_(q, rt, t, 2 * n, m, n);
-                TEST_CHECK_MSG(mpn_eq(rm, n, rt, n), "sp redc congruence");
-                lmmp_free(P); lmmp_free(q); lmmp_free(rm); lmmp_free(rt);
-            }
-        }
-        lmmp_free(m); lmmp_free(r); lmmp_free(t);
-    }
-
-    /* 探测否定侧 */
-    lmmp_mont_sp_t mc;
-    {
-        mp_ptr m = alloc_limbs(4);
-        mp_size_t n = sp_shape_limbs(m, 3, 100, 1);
-        m[0] += 2; /* 稠密：m[0] = 3，中间零带被 +2 破坏以外形也不再 ±1 */
-        TEST_CHECK_MSG(lmmp_mont_sp_init_(&mc, m, n) == 0, "sp probe dense");
-        lmmp_free(m);
-    }
-    {
-        mp_ptr m = alloc_limbs(2); /* B^2−1 全 B−1（= B^n−1 整密，无簇） */
-        m[0] = ~(u64)0;
-        m[1] = ~(u64)0;
-        TEST_CHECK_MSG(lmmp_mont_sp_init_(&mc, m, 2) == 0, "sp probe all-ones");
-        lmmp_free(m);
-    }
-    {
-        mp_ptr m = alloc_limbs(5); /* 3 limb 簇：m = 1 + K·B^2，K 三 limb */
-        lmmp_zero(m, 5);
-        m[0] = 1;
-        m[2] = 0x13579bdf2468ace0ull;
-        m[3] = ~(u64)0;
-        m[4] = 1;
-        TEST_CHECK_MSG(lmmp_mont_sp_init_(&mc, m, 5) == 0, "sp probe 3-limb cluster");
-        lmmp_free(m);
-    }
-}
-
 void test_powmod(void) {
     TEST_RUN("numth/powmod", redc_value);
     TEST_RUN("numth/powmod", powmod_odd_and_dispatch);
     TEST_RUN("numth/powmod", powmod_exponent_and_product_laws);
     TEST_RUN("numth/powmod", powlo_family);
     TEST_RUN("numth/powmod", powmod_even_two_adic);
-    TEST_RUN("numth/powmod", mont_sp_redc_value);
 }

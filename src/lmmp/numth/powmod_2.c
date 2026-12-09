@@ -20,12 +20,118 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/tmp_alloc.h"
 #include "impl/longlong.h"
-#include "numth/powmod.h"
-#include "numth/redc.h"
+#include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "numth/powmod.h"
+#include "numth/redc.h"
+
+
+/* 滑窗模幂的平方依赖上一轮结果。仅在这条单链上融合平方与约减。 */
+static inline u128 pow2_sqr(u128 a, u128 n, u128 ninv) {
+#if defined(LMMP_ASM_X64)
+    mp_limb_t d = _u128low(a), b = _u128high(a), l, m, x, y, h, k;
+    __asm__(
+        /* 平方积从低到高为 l、m、h、k。两条进位链各加一次交叉积。 */
+        "mulxq  %[d], %[l], %[m]                   \n\t"
+        "mulxq  %[b], %[x], %[y]                   \n\t"
+        "movq   %[b], %[d]                         \n\t"
+        "mulxq  %[b], %[h], %[k]                   \n\t"
+        "xorl   %k[b], %k[b]                       \n\t"
+        "adcxq  %[x], %[m]                         \n\t"
+        "adoxq  %[x], %[m]                         \n\t"
+        "adcxq  %[y], %[h]                         \n\t"
+        "adoxq  %[y], %[h]                         \n\t"
+        "adcxq  %[b], %[k]                         \n\t"
+        "adoxq  %[b], %[k]                         \n\t"
+        /* q = (m:l) * ninv mod B^2，q0 存入 d，q1 存入 l。 */
+        "movq   %[l], %[d]                         \n\t"
+        "imulq  %[i1], %[l]                        \n\t"
+        "mulxq  %[i0], %[d], %[b]                  \n\t"
+        "movq   %[m], %[x]                         \n\t"
+        "imulq  %[i0], %[x]                        \n\t"
+        "addq   %[b], %[l]                         \n\t"
+        "addq   %[x], %[l]                         \n\t"
+        /* 从 m 依次减去两个交叉积的低半，用借位恢复进位，省去 q0*n0。 */
+        "mulxq  %[n1], %[x], %[y]                  \n\t"
+        /* q = (m:l) * ninv mod B^2，q0 存入 d，q1 存入 l。 */
+        "movq   %[l], %[d]                         \n\t"
+        "mulxq  %[n0], %[l], %[b]                  \n\t"
+        "subq   %[x], %[m]                         \n\t"
+        "mulxq  %[n1], %[x], %[d]                  \n\t"
+        "adcq   %[y], %[x]                         \n\t"
+        "adcq   $0, %[d]                           \n\t"
+        "subq   %[l], %[m]                         \n\t"
+        "adcq   %[b], %[x]                         \n\t"
+        "adcq   $0, %[d]                           \n\t"
+        /* 从平方积高半减去 (q*n) 的高半 d:x，有借位时加回 n。 */
+        "xorl   %k[l], %k[l]                       \n\t"
+        "xorl   %k[y], %k[y]                       \n\t"
+        "subq   %[x], %[h]                         \n\t"
+        "sbbq   %[d], %[k]                         \n\t"
+        "cmovcq %[n0], %[l]                        \n\t"
+        "cmovcq %[n1], %[y]                        \n\t"
+        "addq   %[l], %[h]                         \n\t"
+        "adcq   %[y], %[k]                         \n\t"
+        : [d] "+&d"(d), [b] "+&r"(b), [l] "=&r"(l), [m] "=&r"(m), [x] "=&r"(x), [y] "=&r"(y),
+          [h] "=&r"(h), [k] "=&r"(k)
+        : [n0] "r"(_u128low(n)), [n1] "r"(_u128high(n)),
+          [i0] "r"(_u128low(ninv)), [i1] "r"(_u128high(ninv))
+        : "cc");
+    return ((u128)k << 64) | h;
+#elif defined(LMMP_ASM_ARM64)
+    mp_limb_t l, m, h, k, x, y, q0, q1, mid, hi;
+    __asm__(
+        /* 平方积为 k:h:m:l，交叉积累加两次。 */
+        "mul    %[l], %[a0], %[a0]                 \n\t"
+        "umulh  %[m], %[a0], %[a0]                 \n\t"
+        "mul    %[x], %[a0], %[a1]                 \n\t"
+        "umulh  %[y], %[a0], %[a1]                 \n\t"
+        "mul    %[h], %[a1], %[a1]                 \n\t"
+        "umulh  %[k], %[a1], %[a1]                 \n\t"
+        "adds   %[m], %[m], %[x]                   \n\t"
+        "adcs   %[h], %[h], %[y]                   \n\t"
+        "adc    %[k], %[k], xzr                    \n\t"
+        "adds   %[m], %[m], %[x]                   \n\t"
+        "adcs   %[h], %[h], %[y]                   \n\t"
+        "adc    %[k], %[k], xzr                    \n\t"
+        /* 计算 q = (m:l) * ninv mod B^2。 */
+        "mul    %[q0], %[l], %[i0]                 \n\t"
+        "umulh  %[q1], %[l], %[i0]                 \n\t"
+        "madd   %[q1], %[l], %[i1], %[q1]          \n\t"
+        "madd   %[q1], %[m], %[i0], %[q1]          \n\t"
+        /* 沿用 ARM64 的四乘积约减，两次交叉积的进位分别传入高半。 */
+        "umulh  %[mid], %[q0], %[n0]               \n\t"
+        "mul    %[x], %[q0], %[n1]                 \n\t"
+        "umulh  %[y], %[q0], %[n1]                 \n\t"
+        "mul    %[l], %[q1], %[n1]                 \n\t"
+        "umulh  %[hi], %[q1], %[n1]                \n\t"
+        "adds   %[mid], %[mid], %[x]               \n\t"
+        "adcs   %[l], %[l], %[y]                   \n\t"
+        "adc    %[hi], %[hi], xzr                  \n\t"
+        "mul    %[x], %[q1], %[n0]                 \n\t"
+        "umulh  %[y], %[q1], %[n0]                 \n\t"
+        "cmn    %[mid], %[x]                       \n\t"
+        "adcs   %[l], %[l], %[y]                   \n\t"
+        "adc    %[hi], %[hi], xzr                  \n\t"
+        /* 高半相减，有借位时加回模数。 */
+        "subs   %[h], %[h], %[l]                   \n\t"
+        "sbcs   %[k], %[k], %[hi]                  \n\t"
+        "csel   %[x], xzr, %[n0], cs               \n\t"
+        "csel   %[y], xzr, %[n1], cs               \n\t"
+        "adds   %[h], %[h], %[x]                   \n\t"
+        "adc    %[k], %[k], %[y]                   \n\t"
+        : [l] "=&r"(l), [m] "=&r"(m), [h] "=&r"(h), [k] "=&r"(k), [x] "=&r"(x),
+          [y] "=&r"(y), [q0] "=&r"(q0), [q1] "=&r"(q1), [mid] "=&r"(mid), [hi] "=&r"(hi)
+        : [a0] "r"(_u128low(a)), [a1] "r"(_u128high(a)), [n0] "r"(_u128low(n)), [n1] "r"(_u128high(n)),
+          [i0] "r"(_u128low(ninv)), [i1] "r"(_u128high(ninv))
+        : "cc");
+    return ((u128)k << 64) | h;
+#else
+    return mont2_sqr(a, n, ninv);
+#endif
+}
 
 #define getbit(p, bi) ((p[(bi - 1) / LIMB_BITS] >> (bi - 1) % LIMB_BITS) & 1)
 
@@ -86,8 +192,8 @@ void lmmp_powmod_2_(
     u128 u;
     {
         mp_limb_t num[4] = {0, 0, bp[0], bp[1]};
-        mp_limb_t r[2];
-        lmmp_div_(NULL, r, num, 4, mod, 2);
+        mp_limb_t r[2] = {mod[0], mod[1]};
+        lmmp_mod_2_(num, 4, r);
         u = _u128load(r);
     }
 
@@ -99,7 +205,7 @@ void lmmp_powmod_2_(
 
     pp[0] = u;
     if (windowsize > 1) {
-        u128 b2 = mont2_sqr(u, n, ninv);
+        u128 b2 = pow2_sqr(u, n, ninv);
         for (mp_size_t i = 1; i < ((mp_size_t)1 << (windowsize - 1)); i++)
             pp[i] = mont2_mul(pp[i - 1], b2, n, ninv);
 
@@ -116,7 +222,7 @@ void lmmp_powmod_2_(
 
     while (ebi != 0) {
         while (getbit(ep, ebi) == 0) {
-            u = mont2_sqr(u, n, ninv);
+            u = pow2_sqr(u, n, ninv);
             if (--ebi == 0)
                 goto done;
         }
@@ -132,13 +238,13 @@ void lmmp_powmod_2_(
         ebi -= this_windowsize;
 
         while (this_windowsize > 1) {
-            u = mont2_sqr(u, n, ninv);
-            u = mont2_sqr(u, n, ninv);
+            u = pow2_sqr(u, n, ninv);
+            u = pow2_sqr(u, n, ninv);
             this_windowsize -= 2;
         }
 
         if (this_windowsize != 0)
-            u = mont2_sqr(u, n, ninv);
+            u = pow2_sqr(u, n, ninv);
         u = mont2_mul(u, pp[expbits >> 1], n, ninv);
     }
 

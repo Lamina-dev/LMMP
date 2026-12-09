@@ -29,6 +29,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
+#include "numth/redc.h"
 
 
 #define MAX_T ((ulong)0xffffffffffff)
@@ -147,7 +148,10 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
 
     /* 用满块前缀：块含 <=N 素数 ⟺ p0 < cnt（p0 升序，首块越界即停） */
     ushort un = 0;
+    /* FIXME: 未来若拓展至更宽素数试除，使用二分搜索可能更好 */
     while (un < bn && blks[un].p0 < cnt) ++un;
+    const ushort gm_cnt = un ? (ushort)(blks[un - 1].p0 + blks[un - 1].pn) : cnt;
+    const trialdiv_gm64* gm = lmmp_trialdiv_gm64_get_(gm_cnt);
 
     trialdiv_fn fn;
     if (nn < TRIALDIV_PREINV_THRESHOLD)
@@ -161,8 +165,151 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
         const trialdiv_blk* b = &blks[i];
         mp_limb_t r = fn(np, nn, b);
         if (r == 0) return true;
+        ulong hit = 0;
         for (ushort j = b->p0, e = (ushort)(b->p0 + b->pn); j < e; ++j)
-            if (r % prime_short_table[j] == 0) return true;
+            hit |= (ulong)(r * gm[j].inv <= gm[j].bound);
+        if (hit) return true;
+    }
+    return false;
+}
+
+bool lmmp_trialdiv_2_range_(mp_limb_t lo, mp_limb_t hi, ushort start_pi, ushort N) {
+    lmmp_param_assert(hi > 0);
+    lmmp_param_assert(start_pi >= 1);
+
+    ushort cnt = lmmp_prime_cnt16_(N);
+    if (cnt <= 1 || start_pi >= cnt) return false;
+
+    if (lmmp_load_acquire(&G.ready_cnt) < cnt) {
+        lmmp_mutex_lock(&trialdiv_lock);
+        if (lmmp_load_acquire(&G.ready_cnt) < cnt)
+            trialdiv_extend_(cnt);
+        lmmp_mutex_unlock(&trialdiv_lock);
+    }
+    const trialdiv_blk* blks = G.storage.data;
+    const ushort bn = lmmp_load_acquire(&G.bn);
+
+    ushort un = 0;
+    /* FIXME: GM表为每个素数一组，相比于trialdiv_blk组数更多，遍历次数更多，使用二分搜索可能更好 */
+    while (un < bn && blks[un].p0 < cnt) ++un;
+    const ushort gm_cnt = un ? (ushort)(blks[un - 1].p0 + blks[un - 1].pn) : cnt;
+    const trialdiv_gm64* gm = lmmp_trialdiv_gm64_get_(gm_cnt);
+
+    for (ushort i = 0; i < un; ++i) {
+        const trialdiv_blk* b = &blks[i];
+        ushort e = (ushort)(b->p0 + b->pn);
+        if (e <= start_pi) continue;
+        ushort j = b->p0 >= start_pi ? b->p0 : start_pi;
+        /* 两次单 limb 蒙域约减算出 r ≡ n * B^(-2) (mod t)，与 t 互素故 p|r ⟺ p|n */
+        ulong r0 = mont1_redc((u128)lo, b->t, b->dinv);
+        ulong r = mont1_redc((u128)hi + r0, b->t, b->dinv);
+        ulong hit = 0;
+        for (; j < e; ++j)
+            hit |= (ulong)(r * gm[j].inv <= gm[j].bound);
+        if (hit) return true;
+    }
+    return false;
+}
+
+static inline ulong trialdiv_k2n_finish_(
+    ulong r, const trialdiv_blk* b, ulong k0, ulong k1, int sign
+) {
+    const ulong t = b->t, dinv = b->dinv;
+    ulong rem = mont1_redc((u128)r * k0, t, dinv);
+    if (k1) {
+        ulong r_next = mont1_mul(r, b->r2, t, dinv);
+        ulong rem1 = mont1_redc((u128)r_next * k1, t, dinv);
+        ulong diff = t - rem1;
+        rem = (rem >= diff) ? (rem - diff) : (rem + rem1);
+    }
+    if (sign > 0) return (rem + 1 == t) ? 0 : (rem + 1);
+    return (rem == 0) ? (t - 1) : (rem - 1);
+}
+
+static inline ulong trialdiv_k2n_blk_rem_(
+    const trialdiv_blk* b, mp_bitcnt_t w, int wbits, ulong k0, ulong k1, int sign
+) {
+    const ulong t = b->t, dinv = b->dinv;
+    ulong r;
+    if (w == 0) {
+        r = b->base;
+    } else {
+        r = b->r2; /* w 最高位为 1 -> 蒙域下的 B^1 */
+        for (int bit = wbits - 2; bit >= 0; bit--) {
+            r = mont1_mul(r, r, t, dinv);
+            if ((w >> bit) & 1) r = mont1_mul(r, b->r2, t, dinv);
+        }
+    }
+    return trialdiv_k2n_finish_(r, b, k0, k1, sign);
+}
+
+static inline bool trialdiv_blk_hit_(ulong rem, const trialdiv_blk* b, const trialdiv_gm64* gm) {
+    if (rem == 0) return true;
+    ulong hit = 0;
+    for (ushort j = b->p0, e = (ushort)(b->p0 + b->pn); j < e; ++j)
+        hit |= (ulong)(rem * gm[j].inv <= gm[j].bound);
+    return hit != 0;
+}
+
+bool lmmp_trialdiv_k2n_pm1_(ulong k, mp_bitcnt_t n, int sign, ushort N) {
+    lmmp_param_assert(k > 0 && n > 0 && (sign == 1 || sign == -1));
+
+    ushort cnt = lmmp_prime_cnt16_(N);
+    if (cnt <= 1) return false;
+
+    if (n >= 4) {
+        static const uchar pow2_mod5[4] = {1, 2, 4, 3};
+        uint r3 = (uint)(((k % 3) * ((n & 1) ? 2u : 1u) + (sign > 0 ? 1u : 2u)) % 3);
+        if (r3 == 0) return true;
+        uint r5 = (uint)(((k % 5) * pow2_mod5[n & 3] + (sign > 0 ? 1u : 4u)) % 5);
+        if (r5 == 0) return true;
+    }
+
+    if (lmmp_load_acquire(&G.ready_cnt) < cnt) {
+        lmmp_mutex_lock(&trialdiv_lock);
+        if (lmmp_load_acquire(&G.ready_cnt) < cnt)
+            trialdiv_extend_(cnt);
+        lmmp_mutex_unlock(&trialdiv_lock);
+    }
+    const trialdiv_blk* blks = G.storage.data;
+    const ushort bn = lmmp_load_acquire(&G.bn);
+
+    ushort un = 0;
+    while (un < bn && blks[un].p0 < cnt) ++un;
+    const ushort gm_cnt = un ? (ushort)(blks[un - 1].p0 + blks[un - 1].pn) : cnt;
+    const trialdiv_gm64* gm = lmmp_trialdiv_gm64_get_(gm_cnt);
+
+    mp_bitcnt_t w = n >> 6;
+    mp_bitcnt_t s = n & 63;
+    ulong k0 = k << s;
+    ulong k1 = s ? (k >> (64 - s)) : 0;
+    int wbits = w ? (int)lmmp_limb_bits_(w) : 0;
+
+    ushort i = 0;
+    if (w >= 20) {
+        for (; i + 1 < un; i += 2) {
+            const trialdiv_blk* b0 = &blks[i];
+            const trialdiv_blk* b1 = &blks[i + 1];
+            const ulong t0 = b0->t, dinv0 = b0->dinv;
+            const ulong t1 = b1->t, dinv1 = b1->dinv;
+            ulong r0 = b0->r2;
+            ulong r1 = b1->r2;
+            for (int bit = wbits - 2; bit >= 0; bit--) {
+                r0 = mont1_mul(r0, r0, t0, dinv0);
+                r1 = mont1_mul(r1, r1, t1, dinv1);
+                if ((w >> bit) & 1) {
+                    r0 = mont1_mul(r0, b0->r2, t0, dinv0);
+                    r1 = mont1_mul(r1, b1->r2, t1, dinv1);
+                }
+            }
+            ulong rem0 = trialdiv_k2n_finish_(r0, b0, k0, k1, sign);
+            ulong rem1 = trialdiv_k2n_finish_(r1, b1, k0, k1, sign);
+            if (trialdiv_blk_hit_(rem0, b0, gm) || trialdiv_blk_hit_(rem1, b1, gm)) return true;
+        }
+    }
+    for (; i < un; ++i) {
+        ulong rem = trialdiv_k2n_blk_rem_(&blks[i], w, wbits, k0, k1, sign);
+        if (trialdiv_blk_hit_(rem, &blks[i], gm)) return true;
     }
     return false;
 }

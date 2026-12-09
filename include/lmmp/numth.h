@@ -654,31 +654,66 @@ LMMP_API bool lmmp_is_prime_ulong_(ulong n);
 LMMP_API bool lmmp_is_prime_ulong_notrial_(ulong n);
 
 /**
- * @brief 判断 128 位素数
+ * @brief 判断 128 位素数（强 BPSW 概率测试）
  * @param lo 待判断数的低 64 位
  * @param hi 待判断数的高 64 位
  * @warning hi>0
- * @note 在 lmmp_is_prime_2_notrial_ 前进行小素数试除。适合随机输入或一般情况。
- * @return 0 = 合数；1 = 素数（确定性判据）；2 = 极可能是素数（强 BPSW 型非确定性判据）
+ * @note 在 lmmp_prob_prime_2_notrial_ 前进行 2..137 试除。适合随机输入或一般情况。
+ * @return 0 = 合数；1 = 素数（确定性判据，本契约域不可达）；2 = 极可能是素数（强 BPSW 型非确定性判据）
  */
-LMMP_API int lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi);
+LMMP_API int lmmp_prob_prime_2_(mp_limb_t lo, mp_limb_t hi);
 
 /**
- * @brief 判断 128 位素数（无试除法）
+ * @brief 判断 128 位素数（强 BPSW 概率测试，无试除法）
  * @param lo 待判断数的低 64 位
  * @param hi 待判断数的高 64 位
  * @warning hi>0, lo%2==1
  * @note 不进行试除法，对于含有明显小因子的输入不会早退。建议输入
  *       不含小因子或强伪素数、半素数等。
- *       B <= n < SWbound = 3317044064679887385961981（约
- *       2^81.5）时为确定性判据（前 13 个素数基底的 Rabin-Miller，
- *       Sorenson-Webster），返回 1；更大时为 BPSW 型判据（基底 2 强伪素数
- *       测试叠加强 Lucas-Selfridge 测试的 V 阶梯实现，Lucas 参数含 A*
+ *       采用基底 2 强伪素数测试（hi < 357913941 时走 1.5-limb 算术，否则走
+ *       全宽蒙域）叠加强 Lucas-Selfridge 测试的 V 阶梯实现，Lucas 参数含 A*
  *       脆弱区绕行（(5|n)=-1 时 Q 取 1/5 的归一化形），另含 BFW vpsp 与
- *       Q-Euler 两项强化检查，素数必然全过），学界无已知反例，返回 2。
- * @return 0 = 合数；1 = 素数（确定性判据）；2 = 极可能是素数（强 BPSW 型非确定性判据）
+ *       Q-Euler 两项强化检查，素数必然全过，学界无已知反例，返回 2。
+ * @return 0 = 合数；1 = 素数（确定性判据，本契约域不可达）；2 = 极可能是素数（强 BPSW 型非确定性判据）
  */
-LMMP_API int lmmp_is_prime_2_notrial_(mp_limb_t lo, mp_limb_t hi);
+LMMP_API int lmmp_prob_prime_2_notrial_(mp_limb_t lo, mp_limb_t hi);
+
+/**
+ * @brief 判断 128 位素数（SW-MR 确定性基底测试，无试除法，覆盖 n < SWbound）
+ * @param lo 待判断数的低 64 位
+ * @param hi 待判断数的高 64 位
+ * @warning hi>0, lo%2==1
+ * @note 无试除法（面向已过概率测试的证明场景）。
+ *       内部走 1.5-limb sloppy 算术的三链交错幂循环：
+ *       n < psi_12 时用 12 个素数基底，psi_12 <= n < SWbound 时用 13 个素数基底；
+ *       n >= SWbound（psi_13 = 3317044064679887385961981，约 2^81.5）时返回 -1。
+ * @return 0 = 合数；1 = 素数（无条件确定性）；-1 = 超出 SWbound 范围
+ */
+LMMP_API int lmmp_is_prime_2_sw_(mp_limb_t lo, mp_limb_t hi);
+
+/**
+ * @brief 判断 128 位素数（LPW 伪平方无条件确定性测试，覆盖约 94.76 bit 以内）
+ * @param lo 待判断数的低 64 位
+ * @param hi 待判断数的高 64 位
+ * @warning hi>0, lo%2==1
+ * @note 依据 Lukes-Patterson-Williams (1996) Theorem 2.7，先经试除排除一切小于
+ *       7927 的素因子，再查 74 项伪平方表 L_2..L_373 并执行强 MR 基底检验；
+ *       无条件覆盖至 n <= 7927 * (L_373 - 1)（约 2^94.76），超出返回 -1。
+ * @return 0 = 合数；1 = 素数（无条件确定性）；-1 = 超出伪平方表覆盖范围
+ */
+LMMP_API int lmmp_is_prime_2_psquare_(mp_limb_t lo, mp_limb_t hi);
+
+/**
+ * @brief 判断 128 位素数（GRH 确定性 MR 测试，无试除法，覆盖 [SWbound, 2^128)）
+ * @param lo 待判断数的低 64 位
+ * @param hi 待判断数的高 64 位
+ * @warning hi>0, lo%2==1
+ * @note 无试除法（面向已过概率测试的证明场景）。
+ *       依据广义黎曼猜想下的分段显式素数基底上界（82..112 bit 取系数 0.190，
+ *       113..128 bit 取系数 0.195，最多 242 个素数基底）；若 n < SWbound 返回 -1。
+ * @return 0 = 合数；1 = 素数（GRH 条件下确定性）；-1 = 小于 SWbound 范围
+ */
+LMMP_API int lmmp_is_prime_2_grhmr_(mp_limb_t lo, mp_limb_t hi);
 
 /**
  * @brief 强 Lucas-Selfridge 测试（大于 128 位）
@@ -694,22 +729,22 @@ LMMP_API int lmmp_is_prime_2_notrial_(mp_limb_t lo, mp_limb_t hi);
  *       单轮成本约为单轮 MR 的 1.6~2 倍
  * @return 1 = 通过强 Lucas 测试；0 = 合数
  */
-LMMP_API int lmmp_is_strong_lucas_(mp_srcptr np, mp_size_t nn);
+LMMP_API int lmmp_strong_lucas_test_(mp_srcptr np, mp_size_t nn);
 
 /**
  * @brief 大整数素性检验（强度分档，大于 128 位）
  * @param np 待测数指针（nn 个limb）
  * @param nn 待测数的 limb 长度
- * @param strength 检测强度 [0,7]，语义同 lmmp_is_prime_n_notrial_，强度越高理论误判率越低。
+ * @param strength 检测强度 [0,7]，语义同 lmmp_prob_prime_n_notrial_，强度越高理论误判率越低。
  *                 强度>=4时，已是接受集为标准 BPSW 素性（学界目前无已知反例）接受集的子集。
  * @warning np!=NULL, nn>2, np[nn-1]>0, 0<=strength<=7
- * @note 在 lmmp_is_prime_n_notrial_ 前进行小素数试除，适合随机输入或者一般情况。
+ * @note 在 lmmp_prob_prime_n_notrial_ 前进行小素数试除，适合随机输入或者一般情况。
  *       建议使用强度 5 档，能够很好的平衡伪素数和素数的平均耗时。素性强度可以参照
- *       lmmp_is_prime_n_notrial_中的说明。
+ *       lmmp_prob_prime_n_notrial_中的说明。
  * @return 0 = 合数；1 = 素数（确定性判据，本契约域不可达）；
  *         2 = 极大概率为素数
  */
-LMMP_API int lmmp_is_prime_n_(mp_srcptr np, mp_size_t nn, int strength);
+LMMP_API int lmmp_prob_prime_n_(mp_srcptr np, mp_size_t nn, int strength);
 
 /**
  * @brief 大整数素性检验（无试除法，强度分档，大于 128 位）
@@ -743,17 +778,27 @@ LMMP_API int lmmp_is_prime_n_(mp_srcptr np, mp_size_t nn, int strength);
  *            MR 测试。此测试主要用于搭配全基底空间快速过滤，不承诺对抗性输入下的强度保证。
  * @return 0 = 合数；1 = 素数（确定性判据，本契约域不可达）；2 = 极大概率为素数
  */
-LMMP_API int lmmp_is_prime_n_notrial_(mp_srcptr np, mp_size_t nn, int strength);
+LMMP_API int lmmp_prob_prime_n_notrial_(mp_srcptr np, mp_size_t nn, int strength);
 
 /**
- * @brief Proth 数 k*2^n+1 的素性判定（普罗斯定理）
- * @param k 系数（k < 2^32）
- * @param n 指数（2 的幂次）
- * @warning k>0 且为奇数, n>0
- * @return 0 = 合数；1 = 素数（确定性判据，本契约域可达）；
- *         2 = 极大概率为素数（BPSW 型素数；回退路径，极少触发）
+ * @brief Proth 数 k*2^n+1 的确定性素性判定（普罗斯定理）
+ * @param k 系数
+ * @param n 指数（2 的幂次，bit 数）
+ * @warning k>0, k%2==1, n>0
+ * @return 0 = 合数；1 = 素数（确定性判据）；-1 = （极低概率）未搜到有效见证，无法判定
+ * @note 本函数远快于概率性或通用确定性测试，且函数内部存在试除法，此形状建议直接调用本函数即可
  */
-LMMP_API int lmmp_is_prothprime_(uint k, mp_size_t n);
+LMMP_API int lmmp_is_proth_prime_(uint k, mp_bitcnt_t n);
+
+/**
+ * @brief Riesel 数 k*2^n-1 的确定性素性判定（Atnashev 2023 Lucas V 判据）
+ * @param k 系数
+ * @param n 指数（2 的幂次，bit 数）
+ * @warning k>0, k%2==1, n>0
+ * @return 0 = 合数；1 = 素数（确定性判据）；-1 = （极低概率）未搜到有效见证，无法判定
+ * @note 本函数远快于概率性或通用确定性测试，且函数内部存在试除法，此形状建议直接调用本函数即可
+ */
+LMMP_API int lmmp_is_riesel_prime_(uint k, mp_bitcnt_t n);
 
 /**
  * @brief 计算幂次方需要的limb缓冲区长度 [base,n] ^ exp

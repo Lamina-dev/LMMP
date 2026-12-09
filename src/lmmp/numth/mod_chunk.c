@@ -49,7 +49,7 @@ mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
         if (ee & 1) wm = mont1_mul(wm, bw, d, dinv);
         bw = mont1_mul(bw, bw, d, dinv);
     }
-    ulong bt = r2; /* mont(B^t)：t=0 时终段有 if(t) 守卫 */
+    ulong bt = r2;
     for (mp_size_t k = 1; k < t; ++k) bt = mont1_mul(bt, r2, d, dinv);
 
     const mp_limb_t *p0 = numa + t,         *p1 = numa + t + L, *p2 = numa + t + 2 * L,
@@ -86,8 +86,8 @@ mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
         wm = mont1_mul(wm, wT, d, dinv);
     }
     acc = add_mod(acc, mont1_mul(cj[3], wm, d, dinv), d);
-    acc = add_mod(acc, cb, d); /* 最低 t 个 limb 那一项，权重 B^t*w^0 */
-    if (t) acc = mont1_mul(acc, bt, d, dinv); /* ×B^t：N ≡ -B^t*acc */
+    acc = add_mod(acc, cb, d);
+    if (t) acc = mont1_mul(acc, bt, d, dinv);
     return acc ? d - acc : 0;
 }
 
@@ -105,7 +105,7 @@ mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
         if (ee & 1) wm = mont1_mul(wm, bw, d, dinv);
         bw = mont1_mul(bw, bw, d, dinv);
     }
-    ulong bt = r2; /* mont(B^t)：t=0 时终段有 if(t) 守卫 */
+    ulong bt = r2;
     for (mp_size_t k = 1; k < t; ++k) bt = mont1_mul(bt, r2, d, dinv);
 
     const mp_limb_t *p0 = numa + t,         *p1 = numa + t + L,     *p2 = numa + t + 2 * L,
@@ -159,7 +159,7 @@ mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
         wm = mont1_mul(wm, wT, d, dinv);
     }
     acc = add_mod(acc, mont1_mul(cj[7], wm, d, dinv), d);
-    acc = add_mod(acc, cb, d); /* 最低 t 个 limb 那一项，权重 B^t*w^0 */
-    if (t) acc = mont1_mul(acc, bt, d, dinv); /* ×B^t：N ≡ -B^t*acc */
+    acc = add_mod(acc, cb, d);
+    if (t) acc = mont1_mul(acc, bt, d, dinv);
     return acc ? d - acc : 0;
 }

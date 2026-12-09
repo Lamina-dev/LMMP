@@ -26,6 +26,7 @@
 #include "lmmp/numth.h"
 #include "lmmp/lmmpn.h"
 
+
 /**
  * @brief 试除法：判定 [np,nn] 是否存在小奇素数因子
  * @param np 被除数（长度为 nn 个limb）
@@ -34,13 +35,63 @@
  * @warning np!=NULL, nn>0
  * @note 试除素数自 3 起（因子 2 由调用方自理）；N 仅为上界提示——实际试除
  *       范围为所有含 <=N 素数的块之并（块粒度向上取整，可能试除 N 之后的
- *       素数），需要精确 N 边界者勿用
+ *       素数）
  * @return 存在能整除 [np,nn] 的试除素数则返回true，否则返回false
  */
 bool lmmp_trialdiv_(mp_srcptr np, mp_size_t nn, ushort N);
 
-/* 全局试除块表释放（lmmp_global_entries 钩子；表本身首次试除时才构建） */
+/**
+ * @brief 双 limb 试除法：判定 [lo|hi] 是否存在 prime_short_table[start_pi ..] 中 <= N 档位的奇素数因子
+ * @param lo 被除数低 64 位
+ * @param hi 被除数高 64 位
+ * @param start_pi 起始素数下标（>=1，跳过已试除的素数前缀，素数2即下标0）
+ * @param N 试除上界提示
+ * @warning hi>0, start_pi>=1
+ * @note 复用全局试除块表，按块用 mont1_redc 两次约减至 64 位后做无分支 GM 判定；
+ *       同 lmmp_trialdiv_，实际覆盖范围为所有含 <=N 素数的完整块之并；
+ *       要求 start_pi 对应的素数不超过 N，若 start_pi >= lmmp_prime_cnt16_(N)
+ *       （待测区间为空），则直接返回 false
+ * @return 存在整除素数则返回 true，否则返回 false
+ */
+bool lmmp_trialdiv_2_range_(mp_limb_t lo, mp_limb_t hi, ushort start_pi, ushort N);
+
+/**
+ * @brief Proth/Riesel 专用试除法：利用 B^w mod t 判定 k*2^n + sign 是否存在 <= N 档位的奇素数因子
+ * @param k 奇数系数（> 0，通常 < 2^32）
+ * @param n 指数（2 的幂次，> 0）
+ * @param sign 符号（+1 表 k*2^n+1，-1 表 k*2^n-1）
+ * @param N 试除上界提示
+ * @warning k>0, n>0, sign==1 || sign==-1
+ * @note 不必先装配 [np, nn] 数组；复用全局试除块表与 GM64 表，块内按 B^w mod t 算余
+ * @return 存在整除素数则返回 true，否则返回 false
+ */
+bool lmmp_trialdiv_k2n_pm1_(ulong k, mp_bitcnt_t n, int sign, ushort N);
+
+/**
+ * @brief 释放全局试除块表
+ */
 void lmmp_trialdiv_table_free_(void);
+
+/**
+ * @brief 64 位 Granlund-Montgomery 试除表项（单素数无分支整除判据）
+ */
+typedef struct trialdiv_gm64 {
+    ulong inv;    // p^(-1) mod 2^64
+    ulong bound;  // floor((2^64 - 1) / p)
+} trialdiv_gm64;
+
+/**
+ * @brief 获取至少覆盖前 cnt 个素数的 64 位 GM 试除表
+ * @param cnt 目标素数计数（含素数 2，下标 [1, cnt) 保证已就绪）
+ * @return 指向共享只读缓冲区的指针（与 prime_short_table 同下标）
+ * @note 若表未覆盖至当前输入，则会自动扩容。
+ */
+const trialdiv_gm64* lmmp_trialdiv_gm64_get_(ushort cnt);
+
+/**
+ * @brief 释放全局 64 位 GM 试除表
+ */
+void lmmp_trialdiv_gm64_free_(void);
 
 /**
  * @brief 4 条链并行的取模：r = [numa,na] mod d。[numa,na] 去掉最低 na mod 4 个 limb 后

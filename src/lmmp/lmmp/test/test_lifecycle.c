@@ -112,7 +112,7 @@ TEST_CASE("global/lifecycle", user_allocation_ownership) {
     TEST_CHECK(live[0] == 87 && live[1] == 23);
 
     lmmp_strong_rng_t* rng = lmmp_strong_rng_init_(2, 43);
-    lmmp_strong_rng_extern_(rng, 3);
+    lmmp_strong_rng_extend_(rng, 3);
     lmmp_hgcd_matrix_t matrix;
     lmmp_hgcd_matrix_init_(&matrix, 16);
     lmmp_hgcd_matrix_free_(&matrix);

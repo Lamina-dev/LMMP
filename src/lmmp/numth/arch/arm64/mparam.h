@@ -28,9 +28,9 @@
 // 立方根计算中牛顿路径的分派阈值（double）：无余数且根长 limb 数 ns >= C*exp(na/A0) 时切换
 // 牛顿逆立方根路径，即 na/A0 + ln(C) <= ln(ns)；A0 是整数部 limb 数的增长尺度，
 // na 每增加 A0，分界根长放大 e 倍
-#define CBRT_INVNEWTON_EXP_SCALE 126.0
+#define CBRT_INVNEWTON_EXP_SCALE 108.0
 // 分界线 ns >= C*exp(na/A0) 中的 C（double）：整数部可忽略（na -> 0）时的分界根长（limb）
-#define CBRT_INVNEWTON_MIN_ROOT 2770.0
+#define CBRT_INVNEWTON_MIN_ROOT 1970.0
 // 梅森变换开立方阈值：超过此规模牛顿残差链走梅森乘法（分发入口，dc/fft；
 // cbrt_newton 层内 an*ir^3 残差链的模乘替代完整立方展开；形状守卫与该值
 // 耦合）
@@ -46,14 +46,14 @@
 // 因子累乘中，因子数量低于此阈值则使用朴素连乘
 #define FACTORS_MUL_N_THRESHOLD 30
 // 排列数计算中，nPr直线分割阈值
-#define PERMUTATION_USHORT_K_THRESHOLD 29
-#define PERMUTATION_USHORT_B_THRESHOLD 25941
-#define PERMUTATION_UINT_K_THRESHOLD 77
-#define PERMUTATION_UINT_B_THRESHOLD 280000
+#define PERMUTATION_USHORT_K_THRESHOLD 38
+#define PERMUTATION_USHORT_B_THRESHOLD 16000
+#define PERMUTATION_UINT_K_THRESHOLD 173
+#define PERMUTATION_UINT_B_THRESHOLD 500000
 // 组合数计算中，奇数部分的缓冲区长度小于此阈值时使用朴素算法
 #define BINOMIAL_RN_BASECASE_THRESHOLD 18
 // 组合数计算中，K * nPr_n > 128 * fac_n 时走 div 路径，两种长度均为估算值
-#define BINOMIAL_DIV_K_THRESHOLD 64
+#define BINOMIAL_DIV_K_THRESHOLD 65
 // 元素累乘中，低于此长度的累乘将使用朴素算法
 #define ELEM_MUL_BASECASE_THRESHOLD 32
 // binvert不平衡算法中，使用梅森变换的阈值

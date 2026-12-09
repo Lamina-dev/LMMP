@@ -21,6 +21,7 @@
  */
 
 #include "prime_pool.h"
+#include "impl/trialdiv.h"
 
 /* ---- Proth 形状：N = k*2^t + 1（k<=2^32） ---- */
 
@@ -53,8 +54,9 @@ static ProthPool pool_proth(uint t, int cnt, bool want_prime) {
     for (int i = 0; i < cnt; i++) {
         for (;;) {
             mp_size_t nn = proth_limbs(p.a + p.stride * i, k, t);
-            bool ok = want_prime ? lmmp_is_prothprime_(k, (mp_size_t)t)
-                                 : !small_factor_q(p.a + p.stride * i, nn);
+            bool ok = want_prime ? lmmp_is_proth_prime_(k, (mp_bitcnt_t)t) == 1
+                                 : (!lmmp_trialdiv_k2n_pm1_(k, (mp_bitcnt_t)t, 1, 65535) &&
+                                    !lmmp_trialdiv_(p.a + p.stride * i, nn, 65535));
             if (ok) break;
             k += 2;
         }
@@ -65,23 +67,23 @@ static ProthPool pool_proth(uint t, int cnt, bool want_prime) {
     return p;
 }
 
-static double bench_is_prothprime(uint t, bool prime_pool, const bench_options *o) {
-    if (t < 1) t = 1;  /* is_prothprime_ 契约 n>0 */
+static double bench_is_proth_prime(uint t, bool prime_pool, const bench_options *o) {
+    if (t < 1) t = 1;  /* is_proth_prime_ 契约 n>0 */
     ProthPool p = pool_proth(t, 8, prime_pool);
     size_t idx = 0;
     double us;
-    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_is_prothprime_(p.ks[idx++ % p.cnt], t););
+    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_is_proth_prime_(p.ks[idx++ % p.cnt], t););
     lmmp_free(p.a);
     return us;
 }
 
-static double bench_is_prime_n_proth(uint t, int strength, bool prime_pool, const bench_options *o) {
-    if (t < 1) t = 1;  /* 同 bench_is_prothprime：契约 n>0 */
+static double bench_prob_prime_n_proth(uint t, int strength, bool prime_pool, const bench_options *o) {
+    if (t < 1) t = 1;  /* 同 bench_is_proth_prime：契约 n>0 */
     ProthPool p = pool_proth(t, 8, prime_pool);
     size_t idx = 0;
     double us;
     BENCH_MEASURE(us, o,
-        bench_sink += (mp_limb_t)lmmp_is_prime_n_(p.a + p.stride * (idx % p.cnt),
+        bench_sink += (mp_limb_t)lmmp_prob_prime_n_(p.a + p.stride * (idx % p.cnt),
                                             p.nn[idx % p.cnt], strength);
         idx++;
     );
@@ -90,7 +92,7 @@ static double bench_is_prime_n_proth(uint t, int strength, bool prime_pool, cons
 }
 
 /*
-    Proth 形状：lmmp_is_prothprime_ 单梯子定理判决 vs lmmp_is_prime_n_
+    Proth 形状：lmmp_is_proth_prime_ 单梯子定理判决 vs lmmp_prob_prime_n_
     通用分档（同池对照）。素数池 = 分档全轮完整执行的最坏情形（Proth
     路径的收益所在）；合数池 = 试除幸存者，两路径都支付完整梯子，
     用于确认 Proth 路径在合数侧无回归。素数池构造昂贵，仅取 <=16 limb。
@@ -100,19 +102,19 @@ static void run_proth(void) {
     for (size_t i = 0; i < ARRAY_SIZE(TS); ++i) {
         uint t = TS[i];
         char buf[64];
-        snprintf(buf, sizeof(buf), "is_prothprime prime(t=%u)", t);
-        report(buf, bench_is_prothprime(t, true, &bench_default), 0);
-        snprintf(buf, sizeof(buf), "is_prime_n s4 proth-prime(t=%u)", t);
-        report(buf, bench_is_prime_n_proth(t, 4, true, &bench_default), 0);
+        snprintf(buf, sizeof(buf), "is_proth_prime prime(t=%u)", t);
+        report(buf, bench_is_proth_prime(t, true, &bench_default), 0);
+        snprintf(buf, sizeof(buf), "prob_prime_n s4 proth-prime(t=%u)", t);
+        report(buf, bench_prob_prime_n_proth(t, 4, true, &bench_default), 0);
     }
     const uint TC[] = {2016, 4032};
     for (size_t i = 0; i < ARRAY_SIZE(TC); ++i) {
         uint t = TC[i];
         char buf[64];
-        snprintf(buf, sizeof(buf), "is_prothprime composite(t=%u)", t);
-        report(buf, bench_is_prothprime(t, false, &bench_default), 0);
-        snprintf(buf, sizeof(buf), "is_prime_n s4 proth-composite(t=%u)", t);
-        report(buf, bench_is_prime_n_proth(t, 4, false, &bench_default), 0);
+        snprintf(buf, sizeof(buf), "is_proth_prime composite(t=%u)", t);
+        report(buf, bench_is_proth_prime(t, false, &bench_default), 0);
+        snprintf(buf, sizeof(buf), "prob_prime_n s4 proth-composite(t=%u)", t);
+        report(buf, bench_prob_prime_n_proth(t, 4, false, &bench_default), 0);
     }
 }
 
