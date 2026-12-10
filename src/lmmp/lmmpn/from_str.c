@@ -20,11 +20,12 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/str_conv.h"
 #include "impl/inlines.h"
-#include "mparam.h"
+#include "impl/lmmp_macro.h"
+#include "impl/str_conv.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
 
 LMMP_VECT_CONSERVATIVE
 

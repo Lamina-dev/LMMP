@@ -20,6 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "numth/is_prime.h"
 
 
@@ -1213,3 +1214,6 @@ const ulong lmmp_ip2_trial_primes_[32][4] = {
     { 0x03e88cb3c9484e2b, 0xf82ee6986d6f63aa, 0x7f05dcd30dadec75, 0x01f44659e4a42715 },  // 131
     { 0xe21a291c077975b9, 0x21a291c077975b8f, 0x701de5d6e3f8868a, 0x01de5d6e3f8868a4 },  // 137
 };
+
+LMMP_STATIC_ASSERT(sizeof(dj_base49) / sizeof(uint16_t) == (1u << (32 - 21)), "dj_base49 must match the >>21 index");
+LMMP_STATIC_ASSERT(sizeof(dj_base64) / sizeof(uint16_t) == (1u << (32 - 18)), "dj_base64 must match the >>18 index");

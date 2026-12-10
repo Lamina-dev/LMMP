@@ -21,6 +21,7 @@
  */
 
 #include "impl/prime_table.h"
+#include "impl/lmmp_macro.h"
 
 
 /*
@@ -437,3 +438,8 @@ const ushort prime_short_table[6542] = {
     65029, 65033, 65053, 65063, 65071, 65089, 65099, 65101, 65111, 65119, 65123, 65129, 65141, 65147, 65167, 65171,
     65173, 65179, 65183, 65203, 65213, 65239, 65257, 65267, 65269, 65287, 65293, 65309, 65323, 65327, 65353, 65357,
     65371, 65381, 65393, 65407, 65413, 65419, 65423, 65437, 65447, 65449, 65479, 65497, 65519, 65521};
+
+LMMP_STATIC_ASSERT(sizeof(prime_short_table) / sizeof(ushort) == PRIME_SHORT_TABLE_SIZE,
+                   "prime_short_table length must match PRIME_SHORT_TABLE_SIZE");
+LMMP_STATIC_ASSERT(PRIME_SHORT_TABLE_SIZE <= 0xffff && PRIME_SHORT_TABLE_N <= 0x10000,
+                   "prime table indices/counts are stored in ushort");

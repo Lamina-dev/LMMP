@@ -21,6 +21,8 @@
  */
 
 #include "numth/log2_exp2.h"
+
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 
 /*
@@ -161,6 +163,15 @@ static const uint64_t xp2_T8[8][3] = {
     {0x1b2d6829d8993a0dull, 0x35f25d9427fa2b04ull, 0x0874518759bc808cull},
     {0x2e023da730e7fccbull, 0x1e060c584d6b74baull, 0x09e3ecac6f383452ull}
 };
+
+/* 表长必须与索引移位一致：log2 取 x>>59（5 bit，32 行）；
+   exp2 取 x>>57（7 bit），拆为 k=i>>3（高 4 bit，16 行）与 m=i&7（低 3 bit，8 行）。
+   64 位与 128 位两条路径共用同一组表。 */
+LMMP_STATIC_ASSERT(sizeof(lg2_L32) / sizeof(lg2_L32[0]) == (1u << (64 - 59)), "lg2_L32 must match the >>59 index");
+LMMP_STATIC_ASSERT(sizeof(lg2_R32) / sizeof(lg2_R32[0]) == (1u << (64 - 59)), "lg2_R32 must match the >>59 index");
+LMMP_STATIC_ASSERT(sizeof(xp2_T16) / sizeof(xp2_T16[0]) == (1u << (64 - 57 - 3)),
+                   "xp2_T16 must match the high 4 index bits");
+LMMP_STATIC_ASSERT(sizeof(xp2_T8) / sizeof(xp2_T8[0]) == (1u << 3), "xp2_T8 must match the low 3 index bits");
 
 static const uint64_t lg2_c27[27][2] = {
     {0xbe87fed0691d3e88ull, 0xb8aa3b295c17f0bbull},

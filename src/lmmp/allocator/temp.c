@@ -20,9 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <stddef.h>
+
+#include "impl/lmmp_macro.h"
 #include "impl/tmp_alloc.h"
 #include "vmem.h"
-#include <string.h>
 
 enum {
     TEMP_MIN_RESERVATION = 8 * 1024 * 1024,
@@ -34,7 +36,12 @@ typedef struct lmmp_temp_block {
     size_t bytes;
 } temp_block_t;
 
-_Static_assert(sizeof(temp_block_t) % LMMP_MAX_ALIGN == 0, "TEMP block alignment");
+/* temp_span 以 LMMP_MAX_ALIGN-1 作掩码向上取整，要求其为 2 的幂；
+   _Alignas(LMMP_MAX_ALIGN) 的块须能容纳任意标准类型。 */
+LMMP_STATIC_ASSERT(sizeof(temp_block_t) % LMMP_MAX_ALIGN == 0, "TEMP block alignment");
+LMMP_STATIC_ASSERT(LMMP_MAX_ALIGN > 0 && (LMMP_MAX_ALIGN & (LMMP_MAX_ALIGN - 1)) == 0,
+                   "LMMP_MAX_ALIGN must be a power of two");
+LMMP_STATIC_ASSERT(LMMP_MAX_ALIGN >= _Alignof(max_align_t), "LMMP_MAX_ALIGN must cover max_align_t");
 
 typedef struct {
     size_t capacity;

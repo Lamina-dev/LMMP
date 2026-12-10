@@ -22,11 +22,20 @@
 
 #include "impl/str_conv.h"
 #include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
 #include "mparam.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 
 LMMP_VECT_CONSERVATIVE
+
+#ifndef LMMP_TUNE
+/* basecase 栈缓冲按 TO_STR_BASEPOW_THRESHOLD 定长，而 divide 路径在
+   na < TO_STR_DIVIDE_THRESHOLD 时回落 basecase，故后者不得超过前者，
+   否则 lmmp_copy 栈越界。tune 构建阈值为运行时变量，不适用此检查。 */
+LMMP_STATIC_ASSERT(TO_STR_DIVIDE_THRESHOLD <= TO_STR_BASEPOW_THRESHOLD,
+                   "divide-path basecase fallback must fit the basepow-sized stack buffer");
+#endif
 
 
 mp_size_t lmmp_to_str_len_(mp_srcptr numa, mp_size_t na, int base) {

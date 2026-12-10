@@ -20,6 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "numth/is_prime.h"
 
 /*
@@ -36,6 +37,15 @@
       - 基底 2 逢 1 双倍：2y < 12n < 2^128（只要 n < 2^96 / 12，链上平方 (2y)^2 < B^3）。
     链尾经 reduce2_precise 规范化后在普通域比较 1 / n-1。
 */
+
+/* 1.5-limb 窗口契约的编译期兜底（推导见上方注释）：
+   基底 2 双倍链 12n < 2^96；小基底乘 246n < 2^128（装 3 limb）；
+   SW 上界须落在 GRH 查表的位长 b >= 82 段，且 psi_12 档在其之前。 */
+LMMP_STATIC_ASSERT((u128)LMMP_IP2_LL_SPRP2_HI_BOUND * 12 <= ((u128)1 << 32),
+                   "12*n must fit 96 bits for the 1.5-limb window");
+LMMP_STATIC_ASSERT(LMMP_IP2_SWBOUND * 246 < ((u128)1 << 96), "246*n must fit 3 limbs");
+LMMP_STATIC_ASSERT(LMMP_IP2_PSI12 < LMMP_IP2_SWBOUND, "psi_12 must precede the SW bound");
+LMMP_STATIC_ASSERT(LMMP_IP2_SWBOUND > ((u128)1 << 81), "SW bound must imply bit length >= 82");
 
 /* minv = floor(B^3 / n)：2^192 除以 n 的商 */
 static void ll_small_preinv(u128* minv, u128 n) {

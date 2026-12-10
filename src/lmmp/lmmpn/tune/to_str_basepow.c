@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "impl/lmmp_macro.h"
 #include "impl/str_conv.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
@@ -54,7 +55,7 @@ enum {
     TOTAL_POINTS = 2 * POINT_COUNT
 };
 
-_Static_assert(MAX_N <= 1024, "grid must stay within TO_STR_BASEPOW_TUNE_STACK_MAX");
+LMMP_STATIC_ASSERT(MAX_N <= 1024, "grid must stay within TO_STR_BASEPOW_TUNE_STACK_MAX");
 
 enum { SHAPE_CACHED = 0, SHAPE_UNCACHED = 1, SHAPE_COUNT = 2 };
 

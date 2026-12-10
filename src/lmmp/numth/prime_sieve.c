@@ -21,11 +21,17 @@
  */
 
 #include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
 #include "impl/lmmp_sync.h"
 #include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
 #include "mparam.h"
 
+
+/* 缓存快路径按 4 字一组解码，块字数必须是 4 的倍数；
+   sqrt 饱和界恰为 65535^2，超过即筛质数取 ushort 上限 0xffff。 */
+LMMP_STATIC_ASSERT(PRIME_CACHE_BLOCK_NUM % 4 == 0, "cache decode works in 4-word groups");
+LMMP_STATIC_ASSERT(4294836225UL == (ulong)0xffff * 0xffff, "sqrt saturation bound must equal 65535^2");
 
 typedef struct prime_int {
     lmmp_hardware_buffer_t storage;  // mod-30 位图（1 为素数，字节 b 位 s 代表数 30b+res8[s]），仅锁内写

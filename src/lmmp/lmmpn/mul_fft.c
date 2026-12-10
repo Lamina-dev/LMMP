@@ -21,11 +21,12 @@
  */
 
 #include "impl/inlines.h"
-#include "mparam.h"
-#include "impl/tmp_alloc.h"
-#include "lmmpn/fft_ssa.h"
+#include "impl/lmmp_macro.h"
 #include "impl/mul_cache.h"
+#include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
+#include "lmmpn/fft_ssa.h"
+#include "mparam.h"
 
 LMMP_VECT_CONSERVATIVE
 

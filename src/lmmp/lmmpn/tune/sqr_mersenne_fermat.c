@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
@@ -70,7 +71,7 @@ enum {
 };
 /* 逐点路径分类（scan_fine）的前提：窗口上沿 < 4*窗口下沿，使 n/4 恒低于 cand_min、4n 恒不低于
    cand_max、deep 与 upper 不并存 */
-_Static_assert(2 * FINE_HALF_WIDTH < 3 * CAND_MIN, "fine window too wide for the per-point path classes");
+LMMP_STATIC_ASSERT(2 * FINE_HALF_WIDTH < 3 * CAND_MIN, "fine window too wide for the per-point path classes");
 
 typedef struct {
     mp_ptr dst;

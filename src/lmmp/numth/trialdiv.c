@@ -22,6 +22,7 @@
 
 #include "impl/trialdiv.h"
 #include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
 #include "impl/lmmp_sync.h"
 #include "impl/longlong.h"
 #include "impl/prime_table.h"
@@ -38,6 +39,13 @@
  * 满块的积都不小于 2^48，所以满块至多 1970 个，再加最后一个乘不满的块，总共
  * 不会超过 1971 个。表以这个上限保留虚拟地址。 */
 #define TRIALDIV_BLK_MAX ((ushort)1971)
+
+/* 闭块前 t <= MAX_T，再乘一个 <= 65535 的素数不得溢出 64 位；
+   块数上限按“满块积 >= 2^48、奇素数总积 < 2^94548”推导（见上注），
+   且 bn 以 ushort 存储。 */
+LMMP_STATIC_ASSERT((u128)MAX_T * 0xffffu < ((u128)1 << 64), "block product must not overflow before close");
+LMMP_STATIC_ASSERT((ulong)TRIALDIV_BLK_MAX * 48 >= 94548, "block capacity must cover all odd primes < 2^16");
+LMMP_STATIC_ASSERT(TRIALDIV_BLK_MAX <= 0xffff, "block count is stored in ushort");
 
 /* 进程共享：块内全部字段在建块时一次算齐，已开放的块永不改写。 */
 typedef struct trialdiv_blk {
@@ -332,3 +340,7 @@ const mp_limb_t r35711_mask_map[19] = {
     (mp_limb_t)(0xd659f4bb49e7b2cd), (mp_limb_t)(0xcf259a7b34d6e93e), (mp_limb_t)(0xadd65dacb36b66d3),
     (mp_limb_t)(0xd2dd279e4b3cb769), (mp_limb_t)(0x696cdb5ba4bb5d66), (mp_limb_t)(0x77b2eda59acf3c96),
     (mp_limb_t)(0x0000000000000001)};
+
+/* 掩码表按模 3*5*7*11 = 1155 的余数索引，总位宽必须覆盖全部余数。 */
+LMMP_STATIC_ASSERT(sizeof(r35711_mask_map) / sizeof(mp_limb_t) * LIMB_BITS >= 3 * 5 * 7 * 11,
+                   "r35711 mask must cover 1155 residues");

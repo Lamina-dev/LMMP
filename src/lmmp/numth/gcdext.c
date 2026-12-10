@@ -75,13 +75,14 @@ GCD_HGCD_THRESHOLD 转 hgcd 驱动（不满足时初始归约后公共长不足�
 经 gcdext 的 dstt=NULL 路径（全程不计算 t 侧），s<0 时逆元 = m-|s|。
 */
 
-#include "numth/gcd.h"
 #include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
+#include "numth/gcd.h"
 
 
 /* ---------------- 行向量原位更新 ---------------- */
