@@ -30,11 +30,39 @@
 #include "cases.h"
 #include "prime_ref.h"
 
-/*
-    u32 档三免内核（is_prime_uint.c）定向测试：
-    两档条件减的边界（n<2^31 零条件减 / n>=2^31 每步条件减）、短表界、
-    d 退化（n-1=2^t，ebits=1）、notrial 直调小素数（含 n==hash 基底路径）。
-*/
+/* 所有 16 位输入都覆盖短表的最后一个不大于 n 的位置。 */
+TEST_CASE("numth/prime", short_table_lookup) {
+    u32 prev = 0;
+    for (u32 n = 0; n < 65536; ++n) {
+        bool prime = ref_is_prime32(n);
+        if (prime) prev = n;
+        TEST_CHECK_EQ(lmmp_prev_prime_ulong_(n), (ulong)prev);
+        TEST_CHECK_MSG(lmmp_is_prime_uint_(n) == prime, "uint short table");
+    }
+}
+
+TEST_CASE("numth/prime", hash_mr_boundaries) {
+    /* 38745611 * 464947321 通过 2 和 2361，第三基底 9363 排除它。 */
+    const u64 limit = 18014668034958131ULL;
+    TEST_CHECK(!lmmp_is_prime_ulong_notrial_(limit));
+    const u64 starts[] = {1ULL << 32, 684630005672341ULL, limit, 1ULL << 62, 1ULL << 63};
+    for (size_t i = 0; i < ARRAY_SIZE(starts); ++i) {
+        for (u64 n = starts[i] - 128; n <= starts[i] + 128; ++n) {
+            bool prime = ref_is_prime64(n);
+            TEST_CHECK_MSG(lmmp_is_prime_ulong_(n) == prime, "ulong MR boundary");
+            if (n & 1) TEST_CHECK_MSG(lmmp_is_prime_ulong_notrial_(n) == prime, "notrial MR boundary");
+        }
+    }
+    /* d 极短时 3 位首窗不能越界。 */
+    for (int t = 32; t < 64; ++t) {
+        for (u64 d = 1; d <= 7 && d <= (~0ULL >> t); d += 2) {
+            u64 n = (d << t) + 1;
+            TEST_CHECK_MSG(lmmp_is_prime_ulong_notrial_(n) == ref_is_prime64(n), "short MR exponent");
+        }
+    }
+}
+
+/* 双基底交错幂，覆盖短表界、短指数及免试除入口。 */
 TEST_CASE("numth/prime", is_prime_uint_ulong_notrial) {
     u64 seed = 0xfeed0912eadc23aeull;
     for (u32 n = 0; n < 10000; ++n) {
@@ -47,7 +75,7 @@ TEST_CASE("numth/prime", is_prime_uint_ulong_notrial) {
         u64 n = xorshift64(&seed);
         bool expect = ref_is_prime64(n);
         TEST_CHECK_MSG(lmmp_is_prime_ulong_(n) == expect, "is_prime_ulong random");
-        if (n > 2) TEST_CHECK_MSG(lmmp_is_prime_ulong_notrial_(n) == expect, "is_prime_notrial random");
+        if (n > 2 && (n & 1)) TEST_CHECK_MSG(lmmp_is_prime_ulong_notrial_(n) == expect, "is_prime_notrial random");
     }
 }
 
@@ -85,7 +113,7 @@ TEST_CASE("numth/prime", is_prime_u32_tiers) {
         TEST_CHECK_MSG(lmmp_is_prime_ulong_(m) == expect, "is_prime_ulong d=1");
     }
 
-    /* notrial 直调小奇数（覆盖 n==hash 基底、b>=n 起步路径；契约域 n>2 奇） */
+    /* notrial 直调小奇数（覆盖基底大于输入的情形；契约域 n>2 奇） */
     for (u32 m = 3; m <= 3001; m += 2) {
         bool expect = ref_is_prime32(m);
         TEST_CHECK_MSG(lmmp_is_prime_ulong_notrial_(m) == expect, "notrial small direct");
@@ -197,6 +225,8 @@ TEST_CASE("numth/prime", mulmod_powmod) {
 }
 
 void test_prime_uint(void) {
+    TEST_RUN("numth/prime", short_table_lookup);
+    TEST_RUN("numth/prime", hash_mr_boundaries);
     TEST_RUN("numth/prime", is_prime_uint_ulong_notrial);
     TEST_RUN("numth/prime", is_prime_u32_tiers);
     TEST_RUN("numth/prime", next_prev_prime);

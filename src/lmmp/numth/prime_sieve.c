@@ -390,18 +390,16 @@ ushort lmmp_prime_cnt16_(ushort n) {
     if (n >= prime_short_table[PRIME_SHORT_TABLE_SIZE - 1])
         return PRIME_SHORT_TABLE_SIZE;
 
-    ushort lo = 0;
-    ushort hi = PRIME_SHORT_TABLE_SIZE;  // [lo, hi)
-
-    while (lo < hi) {
-        ushort mid = lo + (hi - lo) / 2;
-        if (prime_short_table[mid] <= n) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
+    /*
+        最后一个 <= n 的素数下标在 [lo, lo + len) 中。
+        长度为奇数时允许两半重叠，下一步长度只依赖 len。
+    */
+    uint lo = 0;
+    for (uint len = PRIME_SHORT_TABLE_SIZE; len > 1; len -= len / 2) {
+        uint mid = lo + len / 2;
+        lo = prime_short_table[mid] <= n ? mid : lo;
     }
-    return lo;
+    return (ushort)(lo + 1);
 }
 
 void lmmp_prime_int_table_free_(void) {

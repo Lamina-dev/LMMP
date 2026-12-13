@@ -32,27 +32,6 @@
 #include "numth/redc.h"
 
 /*
-    from http://probableprime.org/download/example-primality.c
-    Deterministic Miller-Rabin tests for 64-bit.
-    Hashed 2-bases for n < 684630005672341 (slightly more than 2^49)
-    Hashed 3-bases for n < 2^64
-
-    Based on Steve Worley's 2^32 example:
-       http://www.mersenneforum.org/showthread.php?t=12209
-    With a 3-base encoding idea from Bradley Berg.
-
-    Copyright 2014, Dana Jacobsen <dana@acm.org>
-
-    表定义在 is_prime_table.c（单副本，extern 避免各编译单元重复实体）。
-*/
-
-/* 4kb hash table：dj_base49[h] + 3 为第二基底，h = hash(n)，确定性覆盖 n < 2^49.3 */
-extern const uint16_t dj_base49[2048];
-
-/* 32kb hash table：dj_base64[h] 编码 2/3 基底（bit15 选大基底，低 15 位 + 3 为第三基底） */
-extern const uint16_t dj_base64[16384];
-
-/*
     128 位 Granlund-Montgomery 试除表（奇素数 3..137 共 32 个）：
       [0..1] = p^(-1) mod 2^128
       [2..3] = floor((2^128 - 1) / p)
@@ -71,7 +50,7 @@ extern const ulong lmmp_ip2_trial_primes_[32][4];
 #define LMMP_IP2_SWBOUND ((((u128)0x2be69) << 64) | 0x51adc5b22410a5fdULL)
 
 /**
- * @brief u32 档双基底强伪素数内核（基底 2 + dj_base49 哈希基底，普通域免蒙域算术）
+ * @brief u32 档双基底强伪素数内核（基底 2 + 独立的 64 项哈希基底，普通域免蒙域算术）
  * @param n 待判断的数
  * @warning n>2, n%2==1
  * @note 建议调用前已过 3,5,7,11 试除（内部不试除）；
