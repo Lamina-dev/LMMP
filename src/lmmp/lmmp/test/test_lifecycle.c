@@ -320,6 +320,81 @@ TEST_CASE("global/lifecycle", small_temp_blocks_share_page) {
     TEMP_FREE;
 }
 
+TEST_CASE("global/lifecycle", independent_cache_reuse_and_eviction) {
+    enum { KIB = 1024 };
+    lmmp_global_deinit();
+    lmmp_global_init();
+
+    /* 多块并发非 LIFO 释放后按最小够用尺寸复用 */
+    mp_byte_t* b0 = lmmp_temp_alloc_independent(24 * KIB);
+    mp_byte_t* b1 = lmmp_temp_alloc_independent(49 * KIB);
+    mp_byte_t* b2 = lmmp_temp_alloc_independent(50 * KIB);
+    mp_byte_t* b3 = lmmp_temp_alloc_independent(100 * KIB);
+    b0[24 * KIB - 1] = 11;
+    b1[49 * KIB - 1] = 22;
+    b2[50 * KIB - 1] = 33;
+    b3[100 * KIB - 1] = 44;
+
+    const uintptr_t p0 = (uintptr_t)b0;
+    const uintptr_t p1 = (uintptr_t)b1;
+    const uintptr_t p2 = (uintptr_t)b2;
+    const uintptr_t p3 = (uintptr_t)b3;
+    lmmp_temp_free_independent(b2);
+    lmmp_temp_free_independent(b0);
+    lmmp_temp_free_independent(b3);
+    lmmp_temp_free_independent(b1);
+
+    mp_byte_t* r0 = lmmp_temp_alloc_independent(24 * KIB);
+    mp_byte_t* r1 = lmmp_temp_alloc_independent(49 * KIB);
+    mp_byte_t* r2 = lmmp_temp_alloc_independent(50 * KIB);
+    mp_byte_t* r3 = lmmp_temp_alloc_independent(100 * KIB);
+    TEST_CHECK_EQ((uintptr_t)r0, p0);
+    TEST_CHECK((uintptr_t)r1 == p1 || (uintptr_t)r1 == p2);
+    TEST_CHECK((uintptr_t)r2 == p1 || (uintptr_t)r2 == p2);
+    TEST_CHECK((uintptr_t)r1 != (uintptr_t)r2);
+    TEST_CHECK_EQ((uintptr_t)r3, p3);
+    lmmp_temp_free_independent(r0);
+    lmmp_temp_free_independent(r1);
+    lmmp_temp_free_independent(r2);
+    lmmp_temp_free_independent(r3);
+
+    /* 老化淘汰：连续多次不同尺寸请求后，长期未命中的大块被归还给 OS */
+    mp_byte_t* big = lmmp_temp_alloc_independent(2048 * KIB);
+    const uintptr_t pbig = (uintptr_t)big;
+    big[2048 * KIB - 1] = 77;
+    lmmp_temp_free_independent(big);
+    for (int i = 0; i < 70; ++i) {
+        mp_byte_t* tmp = lmmp_temp_alloc_independent(24 * KIB);
+        tmp[24 * KIB - 1] = (mp_byte_t)i;
+        lmmp_temp_free_independent(tmp);
+    }
+#if defined(LMMP_WINDOWS)
+    MEMORY_BASIC_INFORMATION info;
+    TEST_CHECK(VirtualQuery((const void*)pbig, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK_EQ(info.State, MEM_FREE);
+#else
+    (void)pbig;
+#endif
+
+    lmmp_global_deinit();
+#if defined(LMMP_WINDOWS)
+    TEST_CHECK(VirtualQuery((const void*)p0, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK_EQ(info.State, MEM_FREE);
+    TEST_CHECK(VirtualQuery((const void*)p3, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK_EQ(info.State, MEM_FREE);
+#endif
+
+    /* 未初始化状态下大独立块释放即归还 OS */
+    mp_byte_t* uninit = lmmp_temp_alloc_independent(64 * KIB);
+    uninit[64 * KIB - 1] = 99;
+    lmmp_temp_free_independent(uninit);
+#if defined(LMMP_WINDOWS)
+    TEST_CHECK(VirtualQuery((const void*)uninit, &info, sizeof(info)) == sizeof(info));
+    TEST_CHECK_EQ(info.State, MEM_FREE);
+#endif
+    lmmp_global_init();
+}
+
 TEST_CASE("global/lifecycle", decimal_small_layers_share_page) {
     lmmp_global_deinit();
     lmmp_global_init();
@@ -565,6 +640,7 @@ void test_lifecycle(void) {
     TEST_RUN("global/lifecycle", temp_pool_growth_and_shrink);
     TEST_RUN("global/lifecycle", temp_overflow_reuse);
     TEST_RUN("global/lifecycle", small_temp_blocks_share_page);
+    TEST_RUN("global/lifecycle", independent_cache_reuse_and_eviction);
     TEST_RUN("global/lifecycle", decimal_small_layers_share_page);
     TEST_RUN("global/thread", thread_isolation);
     TEST_RUN("global/thread", concurrent_first_build);

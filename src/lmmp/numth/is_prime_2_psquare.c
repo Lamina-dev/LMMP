@@ -20,6 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "impl/prime_table.h"
 #include "impl/trialdiv.h"
 #include "numth/is_prime.h"
@@ -39,6 +40,12 @@
 #define PS_B_DINV 0x088edf28035bd055ULL /* lmmp_inv_1_(PS_B_NORM) */
 #define PS_NUM_ENTRIES 74
 #define PS_CUTOFF_PRIMES 1000
+
+/* PS_B_NORM 是 7927<<51 的归一化形（最高位置 1，预逆除法的前提）；
+   见证搜索截断下标须落在短素数表内。 */
+LMMP_STATIC_ASSERT(PS_B_NORM == (PS_B_VAL << 51) && (PS_B_NORM >> (LIMB_BITS - 1)) == 1,
+                   "PS_B_NORM must be the normalized 7927");
+LMMP_STATIC_ASSERT(PS_CUTOFF_PRIMES < PRIME_SHORT_TABLE_SIZE, "psquare cutoff must index the short prime table");
 
 /* 64 位伪平方表 {lo, hi}（共 74 项，L_2 .. L_373，OEIS A002189） */
 static const ulong ps_table[PS_NUM_ENTRIES][2] = {

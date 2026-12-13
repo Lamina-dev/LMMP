@@ -20,6 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "impl/prime_table.h"
 #include "numth/is_prime.h"
 
@@ -45,6 +46,8 @@ static const uchar grh_cnt_m2[47 * 4] = {
     220, 221, 221, 221, 222, 222, 223, 223, 224, 226, 227, 228, 229, 231, 232, 232,
     233, 233, 234, 236, 238, 239, 239, 240, 240, 241, 241, 242,
 };
+/* 表以 (b-82)*4 + j 索引，必须恰好覆盖位长 [82,128] */
+LMMP_STATIC_ASSERT(sizeof(grh_cnt_m2) == (128 - 82 + 1) * 4, "grh_cnt_m2 must cover bit lengths 82..128");
 
 static inline int grh_prime_count(ulong hi) {
     int lz = lmmp_leading_zeros_(hi);

@@ -20,10 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "impl/mul_hard.h"
-#include "mparam.h"
-#include "lmmpn/toom_interp.h"
 #include "lmmp/lmmpn.h"
+#include "lmmpn/toom_interp.h"
+#include "mparam.h"
 
 LMMP_VECT_CONSERVATIVE
 

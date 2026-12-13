@@ -23,12 +23,26 @@
 #include <stdbool.h>
 
 #include "impl/divexact.h"
+#include "impl/lmmp_macro.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
 
 #if defined(LMMP_TUNE)
 #include "tune/kernels.h"
 #endif
+
+#define BINVERT_SELF_CHECK(d, lo, hi) \
+    LMMP_STATIC_ASSERT((u128)(d) * (((u128)(hi) << 64) | (u128)(lo)) == 1, #d ": inverse must satisfy d*inv == 1 mod B^2")
+
+BINVERT_SELF_CHECK(3,                          BINVERT_3,             BINVERT_3_HI            );
+BINVERT_SELF_CHECK(9,                          BINVERT_9,             BINVERT_9_HI            );
+BINVERT_SELF_CHECK(15,                         BINVERT_15,            BINVERT_15_HI           );
+BINVERT_SELF_CHECK(255,                        BINVERT_255,           BINVERT_255_HI          );
+BINVERT_SELF_CHECK(2835,                       BINVERT_2835,          BINVERT_2835_HI         );
+BINVERT_SELF_CHECK(42525,                      BINVERT_42525,         BINVERT_42525_HI        );
+BINVERT_SELF_CHECK((mp_limb_t)255 * 182712915, BINVERT_255x182712915, BINVERT_255x182712915_HI);
+BINVERT_SELF_CHECK((mp_limb_t)255 * 188513325, BINVERT_255x188513325, BINVERT_255x188513325_HI);
+#undef BINVERT_SELF_CHECK
 
 void lmmp_divexact_1_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_limb_t d, mp_limb_t dinv) {
     lmmp_param_assert(d % 2 == 1);

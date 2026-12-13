@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
@@ -262,7 +263,7 @@ static int prepare_tuning(void* opaque) {
     build_candidates(state);
     /* 段长：numa、ir [nr+1]、an [naz]、t2/fold [mn]、w1 [mn+naz]、dp/ref [mn]、sq [max(2nr+2,2ns+4)]、
        wr [nres]、dstis [ns+1]、cube/cube1 [3ns+6]、ir1 [ns+2]、p [big+3]、q [big+6] */
-    _Static_assert(MAX_MN + 8 > MAX_NA + 3 * (MAX_NS / 2 + 1) + 8, "dp segment must cover the exact chain");
+    LMMP_STATIC_ASSERT(MAX_MN + 8 > MAX_NA + 3 * (MAX_NS / 2 + 1) + 8, "dp segment must cover the exact chain");
     state->storage = alloc_limbs(MAX_NA + 4 + (MAX_NS / 2 + 4) + (MAX_NA + 4) + 4 * (MAX_MN + 8) +
                                  (MAX_MN + MAX_NA + 8) + (2 * MAX_NS + 8) + (MAX_NA + MAX_NS + 8) + (MAX_NS + 4) +
                                  2 * (3 * MAX_NS + 16) + (MAX_NS + 4) + (MAX_N + 8) + (MAX_N + 12));

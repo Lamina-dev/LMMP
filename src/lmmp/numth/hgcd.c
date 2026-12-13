@@ -131,14 +131,15 @@ basecase（8 乘）或 Winograd-Strassen（7 乘；FFT 缓存乘法路径曾实�
     https://www.cnblogs.com/whx1003/p/16217087.html
 */
 
-#include "numth/gcd.h"
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
-#include "mparam.h"
-#include "numth/mat22_mul.h"
 #include "impl/mul_cache.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
+#include "numth/gcd.h"
+#include "numth/mat22_mul.h"
 
 LMMP_VECT_CONSERVATIVE
 

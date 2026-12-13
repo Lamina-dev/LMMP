@@ -20,6 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "impl/str_conv.h"
 
 
@@ -280,3 +281,6 @@ const mp_base_t lmmp_bases_table[255] = {
     {0xf81bc845c81bf801,0x1ffa37c98fe55f29,0x2005c94216230569,8,255},
     {0x0000000000000008,0x2000000000000000,0x2000000000000000,8,256}
 };
+
+LMMP_STATIC_ASSERT(sizeof(lmmp_bases_table) / sizeof(mp_base_t) == 256 - 2 + 1,
+                   "bases table must cover bases 2..256");

@@ -20,13 +20,17 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <stddef.h>
+
+#include "impl/lmmp_macro.h"
 #include "impl/tmp_alloc.h"
 #include "vmem.h"
-#include <string.h>
 
 enum {
     TEMP_MIN_RESERVATION = 8 * 1024 * 1024,
-    TEMP_SHRINK_ROUNDS = 16
+    TEMP_SHRINK_ROUNDS = 16,
+    TEMP_IND_CACHE_MAX = 8,
+    TEMP_IND_IDLE_LIMIT = 64
 };
 
 typedef struct lmmp_temp_block {
@@ -34,12 +38,23 @@ typedef struct lmmp_temp_block {
     size_t bytes;
 } temp_block_t;
 
-_Static_assert(sizeof(temp_block_t) % LMMP_MAX_ALIGN == 0, "TEMP block alignment");
+/* temp_span 以 LMMP_MAX_ALIGN-1 作掩码向上取整，要求其为 2 的幂；
+   _Alignas(LMMP_MAX_ALIGN) 的块须能容纳任意标准类型。 */
+LMMP_STATIC_ASSERT(sizeof(temp_block_t) % LMMP_MAX_ALIGN == 0, "TEMP block alignment");
+LMMP_STATIC_ASSERT(LMMP_MAX_ALIGN > 0 && (LMMP_MAX_ALIGN & (LMMP_MAX_ALIGN - 1)) == 0,
+                   "LMMP_MAX_ALIGN must be a power of two");
+LMMP_STATIC_ASSERT(LMMP_MAX_ALIGN >= _Alignof(max_align_t), "LMMP_MAX_ALIGN must cover max_align_t");
 
 typedef struct {
     size_t capacity;
     _Alignas(LMMP_MAX_ALIGN) temp_block_t block;
 } temp_mapping_t;
+
+typedef struct {
+    temp_mapping_t* mapping;
+    size_t capacity;
+    unsigned age;
+} temp_ind_slot_t;
 
 typedef struct {
     lmmp_vmem_t map;
@@ -50,6 +65,8 @@ typedef struct {
     mp_byte_t* small_page;
     size_t small_used, small_live;
     size_t independent_live;
+    temp_ind_slot_t ind_cache[TEMP_IND_CACHE_MAX];
+    unsigned ind_count;
     unsigned low_rounds;
     bool enabled, used_upper_half;
 } temp_pool_t;
@@ -111,6 +128,77 @@ static void temp_check(const mp_byte_t* begin, const mp_byte_t* end) {
 }
 #endif
 
+static size_t temp_ind_capacity(size_t needed) {
+    const size_t page = lmmp_vmem_page_size;
+    const size_t aligned = lmmp_vmem_page_span(needed);
+    size_t pow2 = page;
+    while (pow2 <= aligned >> 1)
+        pow2 <<= 1;
+    const size_t step = LMMP_MAX(pow2 >> 2, page);
+    const size_t mask = step - 1;
+    if (aligned > SIZE_MAX - mask)
+        return aligned;
+    return (aligned + mask) & ~mask;
+}
+
+static temp_mapping_t* temp_ind_cache_take(temp_pool_t* ctx, size_t needed) {
+    if (!ctx->enabled || ctx->ind_count == 0)
+        return NULL;
+    const size_t slack = 4 * lmmp_vmem_page_size;
+    const size_t max_fit = (needed <= (SIZE_MAX - slack) / 2) ? (2 * needed + slack) : SIZE_MAX;
+    unsigned best = ctx->ind_count;
+    for (unsigned i = 0; i < ctx->ind_count;) {
+        temp_ind_slot_t* slot = &ctx->ind_cache[i];
+        if (slot->capacity >= needed && slot->capacity <= max_fit &&
+            (best == ctx->ind_count || slot->capacity < ctx->ind_cache[best].capacity)) {
+            best = i;
+        }
+        ++i;
+    }
+    temp_mapping_t* result = NULL;
+    if (best < ctx->ind_count) {
+        result = ctx->ind_cache[best].mapping;
+        ctx->ind_cache[best] = ctx->ind_cache[--ctx->ind_count];
+    }
+    /* 老化未命中的独立块，避免偶发大申请长期滞留。 */
+    for (unsigned i = 0; i < ctx->ind_count;) {
+        if (++ctx->ind_cache[i].age >= TEMP_IND_IDLE_LIMIT) {
+            lmmp_free_hardware(ctx->ind_cache[i].mapping, ctx->ind_cache[i].capacity);
+            ctx->ind_cache[i] = ctx->ind_cache[--ctx->ind_count];
+        } else {
+            ++i;
+        }
+    }
+    return result;
+}
+
+static void temp_ind_cache_put(temp_pool_t* ctx, temp_mapping_t* mapping) {
+    if (!ctx->enabled) {
+        lmmp_free_hardware(mapping, mapping->capacity);
+        return;
+    }
+    if (ctx->ind_count < TEMP_IND_CACHE_MAX) {
+        ctx->ind_cache[ctx->ind_count++] = (temp_ind_slot_t){mapping, mapping->capacity, 0};
+        return;
+    }
+    unsigned victim = 0;
+    for (unsigned i = 1; i < ctx->ind_count; ++i) {
+        if (ctx->ind_cache[i].age > ctx->ind_cache[victim].age ||
+            (ctx->ind_cache[i].age == ctx->ind_cache[victim].age &&
+             ctx->ind_cache[i].capacity < ctx->ind_cache[victim].capacity)) {
+            victim = i;
+        }
+    }
+    lmmp_free_hardware(ctx->ind_cache[victim].mapping, ctx->ind_cache[victim].capacity);
+    ctx->ind_cache[victim] = (temp_ind_slot_t){mapping, mapping->capacity, 0};
+}
+
+static void temp_drop_ind_cache(temp_pool_t* ctx) {
+    for (unsigned i = 0; i < ctx->ind_count; ++i)
+        lmmp_free_hardware(ctx->ind_cache[i].mapping, ctx->ind_cache[i].capacity);
+    ctx->ind_count = 0;
+}
+
 static temp_block_t* temp_alloc_block(temp_pool_t* ctx, size_t bytes, size_t span, bool use_spare) {
     const size_t size = temp_add(sizeof(temp_block_t), span);
     const size_t page = lmmp_vmem_page_size;
@@ -131,9 +219,11 @@ static temp_block_t* temp_alloc_block(temp_pool_t* ctx, size_t bytes, size_t spa
                 lmmp_free_hardware(mapping, mapping->capacity);
                 mapping = NULL;
             }
+        } else {
+            mapping = temp_ind_cache_take(ctx, needed);
         }
         if (mapping == NULL) {
-            const size_t capacity = lmmp_vmem_page_span(needed);
+            const size_t capacity = use_spare ? lmmp_vmem_page_span(needed) : temp_ind_capacity(needed);
             mapping = lmmp_alloc_hardware(capacity);
             mapping->capacity = capacity;
         }
@@ -153,7 +243,7 @@ static void temp_drop_small_page(temp_pool_t* ctx) {
     }
 }
 
-static void temp_release_block(temp_pool_t* ctx, temp_block_t* block, bool keep_spare) {
+static void temp_release_block(temp_pool_t* ctx, temp_block_t* block, bool keep_spare, bool independent) {
     const size_t span = temp_span(block->bytes);
 #if LMMP_DEBUG_MEMORY_CHECK == 1
     const mp_byte_t* data = (const mp_byte_t*)(block + 1);
@@ -163,6 +253,10 @@ static void temp_release_block(temp_pool_t* ctx, temp_block_t* block, bool keep_
     const uintptr_t offset = (uintptr_t)block - (uintptr_t)ctx->small_page;
     if (ctx->small_page == NULL || offset >= lmmp_vmem_page_size) {
         temp_mapping_t* mapping = (temp_mapping_t*)((mp_byte_t*)block - offsetof(temp_mapping_t, block));
+        if (independent) {
+            temp_ind_cache_put(ctx, mapping);
+            return;
+        }
         if (keep_spare && (ctx->spare == NULL || mapping->capacity > ctx->spare->capacity)) {
             temp_mapping_t* previous = ctx->spare;
             ctx->spare = mapping;
@@ -191,7 +285,7 @@ void* lmmp_temp_alloc_independent(size_t bytes) {
 
 void lmmp_temp_free_independent(void* ptr) {
     if (ptr != NULL) {
-        temp_release_block(&pool, (temp_block_t*)ptr - 1, false);
+        temp_release_block(&pool, (temp_block_t*)ptr - 1, false, true);
         --pool.independent_live;
     }
 }
@@ -205,6 +299,7 @@ void lmmp_temp_deinit(void) {
         lmmp_abort(LMMP_ERROR_MEMORY_LEAK, "Temporary allocations are still active", __func__, __LINE__);
     if (pool.map.data != NULL)
         lmmp_vmem_release(pool.map);
+    temp_drop_ind_cache(&pool);
     temp_drop_small_page(&pool);
     pool = (temp_pool_t){0};
 }
@@ -314,7 +409,7 @@ void lmmp_temp_release(lmmp_temp_marker_t* marker) {
 
     for (temp_block_t* block = marker->overflow; block != NULL;) {
         temp_block_t* next = block->next;
-        temp_release_block(ctx, block, marker->parent != NULL);
+        temp_release_block(ctx, block, marker->parent != NULL, false);
         block = next;
     }
 #if LMMP_DEBUG_MEMORY_CHECK == 1

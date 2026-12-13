@@ -20,6 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "lmmpn/toom_interp.h"
 
 LMMP_VECT_CONSERVATIVE

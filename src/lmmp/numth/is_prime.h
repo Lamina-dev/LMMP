@@ -24,6 +24,7 @@
 #define __LMMP_IS_PRIME_H__
 
 #include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"

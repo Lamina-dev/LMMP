@@ -33,7 +33,10 @@ static void verify_div_relation(const mp_limb_t* n, mp_size_t na, const mp_limb_
     TEST_CHECK_MSG(mpn_cmp(r, rn, d, nb) < 0, "r < d");
 
     mp_ptr t = alloc_limbs(na + 1);
-    lmmp_mul_(t, q, qn, d, nb);  // t = q*d（qn >= nb 由调用方保证）
+    if (qn >= nb)
+        lmmp_mul_(t, q, qn, d, nb);
+    else
+        lmmp_mul_(t, d, nb, q, qn);
     // t += r：r 零垫到 na+1 长后 add_n
     mp_ptr rpad = alloc_limbs(na + 1);
     memset(rpad, 0, (size_t)(na + 1) * 8);
@@ -147,23 +150,196 @@ TEST_CASE("div/normalized", div_s_normalized_relation) {
     u64 seed = 0x0badcafef00dfaceull;
     const mp_size_t sizes[][2] = {
         {3, 1}, {4, 2}, {10, 3}, {30, 10}, {60, 20}, {120, 40},
-        {300, 80}, {700, 150}, {1200, 300}, {1900, 400}
+        {300, 80}, {700, 150}, {1200, 300}, {1900, 400},
+        // 短商大除数路径：覆盖 nq < MUL_TOOM22_THRESHOLD 且 nb > PART_SIZE + nq 两侧边界与大尺寸
+        {PART_SIZE + 1, PART_SIZE},
+        {PART_SIZE + 2, PART_SIZE + 1},
+        {PART_SIZE + 3, PART_SIZE + 2},
+        {PART_SIZE + 4, PART_SIZE + 2},
+        {PART_SIZE + 25, PART_SIZE + 19},
+        {600 + 1, 600},
+        {600 + 2, 600},
+        {600 + 3, 600},
+        {600 + 7, 600},
+        {600 + 19, 600},
+        {600 + 20, 600},
+        {600 + 25, 600},
+        {1400 + 1, 1400},
+        {1400 + 12, 1400},
+        {1400 + 19, 1400},
+        {1400 + 24, 1400}
     };
     for (size_t c_index = 0; c_index < ARRAY_SIZE(sizes); ++c_index) {
         const mp_size_t *c = sizes[c_index];
         mp_size_t na = c[0], nb = c[1];
         mp_ptr numa = alloc_limbs(na), numb = alloc_limbs(nb), nsave = alloc_limbs(na);
         mp_ptr q = alloc_limbs(na - nb + 2);
-        random_limbs(numa, na, &seed);
-        random_limbs(numb, nb, &seed);  // MSB=1，已归一化
-        memcpy(nsave, numa, (size_t)na * 8);
+        for (int mode = 0; mode < 4; ++mode) {
+            random_limbs(numa, na, &seed);
+            random_limbs(numb, nb, &seed);  // MSB=1，已归一化
+            if (mode == 1 && na > nb) {
+                // 触发 qh == 1
+                memcpy(numa + (na - nb), numb, (size_t)nb * 8);
+                numa[na - 1] = ~(u64)0;
+                numb[nb - 1] = LIMB_B_2;
+            } else if (mode == 2 && na > nb + 1 && nb > na - nb) {
+                // 定向触发低段借位修正（除数顶 limb 极小而低段全 FF）
+                memset(numb, 0xFF, (size_t)nb * 8);
+                numb[nb - 1] = LIMB_B_2;
+                for (mp_size_t k = 0; k < na - nb; ++k) numb[nb - 2 - k] = 0;
+                memset(numa, 0, (size_t)na * 8);
+                numa[na - 1] = LIMB_B_2;
+            } else if (mode == 3) {
+                // 全 FF 极端输入
+                memset(numa, 0xFF, (size_t)na * 8);
+                memset(numb, 0xFF, (size_t)nb * 8);
+            }
+            memcpy(nsave, numa, (size_t)na * 8);
 
-        mp_limb_t qh = lmmp_div_s_(q, numa, na, numb, nb);
-        // 完整商 = q[0..na-nb-1] ++ [qh]，余数 = [numa, nb]
-        q[na - nb] = qh;
-        verify_div_relation(nsave, na, numb, nb, q, na - nb + 1, numa, nb);
+            mp_limb_t qh = lmmp_div_s_(q, numa, na, numb, nb);
+            // 完整商 = q[0..na-nb-1] ++ [qh]，余数 = [numa, nb]
+            q[na - nb] = qh;
+            verify_div_relation(nsave, na, numb, nb, q, na - nb + 1, numa, nb);
+        }
 
         lmmp_free(numa); lmmp_free(numb); lmmp_free(nsave); lmmp_free(q);
+    }
+}
+
+TEST_CASE("div/general", div_shortq_and_aliasing) {
+    u64 seed = 0x55AA33CC99661188ull;
+    const mp_size_t sizes[][2] = {
+        {3, 3}, {4, 4}, {5, 3}, {258, 257}, {260, 257},
+        {520, 519}, {525, 518}, {600 + 1, 600}, {600 + 2, 600},
+        {600 + 7, 600}, {600 + 19, 600}, {600 + 25, 600},
+        {1200 + 1, 1200}, {1200 + 15, 1200}
+    };
+    for (size_t c_index = 0; c_index < ARRAY_SIZE(sizes); ++c_index) {
+        const mp_size_t *c = sizes[c_index];
+        mp_size_t na = c[0], nb = c[1];
+        mp_ptr n0 = alloc_limbs(na), d0 = alloc_limbs(nb);
+        mp_ptr nbuf = alloc_limbs(na), dbuf = alloc_limbs(nb);
+        mp_ptr q = alloc_limbs(na - nb + 1), r = alloc_limbs(nb);
+        mp_ptr q_ref = alloc_limbs(na - nb + 1), r_ref = alloc_limbs(nb);
+
+        for (int unnorm = 0; unnorm < 2; ++unnorm) {
+            random_limbs(n0, na, &seed);
+            random_limbs(d0, nb, &seed);
+            if (unnorm) d0[nb - 1] >>= (xorshift64(&seed) % 63 + 1);
+            if (d0[nb - 1] == 0) d0[nb - 1] = 1;
+
+            lmmp_div_(q_ref, r_ref, n0, na, d0, nb);
+            verify_div_relation(n0, na, d0, nb, q_ref, na - nb + 1, r_ref, nb);
+
+            // eqsep: dstr == numa
+            memcpy(nbuf, n0, (size_t)na * 8);
+            lmmp_div_(q, nbuf, nbuf, na, d0, nb);
+            TEST_CHECK(mpn_eq(q, na - nb + 1, q_ref, na - nb + 1));
+            TEST_CHECK(mpn_eq(nbuf, nb, r_ref, nb));
+
+            // eqsep: dstr == numb
+            memcpy(dbuf, d0, (size_t)nb * 8);
+            lmmp_div_(q, dbuf, n0, na, dbuf, nb);
+            TEST_CHECK(mpn_eq(q, na - nb + 1, q_ref, na - nb + 1));
+            TEST_CHECK(mpn_eq(dbuf, nb, r_ref, nb));
+
+            // NULL 输出指针：仅求商 / 仅求余
+            lmmp_div_(q, NULL, n0, na, d0, nb);
+            TEST_CHECK(mpn_eq(q, na - nb + 1, q_ref, na - nb + 1));
+            lmmp_div_(NULL, r, n0, na, d0, nb);
+            TEST_CHECK(mpn_eq(r, nb, r_ref, nb));
+        }
+
+        lmmp_free(n0); lmmp_free(d0); lmmp_free(nbuf); lmmp_free(dbuf);
+        lmmp_free(q); lmmp_free(r); lmmp_free(q_ref); lmmp_free(r_ref);
+    }
+}
+
+TEST_CASE("div/mulinv", div_mulinv_paths) {
+    u64 seed = 0x9e3779b97f4a7c15ull;
+    typedef struct {
+        mp_size_t nb, nq, ni_override;
+    } MulinvCase;
+    const MulinvCase cases[] = {
+        /* 普通乘法档（nb < DIV_MULINV_MODM_THRESHOLD）与阈值两侧 */
+        {40, 80, 0},
+        {DIV_MULINV_MODM_THRESHOLD > 1 ? DIV_MULINV_MODM_THRESHOLD - 1 : 1, 1200, 0},
+        {DIV_MULINV_MODM_THRESHOLD, 1200, 0},
+        /* mn == nb（梅森分发与 FFT 缓存档）及奇数商/单块/1 limb 尾块 */
+        {64, 64, 64},
+        {128, 256, 0},
+        {384, 767, 0},
+        {512, 1024, 0},
+        {512, 2049, 0},
+        {576, 2305, 0},
+        {1024, 2047, 0},
+        {1024, 2048, 0},
+        {1024, 4103, 0},
+        /* mn > nb（非对齐尺寸） */
+        {DIV_MULINV_MODM_CACHE_THRESHOLD > 1 ? DIV_MULINV_MODM_CACHE_THRESHOLD - 1 : 1, 2280, 0},
+        {DIV_MULINV_MODM_CACHE_THRESHOLD, 2284, 0},
+        {571, 2284, 0},
+#ifdef NDEBUG
+        /* Release 下覆盖大块长（含 DIV_MULINV_MUL_CACHE_THRESHOLD 及其两侧，以及 mn > nb） */
+        {1728, 5184, 0},
+        {DIV_MULINV_MUL_CACHE_THRESHOLD, 2 * DIV_MULINV_MUL_CACHE_THRESHOLD, DIV_MULINV_MUL_CACHE_THRESHOLD},
+        {DIV_MULINV_MUL_CACHE_THRESHOLD + 64, 2 * (DIV_MULINV_MUL_CACHE_THRESHOLD + 64),
+         DIV_MULINV_MUL_CACHE_THRESHOLD + 64},
+#endif
+    };
+
+    for (size_t c_index = 0; c_index < ARRAY_SIZE(cases); ++c_index) {
+        const mp_size_t nb = cases[c_index].nb;
+        const mp_size_t nq = cases[c_index].nq;
+        const mp_size_t na = nb + nq;
+        const mp_size_t ni =
+            cases[c_index].ni_override ? cases[c_index].ni_override : lmmp_div_inv_size_(nq, nb);
+
+        mp_ptr n0 = alloc_limbs(na), n_work = alloc_limbs(na), n_ref = alloc_limbs(na);
+        mp_ptr d = alloc_limbs(nb), inv = alloc_limbs(ni);
+        mp_ptr q = alloc_limbs(nq + 1), q_ref = alloc_limbs(nq + 1);
+
+        for (int mode = 0; mode < 4; ++mode) {
+            random_limbs(n0, na, &seed);
+            random_limbs(d, nb, &seed);
+            if (mode == 1) {
+                /* 触发 inv_prediv_ 顶 ni+1 limb 全 FF 溢出路径及 qh == 1 */
+                memset(d + (nb > ni + 1 ? nb - (ni + 1) : 0), 0xFF,
+                       (size_t)(nb > ni + 1 ? ni + 1 : nb) * sizeof(mp_limb_t));
+                memset(n0 + nq, 0xFF, (size_t)nb * sizeof(mp_limb_t));
+            } else if (mode == 2) {
+                /* 精确整除（余数全 0）：覆盖 mn == nb 下 R = 0 与 t = LIMB_MAX 边界 */
+                mp_ptr qt = alloc_limbs(nq);
+                random_limbs(qt, nq, &seed);
+                if (nq >= nb) lmmp_mul_(n0, qt, nq, d, nb);
+                else lmmp_mul_(n0, d, nb, qt, nq);
+                lmmp_free(qt);
+            } else if (mode == 3) {
+                /* 极小高位除数 + 全 FF 低段，增大试商修正次数 */
+                memset(d, 0xFF, (size_t)nb * sizeof(mp_limb_t));
+                d[nb - 1] = LIMB_B_2;
+                memset(n0, 0xFF, (size_t)na * sizeof(mp_limb_t));
+            }
+
+            memcpy(n_work, n0, (size_t)na * sizeof(mp_limb_t));
+            memcpy(n_ref, n0, (size_t)na * sizeof(mp_limb_t));
+            lmmp_inv_prediv_(inv, d, nb, ni);
+            mp_limb_t qh = lmmp_div_mulinv_(q, n_work, na, d, nb, inv, ni);
+            mp_limb_t qh_ref = lmmp_div_s_(q_ref, n_ref, na, d, nb);
+            TEST_CHECK_EQ(qh, qh_ref);
+            TEST_CHECK(mpn_eq(q, nq, q_ref, nq));
+            TEST_CHECK(mpn_eq(n_work, nb, n_ref, nb));
+            q[nq] = qh;
+            verify_div_relation(n0, na, d, nb, q, nq + 1, n_work, nb);
+        }
+
+        lmmp_free(n0);
+        lmmp_free(n_work);
+        lmmp_free(n_ref);
+        lmmp_free(d);
+        lmmp_free(inv);
+        lmmp_free(q);
+        lmmp_free(q_ref);
     }
 }
 
@@ -238,6 +414,8 @@ void test_div(void) {
     TEST_RUN("div/single", mod_preinv_1_boundary);
     TEST_RUN("div/general", div_general_relation);
     TEST_RUN("div/normalized", div_s_normalized_relation);
+    TEST_RUN("div/general", div_shortq_and_aliasing);
+    TEST_RUN("div/mulinv", div_mulinv_paths);
     TEST_RUN("div/basecase_divide", div_basecase_vs_divide);
     TEST_RUN("div/inv", inv_1_inv_2_1);
 }

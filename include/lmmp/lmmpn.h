@@ -1005,13 +1005,13 @@ LMMP_INLINE mp_size_t lmmp_div_inv_size_(mp_size_t nq, mp_size_t nb) {
 }
 
 /**
- * @brief 除法前的逆元预计算，[dst,ni] = invappr( (ni+1 MSLs of numa) + 1 ) / B
+ * @brief 除法前的逆元预计算，取 [numa,na] 最高 ni+1 个 limb 加 1 后求近似倒数并截去最低 limb
  * @param dst 输出预计算逆元的缓冲区，长度为ni
- * @param numa 输入操作数，长度为na
- * @param na 输入操作数的 limb 长度
+ * @param numa 输入除数，长度为na
+ * @param na 输入除数的 limb 长度
  * @param ni 预计算逆元的目标尺寸
  * @warning na>=ni>0, MSB(numa)=1, eqsep(dst,numa), dst!=NULL, numa!=NULL
- * @note if (ni=na) [dst,na] = (B^(2*na)-1) / [numa,na] - B^na
+ * @note 满足 B^ni <= B^ni + [dst,ni] < B^(na+ni) / [numa,na]，保证分块估商不偏大
  */
 LMMP_API void lmmp_inv_prediv_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_size_t ni);
 
@@ -1037,18 +1037,18 @@ LMMP_API void lmmp_inv_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_size_t nf);
 LMMP_API void lmmp_bninv_(mp_ptr dstq, mp_srcptr numa, mp_size_t na, mp_size_t ni);
 
 /**
- * @brief 乘法逆元除法
+ * @brief 预计算逆元大数除法
  * @param dstq 输出商的缓冲区，长度至少为na-nb
- * @param numa 输入被除数（长度na），运算后存储余数（长度nb）
+ * @param numa 输入被除数（长度na），运算后低 nb 个 limb 存储余数
  * @param na 被除数的 limb 长度
  * @param numb 输入除数，长度为nb
  * @param nb 除数的 limb 长度
  * @param invappr 预计算的近似逆元，长度为ni
  * @param ni 预计算逆元的 limb 长度
- * @return 商的最高位（qh）
- * @warning na>=nb>=ni>0, MSB(numb)=1, [invappr,ni]=inv_prediv([numb,nb]), sep(dstq,numa,numb,invappr))
- *          dstq!=NULL, numa!=NULL, numb!=NULL, invappr!=NULL
- * @note qh:[dstq,na-1]=[numa,na] div x, [numa,1]=[numa,na] mod x, return qh
+ * @return 商的最高位（qh，取值 [0|1]）
+ * @warning na>=nb>=ni>0, MSB(numb)=1, [invappr,ni]=inv_prediv([numb,nb],ni),
+ *          sep(dstq,numa,numb,invappr), dstq!=NULL, numa!=NULL, numb!=NULL, invappr!=NULL
+ * @note qh:[dstq,na-nb] = [numa,na] div [numb,nb], [numa,nb] = [numa,na] mod [numb,nb], return qh
  */
 LMMP_API mp_limb_t
 lmmp_div_mulinv_(mp_ptr dstq, mp_ptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb, mp_srcptr invappr, mp_size_t ni);

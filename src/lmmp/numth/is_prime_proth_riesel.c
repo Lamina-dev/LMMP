@@ -31,6 +31,7 @@
 */
 
 #include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
@@ -42,6 +43,14 @@
 #include "numth/redc.h"
 
 #define K2N_RIESEL_WITNESS_MAX 65535u
+
+/* 见证搜索的隐式契约：P*P+4 与 S=P^2+2 按 A < 2^32 传入 k2n_mod_small/k2n_jacobi_small，
+   且 P 以 uint 输出、试除上界以 ushort 饱和，故上界不得超出 ushort 域。 */
+LMMP_STATIC_ASSERT(K2N_RIESEL_WITNESS_MAX <= 0xffffu, "riesel witness bound must fit ushort");
+LMMP_STATIC_ASSERT((ulong)K2N_RIESEL_WITNESS_MAX * K2N_RIESEL_WITNESS_MAX + 4 <= 0xffffffffu,
+                   "P*P+4 must stay below 2^32");
+/* proth_find_witness 以 ushort 下标遍历短素数表，表长不得超出其计数域。 */
+LMMP_STATIC_ASSERT(PRIME_SHORT_TABLE_SIZE <= 0x10000, "proth witness loop index is ushort");
 
 /**
  * @brief 根据 limb 长度估算多 limb 形式试除上界

@@ -20,12 +20,33 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "impl/lmmp_sync.h"
 #include "impl/prime_table.h"
 #include "impl/str_conv.h"
 #include "impl/tmp_alloc.h"
 #include "impl/trialdiv.h"
 
+
+LMMP_STATIC_ASSERT(sizeof(void*) == 8, "64-bit architecture required");
+LMMP_STATIC_ASSERT(sizeof(size_t) == 8, "size_t must be 64-bit");
+LMMP_STATIC_ASSERT(sizeof(mp_limb_t) == 8 && LIMB_BITS == 64 && LIMB_BYTES == sizeof(mp_limb_t),
+                   "mp_limb_t must match LIMB_BITS/LIMB_BYTES");
+LMMP_STATIC_ASSERT(LLIMB_BITS * 2 == LIMB_BITS && sizeof(unsigned) * 8 >= LLIMB_BITS,
+                   "half-limb values must fit unsigned");
+LMMP_STATIC_ASSERT(sizeof(unsigned long long) * 8 == LIMB_BITS, "clzll/ctzll assume 64-bit limbs");
+LMMP_STATIC_ASSERT(MP_CHAR_BITS == 8 && MP_LONG_BITS == LIMB_BITS, "byte/long width assumptions");
+LMMP_STATIC_ASSERT(MP_UCHAR_MAX == 0xff && MP_USHORT_MAX == 0xffff, "uchar/ushort must be 8/16-bit");
+LMMP_STATIC_ASSERT((unsigned long)MP_USHORT_MAX * MP_USHORT_MAX <= MP_UINT_MAX,
+                   "ushort squares must fit uint");
+LMMP_STATIC_ASSERT(MP_UINT_MAX == 0xffffffffu, "uint must be 32-bit");
+LMMP_STATIC_ASSERT(MP_ULONG_MAX == LIMB_MAX && MP_SIZE_MAX == (mp_size_t)LIMB_MAX,
+                   "ulong/mp_size_t must span a full limb");
+LMMP_STATIC_ASSERT(LIMB_B_2 == ((mp_limb_t)1 << (LIMB_BITS - 1)) && LIMB_B_4 == (LIMB_B_2 >> 1)
+                       && LIMB_B_8 == (LIMB_B_2 >> 2),
+                   "LIMB_B_2/4/8 must equal B/2, B/4, B/8");
+LMMP_STATIC_ASSERT(LMMP_BITSET_BITS == sizeof(lmmp_bitset_t) * 8 && LMMP_BITSET_BYTES == sizeof(lmmp_bitset_t),
+                   "bitset macros must match lmmp_bitset_t width");
 
 /* 进程引用计数：三张常量表进程共享，计数归零才释放。
  * init 用线程局部标志保证每线程只计一次（幂等）；deinit 无条件减一。
