@@ -273,7 +273,8 @@ static int measure_modm_point(tune_state* state, const lmmp_tune_options* option
     lmmp_tune_verbosef(options, "modm %llu %llu %llu %.6f %.6f %.6f %.6f %.6f %.6f %d %d %u %d\n",
                        (unsigned long long)nb, (unsigned long long)nq, (unsigned long long)ni, us[0], mad[0], us[1],
                        mad[1], us[2], mad[2], b_feasible, c_feasible, retries, all_stable);
-    score_modm_point(state, nb, us, b_feasible, c_feasible);
+    if (all_stable)
+        score_modm_point(state, nb, us, b_feasible, c_feasible);
     return EXIT_SUCCESS;
 }
 
@@ -310,9 +311,11 @@ static int measure_mul_point(tune_state* state, const lmmp_tune_options* options
     lmmp_tune_verbosef(options, "mul %llu %llu %llu %.6f %.6f %.6f %.6f %u %d\n", (unsigned long long)nb,
                        (unsigned long long)nq, (unsigned long long)ni, low_us, low_mad, high_us, high_mad, retries,
                        stable ? 1 : 0);
-    for (int c = MUL_CAND_MIN; c <= MUL_CAND_MAX; c += MUL_CAND_STEP) {
-        state->mul_scores[c] += ni >= (mp_size_t)c ? high_us : low_us;
-        ++state->mul_counts[c];
+    if (stable) {
+        for (int c = MUL_CAND_MIN; c <= MUL_CAND_MAX; c += MUL_CAND_STEP) {
+            state->mul_scores[c] += ni >= (mp_size_t)c ? high_us : low_us;
+            ++state->mul_counts[c];
+        }
     }
     return EXIT_SUCCESS;
 }

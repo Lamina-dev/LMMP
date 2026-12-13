@@ -105,7 +105,7 @@ static mp_limb_t lmmp_div_basecase_unbalance_(
 
     TEMP_DECL;
     /* 单块分段接力申请 tmp[PART_SIZE+nq+2] 与 ov[nq+1]，兼顾 LMMP_TUNE 运行时阈值 */
-    mp_ptr restrict work = TALLOC_TYPE(PART_SIZE + 2 * nq + 3, mp_limb_t);
+    mp_ptr work = TALLOC_TYPE(PART_SIZE + 2 * nq + 3, mp_limb_t);
     mp_ptr restrict tmp = work;
     mp_ptr restrict ov = work + PART_SIZE + nq + 2;
 
@@ -304,7 +304,7 @@ static void lmmp_div_submul_unbalance_(
     }
 
     TEMP_DECL;
-    mp_ptr restrict work = TALLOC_TYPE(PART_SIZE + 2 * nq + 1, mp_limb_t);
+    mp_ptr work = TALLOC_TYPE(PART_SIZE + 2 * nq + 1, mp_limb_t);
     mp_ptr restrict tmp = work;
     mp_ptr restrict ov = work + PART_SIZE + nq + 1;
 
