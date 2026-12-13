@@ -22,18 +22,19 @@
 
 // 除法阈值：当操作数规模超过此值时，使用分治除法算法
 #define DIV_DIVIDE_THRESHOLD 50
-// 乘法逆元L阈值：用于选择乘法逆元计算策略的临界值
+// 预逆除法阈值：除数长度不低于 L 且被除数长度不低于 2*N 时改走 lmmp_div_mulinv_
 #define DIV_MULINV_L_THRESHOLD 427
-// 乘法逆元N阈值：用于选择乘法逆元计算策略的临界值
 #define DIV_MULINV_N_THRESHOLD 1736
+// 预逆除法逆元乘积缓存阈值：块长 ni 不低于此值时启用 FFT 乘法缓存复用 invappr 变换
+#define DIV_MULINV_MUL_CACHE_THRESHOLD 2345
+// 预逆除法余数更新阈值：除数长度 nb 不低于此值时卷绕梅森积改用 FFT 缓存
+#define DIV_MULINV_MODM_CACHE_THRESHOLD 927
+// 预逆除法余数更新低档阈值：除数长度 nb 不低于此值时由普通乘法改走梅森分发（不缓存）
+#define DIV_MULINV_MODM_THRESHOLD 64
 // 牛顿迭代求逆阈值：超过此规模使用牛顿迭代法求逆
 #define INV_NEWTON_THRESHOLD 21
 // 梅森变换求逆阈值：超过此规模牛顿步残差积走梅森乘法（分发入口，dc/fft）
 #define INV_MODM_THRESHOLD 64
-// 梅森变换乘法逆元阈值：卷绕余数更新的梅森积改用缓存（仅 fft）的分界
-#define DIV_MULINV_MODM_CACHE_THRESHOLD 427
-// 同上场景的低档：朴素直乘改走梅森乘法（分发入口，不缓存）的分界
-#define DIV_MULINV_MODM_THRESHOLD 64
 // Toom-22乘法阈值：超过此规模使用Toom-22乘法
 #define MUL_TOOM22_THRESHOLD 20
 // Toom-33乘法阈值：超过此规模使用Toom-33乘法

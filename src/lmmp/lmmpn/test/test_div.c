@@ -255,6 +255,94 @@ TEST_CASE("div/general", div_shortq_and_aliasing) {
     }
 }
 
+TEST_CASE("div/mulinv", div_mulinv_paths) {
+    u64 seed = 0x9e3779b97f4a7c15ull;
+    typedef struct {
+        mp_size_t nb, nq, ni_override;
+    } MulinvCase;
+    const MulinvCase cases[] = {
+        /* 普通乘法档（nb < DIV_MULINV_MODM_THRESHOLD）与阈值两侧 */
+        {40, 80, 0},
+        {DIV_MULINV_MODM_THRESHOLD > 1 ? DIV_MULINV_MODM_THRESHOLD - 1 : 1, 1200, 0},
+        {DIV_MULINV_MODM_THRESHOLD, 1200, 0},
+        /* mn == nb（梅森分发与 FFT 缓存档）及奇数商/单块/1 limb 尾块 */
+        {64, 64, 64},
+        {128, 256, 0},
+        {384, 767, 0},
+        {512, 1024, 0},
+        {512, 2049, 0},
+        {576, 2305, 0},
+        {1024, 2047, 0},
+        {1024, 2048, 0},
+        {1024, 4103, 0},
+        /* mn > nb（非对齐尺寸） */
+        {DIV_MULINV_MODM_CACHE_THRESHOLD > 1 ? DIV_MULINV_MODM_CACHE_THRESHOLD - 1 : 1, 2280, 0},
+        {DIV_MULINV_MODM_CACHE_THRESHOLD, 2284, 0},
+        {571, 2284, 0},
+#ifdef NDEBUG
+        /* Release 下覆盖大块长（含 DIV_MULINV_MUL_CACHE_THRESHOLD 及其两侧，以及 mn > nb） */
+        {1728, 5184, 0},
+        {DIV_MULINV_MUL_CACHE_THRESHOLD, 2 * DIV_MULINV_MUL_CACHE_THRESHOLD, DIV_MULINV_MUL_CACHE_THRESHOLD},
+        {DIV_MULINV_MUL_CACHE_THRESHOLD + 64, 2 * (DIV_MULINV_MUL_CACHE_THRESHOLD + 64),
+         DIV_MULINV_MUL_CACHE_THRESHOLD + 64},
+#endif
+    };
+
+    for (size_t c_index = 0; c_index < ARRAY_SIZE(cases); ++c_index) {
+        const mp_size_t nb = cases[c_index].nb;
+        const mp_size_t nq = cases[c_index].nq;
+        const mp_size_t na = nb + nq;
+        const mp_size_t ni =
+            cases[c_index].ni_override ? cases[c_index].ni_override : lmmp_div_inv_size_(nq, nb);
+
+        mp_ptr n0 = alloc_limbs(na), n_work = alloc_limbs(na), n_ref = alloc_limbs(na);
+        mp_ptr d = alloc_limbs(nb), inv = alloc_limbs(ni);
+        mp_ptr q = alloc_limbs(nq + 1), q_ref = alloc_limbs(nq + 1);
+
+        for (int mode = 0; mode < 4; ++mode) {
+            random_limbs(n0, na, &seed);
+            random_limbs(d, nb, &seed);
+            if (mode == 1) {
+                /* 触发 inv_prediv_ 顶 ni+1 limb 全 FF 溢出路径及 qh == 1 */
+                memset(d + (nb > ni + 1 ? nb - (ni + 1) : 0), 0xFF,
+                       (size_t)(nb > ni + 1 ? ni + 1 : nb) * sizeof(mp_limb_t));
+                memset(n0 + nq, 0xFF, (size_t)nb * sizeof(mp_limb_t));
+            } else if (mode == 2) {
+                /* 精确整除（余数全 0）：覆盖 mn == nb 下 R = 0 与 t = LIMB_MAX 边界 */
+                mp_ptr qt = alloc_limbs(nq);
+                random_limbs(qt, nq, &seed);
+                if (nq >= nb) lmmp_mul_(n0, qt, nq, d, nb);
+                else lmmp_mul_(n0, d, nb, qt, nq);
+                lmmp_free(qt);
+            } else if (mode == 3) {
+                /* 极小高位除数 + 全 FF 低段，增大试商修正次数 */
+                memset(d, 0xFF, (size_t)nb * sizeof(mp_limb_t));
+                d[nb - 1] = LIMB_B_2;
+                memset(n0, 0xFF, (size_t)na * sizeof(mp_limb_t));
+            }
+
+            memcpy(n_work, n0, (size_t)na * sizeof(mp_limb_t));
+            memcpy(n_ref, n0, (size_t)na * sizeof(mp_limb_t));
+            lmmp_inv_prediv_(inv, d, nb, ni);
+            mp_limb_t qh = lmmp_div_mulinv_(q, n_work, na, d, nb, inv, ni);
+            mp_limb_t qh_ref = lmmp_div_s_(q_ref, n_ref, na, d, nb);
+            TEST_CHECK_EQ(qh, qh_ref);
+            TEST_CHECK(mpn_eq(q, nq, q_ref, nq));
+            TEST_CHECK(mpn_eq(n_work, nb, n_ref, nb));
+            q[nq] = qh;
+            verify_div_relation(n0, na, d, nb, q, nq + 1, n_work, nb);
+        }
+
+        lmmp_free(n0);
+        lmmp_free(n_work);
+        lmmp_free(n_ref);
+        lmmp_free(d);
+        lmmp_free(inv);
+        lmmp_free(q);
+        lmmp_free(q_ref);
+    }
+}
+
 TEST_CASE("div/basecase_divide", div_basecase_vs_divide) {
     u64 seed = 0x1020304050607080ull;
     const mp_size_t sizes[][2] = {
@@ -327,6 +415,7 @@ void test_div(void) {
     TEST_RUN("div/general", div_general_relation);
     TEST_RUN("div/normalized", div_s_normalized_relation);
     TEST_RUN("div/general", div_shortq_and_aliasing);
+    TEST_RUN("div/mulinv", div_mulinv_paths);
     TEST_RUN("div/basecase_divide", div_basecase_vs_divide);
     TEST_RUN("div/inv", inv_1_inv_2_1);
 }

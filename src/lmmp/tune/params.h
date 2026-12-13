@@ -43,6 +43,7 @@ LMMP_API extern mp_size_t lmmp_tune_DIV_MULINV_L_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIV_MULINV_N_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_INV_NEWTON_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_INV_MODM_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_DIV_MULINV_MUL_CACHE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIV_MULINV_MODM_CACHE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIV_MULINV_MODM_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_MUL_MERSENNE_DC_THRESHOLD;
