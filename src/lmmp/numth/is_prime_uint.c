@@ -20,6 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <stdalign.h>
+
 #include "impl/inlines.h"
 #include "impl/longlong.h"
 #include "impl/prime_table.h"
@@ -29,6 +31,7 @@
 #include "numth/is_prime.h"
 
 
+/* dinv = ceil(2^64/n)。t < 2^64，商至多高估 1，只有回绕时 r >= n。 */
 static inline ulong urem32_preinv(ulong t, ulong n, ulong dinv) {
     ulong q = _umul64to64hi_(t, dinv);
     ulong r = t - q * n;
@@ -37,46 +40,42 @@ static inline ulong urem32_preinv(ulong t, ulong n, ulong dinv) {
 }
 
 static void powmod2b_u32(uint b, uint d, int ebits, uint n, ulong dinv, uint* py2, uint* pyb) {
-    ulong xb = b;
-    if (xb >= n)
-        xb = urem32_preinv(xb, n, dinv);
-
-    if (ebits <= 6) {
-        ulong x2 = urem32_preinv((ulong)1 << d, n, dinv);
-        for (int k = ebits - 2; k >= 0; k--) {
+    /* mr32 的最大值为 17，b^7 可以用 32 bit 精确表示。 */
+    uint w[8];
+    w[0] = 1;
+    w[1] = b;
+    w[2] = b * b;
+    w[3] = w[2] * b;
+    w[4] = w[2] * w[2];
+    w[5] = w[4] * b;
+    w[6] = w[3] * w[3];
+    w[7] = w[6] * b;
+    /* 首窗至多 6 位，2^top 可直接表示。后续各窗并行推进两条幂链。 */
+    int bit = ebits > 6 ? ebits - 6 : 0;
+    uint top = d >> bit;
+    ulong x2 = urem32_preinv((ulong)1 << top, n, dinv);
+    ulong xb = w[top >> 3];
+    xb = urem32_preinv(xb * xb, n, dinv);
+    xb = urem32_preinv(xb * xb, n, dinv);
+    xb = urem32_preinv(xb * xb, n, dinv);
+    xb = urem32_preinv(xb * w[top & 7], n, dinv);
+    while (bit >= 3) {
+        bit -= 3;
+        uint k = (d >> bit) & 7;
+        for (int j = 0; j < 3; ++j) {
+            x2 = urem32_preinv(x2 * x2, n, dinv);
             xb = urem32_preinv(xb * xb, n, dinv);
-            if ((d >> k) & 1)
-                xb = urem32_preinv(xb * b, n, dinv);
         }
-        *py2 = (uint)x2;
-        *pyb = (uint)xb;
-        return;
+        x2 = urem32_preinv(x2 << k, n, dinv);
+        xb = urem32_preinv(xb * w[k], n, dinv);
     }
-
-    ulong x2 = urem32_preinv((ulong)1 << (d >> (ebits - 6)), n, dinv);
-    for (int k = ebits - 2; k >= ebits - 6; k--) {
+    while (bit-- > 0) {
+        x2 = urem32_preinv(x2 * x2, n, dinv);
         xb = urem32_preinv(xb * xb, n, dinv);
-        if ((d >> k) & 1)
-            xb = urem32_preinv(xb * b, n, dinv);
-    }
-    if (n < (1u << 31)) {
-        for (int k = ebits - 7; k >= 0; k--) {
-            x2 = urem32_preinv(x2 * x2, n, dinv);
-            x2 <<= (d >> k) & 1;
-            xb = urem32_preinv(xb * xb, n, dinv);
-            if ((d >> k) & 1)
-                xb = urem32_preinv(xb * b, n, dinv);
-        }
+        uint k = (d >> bit) & 1;
+        x2 <<= k;
         if (x2 >= n) x2 -= n;
-    } else {
-        for (int k = ebits - 7; k >= 0; k--) {
-            x2 = urem32_preinv(x2 * x2, n, dinv);
-            x2 <<= (d >> k) & 1;
-            if (x2 >= n) x2 -= n;
-            xb = urem32_preinv(xb * xb, n, dinv);
-            if ((d >> k) & 1)
-                xb = urem32_preinv(xb * b, n, dinv);
-        }
+        if (k) xb = urem32_preinv(xb * b, n, dinv);
     }
     *py2 = (uint)x2;
     *pyb = (uint)xb;
@@ -95,19 +94,23 @@ static int sprp_check_u32(uint y, ulong t, uint n, ulong dinv) {
     return 0;
 }
 
+/* 对齐，使得此表正好在一条缓存行中 */
+alignas(64) static const unsigned char mr32[] = {
+    5, 5, 11, 5, 7, 13, 5, 7, 11, 3, 3, 11,
+    11, 15, 7, 5, 13, 11, 5, 7, 5, 5, 13, 3,
+    7, 7, 15, 15, 11, 3, 5, 11, 13, 7, 5, 17,
+    13, 5, 11, 7, 3, 5, 11, 15, 13, 15, 3, 3,
+    7, 3, 7, 3, 7, 3, 15, 15, 5, 3, 13, 11,
+    5, 3, 5, 5,
+};
+
+LMMP_STATIC_ASSERT(sizeof(mr32) == 64, "mr32 must match >> 26");
+
 LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(uint n) {
     lmmp_param_assert(n > 2);
     lmmp_param_assert(n % 2 == 1);
 
-    uint base = dj_base49[((0x3AC69A35UL * n) & 0xFFFFFFFFUL) >> 21] + 3;
-    if (n % base == 0 || base % n == 0) {
-        if (n > base)
-            return false;
-        for (uint p = 3; p * p <= n; p += 2)
-            if (n % p == 0) return false;
-        return true;
-    }
-
+    uint base = mr32[(n * 0x7DF1E311u) >> 26];
     ulong dinv = MP_ULONG_MAX / n + 1;
     ulong d;
     ulong t;
