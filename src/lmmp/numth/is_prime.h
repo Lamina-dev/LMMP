@@ -189,31 +189,122 @@ static inline int ip2_mont_sprp_stage2_(
     return 0;
 }
 
-/*
-    5 乘小基底普通域约减上下文（供伪平方与 GRH-MR 的 3 链交错幂复用）：
-    算 (v * k) mod n，要求 v < n，k < 2^33；
-    s = clz(n1)，D = (n << s) 高 64 位，inv1 = lmmp_inv_1_(D)，
-    J = B + inv1 - 4 = (j1 << 64) | j0，u = floor((T << s) / 2^97)，
-    由 0 <= T/n - floor(u*J / 2^95) < 1 知商差在 [0|1]，一次条件减即可归约到 [0,n)
-*/
+/**
+ * @brief 蒙域 SPRP 第二阶段（提取上限 2^cap_j 的 2-进循环群投影）
+ * @param v 已计算好的 a^d mod n（蒙域表示，d = (n-1)/2^t）
+ * @param t v_2(n - 1)，须满足 t >= cap_j
+ * @param cap_j 循环群阶上限对数（仅允许 3 或 4）
+ * @param one 蒙域 1
+ * @param m_1 蒙域 -1
+ * @param n 模数（128 位奇数）
+ * @param ninv n 对 B^2 的正逆元
+ * @param y_out 当 k_out >= 2 时写入投影 a^((n-1)/2^cap_j) mod n（蒙域）
+ * @param k_out 返回投影的 2-进阶指数 k in [0..cap_j]
+ * @return 通过强伪素数测试返回 1，判定合数返回 0
+ */
+static inline int ip2_mont_sprp_stage2_cyc_(
+    u128 v, slong t, int cap_j, u128 one, u128 m_1, u128 n, u128 ninv,
+    u128* y_out, int* k_out
+) {
+    slong skip = t - cap_j;
+    lmmp_debug_assert(cap_j == 3 || cap_j == 4);
+    lmmp_debug_assert(skip >= 0);
+
+    if (v == one || v == m_1) {
+        *k_out = (v == m_1 && skip == 0) ? 1 : 0;
+        return 1;
+    }
+    for (slong rem = skip; rem > 0; rem--) {
+        v = mont2_sqr(v, n, ninv);
+        if (v == m_1) {
+            *k_out = (rem == 1) ? 1 : 0;
+            return 1;
+        }
+    }
+
+    u128 y = v;
+    u128 y2 = mont2_sqr(y, n, ninv);
+    if (y2 == m_1) {
+        *y_out = y;
+        *k_out = 2;
+        return 1;
+    }
+    u128 y4 = mont2_sqr(y2, n, ninv);
+    if (y4 == m_1) {
+        *y_out = y;
+        *k_out = 3;
+        return 1;
+    }
+    if (cap_j == 4) {
+        u128 y8 = mont2_sqr(y4, n, ninv);
+        if (y8 == m_1) {
+            *y_out = y;
+            *k_out = 4;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief 5 乘小基底普通域约减与 2-limb 蒙域复用上下文（供伪平方与 GRH-MR 的 3 链交错幂共用）
+ *
+ * 计算 (v * k) mod n，要求 v < n，k < 2^33；
+ * s = clz(n1)，D = (n << s) 高 64 位，inv1 = lmmp_inv_1_(D)，
+ * J = B + inv1 - 4 = (j1 << 64) | j0，u = floor((T << s) / 2^97)，
+ * 由 0 <= T/n - floor(u*J / 2^95) < 1 知商差在 [0, 1]，一次条件减即可归约到 [0, n)。
+ */
 typedef struct {
-    u128 n;
-    u128 ninv;
-    u128 R2;
-    u128 one;
-    u128 m_1;
-    ulong n0;
-    ulong n1;
-    ulong j0;
-    ulong jmask;
-    int s;
+    u128 n;      /**< 模数（128 位奇数） */
+    u128 ninv;   /**< n^(-1) mod B^2（B = 2^64，正逆元） */
+    u128 R2;     /**< B^4 mod n（蒙域转换常数） */
+    u128 one;    /**< 蒙域中的 1（即 B^2 mod n） */
+    u128 m_1;    /**< 蒙域中的 -1（即 (n - 1) * B^2 mod n） */
+    ulong n0;    /**< 模数 n 的低 64 位 limb */
+    ulong n1;    /**< 模数 n 的高 64 位 limb */
+    ulong j0;    /**< 归一化逆元修正量 J = B + inv1 - 4 的低 64 位 */
+    ulong jmask; /**< J 的高 64 位进位掩码（-(ulong)(J >> 64)，取 0 或全 1） */
+    int s;       /**< n1 的前导零位数 clz(n1)，用于左移归一化 */
 } ip2_small_ctx;
 
 /* 计算蒙域预处理量 ninv（n 对 B^2 的正逆元）与 R2（B^4 mod n） */
 void lmmp_ip2_mont_preinv_(u128* ninv, u128* R2, u128 n);
 
-/* 3 链交错 5 乘 2-bit 固定窗奇基底 MR：遍历 prime_short_table[1 .. cnt-1]，
-   m1_out 非空时同步记录 b^((n-1)/2) == -1 (mod n) */
+/**
+ * @brief 初始化 2-limb 蒙域上下文并计算 2^exp mod n（蒙域表示）
+ * @param ctx 仅需预先填写 ctx->n，返回前填入 ninv、R2、one 与 m_1
+ * @param exp 指数（exp >= 1）
+ * @param ebits exp 的有效位数
+ * @warning ctx->n 须为 2-limb 奇数且 exp >= 1
+ * @return 2^exp mod n 的蒙域表示
+ */
+u128 lmmp_ip2_mont_pow2_ctx_(ip2_small_ctx* ctx, u128 exp, int ebits);
+
+/**
+ * @brief 全宽 2-limb 蒙域的基底 2 强伪素数测试（兼输出 GRH-MR 循环群上下文）
+ * @param ctx 仅需预先填写 ctx->n，通过时回填 ninv、R2、one、m_1
+ * @param d 奇部分 d = (n - 1) >> t
+ * @param ebits d 的有效位数
+ * @param t v_2(n - 1)
+ * @param cap_j 循环群阶上限对数：0 表示普通 MR，3 或 4 表示提取 2^cap_j 阶投影
+ * @param y_out cap_j != 0 且 k_out >= 2 时返回 2^((n-1)/2^cap_j) mod n（蒙域）
+ * @param k_out cap_j != 0 时返回该投影的 2-进阶指数 k in [0..cap_j]
+ * @return 通过基底 2 强 MR 返回 true，否则返回 false
+ */
+bool lmmp_ip2_mont_sprp2_cyc_(
+    ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cap_j, u128* y_out, int* k_out
+);
+
+/**
+ * @brief 3 链交错 5 乘 2-bit 固定窗奇素数基底 Miller-Rabin 测试
+ * @param ctx 已初始化 5 乘小基底上下文（含 n, ninv, R2, one, m_1 及斜率信息）
+ * @param d 奇部分指数 d = (n - 1) >> t
+ * @param ebits d 的有效位数
+ * @param t v_2(n - 1)
+ * @param cnt 测试前 cnt 个素数基底（遍历 prime_short_table[1 .. cnt-1]，须满足 cnt <= 225）
+ * @param m1_out 可选输出标志指针；非空时记录是否存在基底满足 b^((n-1)/2) == -1 (mod n)
+ * @return 全部受测基底通过返回 1，检出合数返回 0
+ */
 int lmmp_ip2_small_3ch_mr_(
     const ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cnt, int* m1_out
 );

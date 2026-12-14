@@ -332,6 +332,16 @@ TEST_CASE("numth/prime", prob_prime_2) {
         {0x800000035f5a7854ull, 0x024690fc2c1cab2dull, true, "prime with least|D|=211"},
         {0x80000023e5c609bfull, 0xa5c985498fc11b3dull, true, "prime with least|D|=227"},
         {0x8000000be28e524cull, 0x609ffaaa3f5d4dd5ull, true, "prime with least|D|=211"},
+        {0x8000000000000000ull, 0x00000000000002a9ull, true, "2^127+681 (s=3 M=8 prime)"},
+        {0x8000000000000000ull, 0x0000000000000111ull, true, "2^127+273 (s=4 M=16 prime)"},
+        {0x8000000000000000ull, 0x0000000000000221ull, true, "2^127+545 (s=5 M=16 prime)"},
+        {0x8000000000000000ull, 0x000000000000001dull, true, "2^127+29 (t=2,3|n-1 prime)"},
+        {0x8000000000000000ull, 0x000000000000007bull, true, "2^127+123 (t=1,5|n-1 prime)"},
+        {0x8000000000000000ull, 0x00000000000000fbull, true, "2^127+251 (t=1,9|n-1 prime)"},
+        {0x000000000060335full, 0x1e6ab44203ea2533ull, true, "1+2*3^54 (h=1 edge prime)"},
+        {0x80000000085d6e59ull, 0x8022fc7f7a4c04a5ull, false, "128-bit t=2 3-adic pass 5-adic fail"},
+        {0x80000148d87c8db9ull, 0x1d24554de7d53479ull, false, "128-bit t=3 cyclic counterexample"},
+        {0x8000855bc8da9528ull, 0xdfae72a39d1fe7a9ull, false, "128-bit s=3 8th-root counterexample"},
     };
     for (size_t c_index = 0; c_index < ARRAY_SIZE(cases); ++c_index) {
         const struct prime_case c = cases[c_index];

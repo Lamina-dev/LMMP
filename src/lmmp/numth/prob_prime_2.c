@@ -199,6 +199,27 @@ static int mont2_lucas_strong_(u128 n, u128 ninv, u128 R2) {
     return 1;
 }
 
+u128 lmmp_ip2_mont_pow2_ctx_(ip2_small_ctx* ctx, u128 exp, int ebits) {
+    u128 n = ctx->n;
+    lmmp_ip2_mont_preinv_(&ctx->ninv, &ctx->R2, n);
+    ctx->one = ip2_mont_to_mont1_(1, ctx->R2, n, ctx->ninv);
+    ctx->m_1 = ip2_mont_to_mont2_(n - 1, ctx->R2, n, ctx->ninv);
+    return mont2_powmod_2_(exp, ebits, ctx->R2, n, ctx->ninv);
+}
+
+bool lmmp_ip2_mont_sprp2_cyc_(
+    ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cap_j, u128* y_out, int* k_out
+) {
+    u128 n = ctx->n;
+    u128 y = lmmp_ip2_mont_pow2_ctx_(ctx, d, ebits);
+    if (cap_j == 0) {
+        return ip2_mont_sprp_stage2_(y, t, ctx->one, ctx->m_1, n, ctx->ninv, NULL) != 0;
+    }
+    return ip2_mont_sprp_stage2_cyc_(
+               y, t, cap_j, ctx->one, ctx->m_1, n, ctx->ninv, y_out, k_out
+           ) != 0;
+}
+
 bool lmmp_ip2_mont_sprp2_(mp_limb_t lo, mp_limb_t hi, u128* ninv_out, u128* R2_out, int* m1_out) {
     lmmp_param_assert(hi > 0 && (lo & 1) == 1);
 

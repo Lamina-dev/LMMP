@@ -709,8 +709,10 @@ LMMP_API int lmmp_is_prime_2_psquare_(mp_limb_t lo, mp_limb_t hi);
  * @param hi 待判断数的高 64 位
  * @warning hi>0, lo%2==1
  * @note 无试除法（面向已过概率测试的证明场景）。
- *       依据广义黎曼猜想下的分段显式素数基底上界（82..112 bit 取系数 0.190，
- *       113..128 bit 取系数 0.195，最多 242 个素数基底）；若 n < SWbound 返回 -1。
+ *       按输入位长与 t = v_2(n-1) 查 188 项有限位长表（常规 91..225 轮；
+ *       t >= 3 启用封顶 8/16 阶 2-进循环群检查降至 71..177 / 71..169 轮；
+ *       t <= 2 提取 {3,5,7,11,13} 奇素因子循环群检查并自适应截断至 78..195 / 71..169 轮）；
+ *       若 n < SWbound 返回 -1。
  * @return 0 = 合数；1 = 素数（GRH 条件下确定性）；-1 = 小于 SWbound 范围
  */
 LMMP_API int lmmp_is_prime_2_grhmr_(mp_limb_t lo, mp_limb_t hi);
