@@ -64,6 +64,11 @@ extern const ulong lmmp_ip2_trial_primes_[32][4];
 /* GRH-MR 覆盖下界 2^120 的高 limb 阈值：hi >= 2^56 <=> n >= 2^120（位长 b >= 121） */
 #define LMMP_IP2_GRH_MIN_HI ((mp_limb_t)1 << 56)
 
+/* 加强版伪平方无条件确定性覆盖上界 floor(10^(75/2)) ≈ 2^124.57 */
+#define LMMP_IP2_PS_MAX_HI ((mp_limb_t)0x17ca5342cf4859dbULL)
+#define LMMP_IP2_PS_MAX_LO ((mp_limb_t)0x8616cb9f6f263bb9ULL)
+#define LMMP_IP2_PS_MAX    ((((u128)LMMP_IP2_PS_MAX_HI) << 64) | LMMP_IP2_PS_MAX_LO)
+
 /**
  * @brief u32 档双基底强伪素数内核（基底 2 + 独立的 64 项哈希基底，普通域免蒙域算术）
  * @param n 待判断的数
@@ -73,6 +78,15 @@ extern const ulong lmmp_ip2_trial_primes_[32][4];
  * @return 若 n 为素数，返回 true，否则返回 false
  */
 LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(uint n);
+
+/**
+ * @brief SW-MR 无条件确定性素性测试（仅覆盖 [2^64, LMMP_IP2_SWBOUND)）
+ * @param lo 待测奇数低 64 位
+ * @param hi 待测奇数高 64 位
+ * @warning hi>0, lo%2==1, ((u128)hi<<64|lo) < LMMP_IP2_SWBOUND
+ * @return 若 n 为素数返回 true，否则返回 false
+ */
+bool lmmp_ip2_sw_(mp_limb_t lo, mp_limb_t hi);
 
 /**
  * @brief 1.5-limb sloppy 算术的基底 2 强伪素数测试
@@ -85,6 +99,16 @@ LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(uint n);
  * @return 通过基底 2 强 MR 返回 true，否则返回 false
  */
 bool lmmp_ip2_ll_sprp2_(mp_limb_t lo, mp_limb_t hi, int* m1_out);
+
+/**
+ * @brief 1.5-limb sloppy 算术计算 2^exp mod n != 1
+ * @param lo 待测奇数低 64 位
+ * @param hi 待测奇数高 64 位
+ * @param exp 指数（exp >= 1）
+ * @warning hi>0, lo%2==1, hi<LMMP_IP2_LL_SPRP2_HI_BOUND, exp>=1
+ * @return 若 2^exp != 1 (mod n) 返回 true，否则返回 false
+ */
+bool lmmp_ip2_ll_pow2_not_one_(mp_limb_t lo, mp_limb_t hi, ulong exp);
 
 /**
  * @brief 1.5-limb sloppy 算术的伪平方基底 2 + 前 cnt 个素数三链 MR 完整内核
@@ -196,6 +220,17 @@ static inline u128 ip2_mont_sub_(u128 a, u128 b, u128 n) {
 
 static inline u128 ip2_mont_neg_(u128 a, u128 n) {
     return a == 0 ? a : n - a;
+}
+
+/* 基底 2 专用蒙域幂 y = 2^d * B^2 mod n（ebits = bitlen(d)，d >= 1） */
+static inline u128 ip2_mont_pow2_(u128 d, int ebits, u128 R2, u128 n, u128 ninv) {
+    int k = ebits > 6 ? 6 : ebits;
+    u128 v = ip2_mont_to_mont1_((ulong)1 << (ulong)(d >> (ebits - k)), R2, n, ninv);
+    for (int bit = ebits - k - 1; bit >= 0; bit--) {
+        v = mont2_sqr(v, n, ninv);
+        if ((d >> bit) & 1) v = ip2_mont_dbl_(v, n);
+    }
+    return v;
 }
 
 /* 蒙域 SPRP 第二阶段：m1_out 非空时同步记录 b^((n-1)/2) == -1 (mod n) */
@@ -336,6 +371,34 @@ bool lmmp_ip2_mont_sprp2_cyc_(
 int lmmp_ip2_small_3ch_mr_(
     const ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cnt, int* m1_out
 );
+
+/**
+ * @brief 无试除版 1.5-limb 伪平方确定性测试（hi < LMMP_IP2_LL_6N_HI_BOUND）
+ * @param lo 待测奇数低 64 位
+ * @param hi 待测奇数高 64 位
+ * @warning hi>0, lo%2==1, hi<LMMP_IP2_LL_6N_HI_BOUND
+ * @return 0 = 合数；1 = 素数；-1 = 见证搜索截断超限
+ */
+int lmmp_ip2_psquare_ll_(mp_limb_t lo, mp_limb_t hi);
+
+/**
+ * @brief 复用基底 2 SPRP 蒙域预计算的无试除伪平方确定性测试
+ * @param n 待测 2-limb 奇数（须满足 n <= LMMP_IP2_PS_MAX 且 hi >= LMMP_IP2_LL_6N_HI_BOUND）
+ * @param ninv n 对 B^2 的正逆元
+ * @param R2 B^4 mod n
+ * @param m1 调用方基底 2 SPRP 是否已检出 2^((n-1)/2) == -1 (mod n)
+ * @return 0 = 合数；1 = 素数；-1 = 见证搜索截断超限
+ */
+int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1);
+
+/**
+ * @brief 复用基底 2 SPRP 蒙域预计算的 GRH-MR 确定性测试
+ * @param n 待测 2-limb 奇数（须满足 hi >= LMMP_IP2_GRH_MIN_HI）
+ * @param ninv n 对 B^2 的正逆元
+ * @param R2 B^4 mod n
+ * @return 0 = 合数；1 = GRH 条件下素数
+ */
+int lmmp_ip2_grhmr_from_sprp2_(u128 n, u128 ninv, u128 R2);
 
 static inline void ip2_init_small_ctx_(ip2_small_ctx* ctx) {
     ulong n1 = _u128high(ctx->n), n0 = _u128low(ctx->n);

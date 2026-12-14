@@ -944,10 +944,9 @@ static LMMP_NOINLINE int ip2_grhmr_t12_cyc_odd(
     return ip2_small_3ch_mr_cyc_gen(&ctx, h, hbits, target_cnt, fallback_cnt, req_kl, &st);
 }
 
-int lmmp_is_prime_2_grhmr_(mp_limb_t lo, mp_limb_t hi) {
-    lmmp_param_assert(hi > 0 && (lo & 1) == 1);
-    if (hi < LMMP_IP2_GRH_MIN_HI) return -1;
-    u128 n = ((u128)hi << 64) | lo;
+int lmmp_ip2_grhmr_from_sprp2_(u128 n, u128 ninv, u128 R2) {
+    ulong lo = _u128low(n), hi = _u128high(n);
+    lmmp_param_assert(hi >= LMMP_IP2_GRH_MIN_HI && (lo & 1) == 1);
 
     u128 nm1 = n - 1;
     slong t;
@@ -962,9 +961,10 @@ int lmmp_is_prime_2_grhmr_(mp_limb_t lo, mp_limb_t hi) {
         if (ip2_select_t12_odd(d, t, &ell, &e, &h)) {
             return ip2_grhmr_t12_cyc_odd(n, t, grh_table_idx(hi), ell, e, h);
         }
-        if (!lmmp_ip2_mont_sprp2_(lo, hi, &ctx.ninv, &ctx.R2, NULL)) return 0;
-        ctx.one = ip2_mont_to_mont1_(1, ctx.R2, n, ctx.ninv);
-        ctx.m_1 = ip2_mont_to_mont2_(nm1, ctx.R2, n, ctx.ninv);
+        ctx.ninv = ninv;
+        ctx.R2 = R2;
+        ctx.one = ip2_mont_to_mont1_(1, R2, n, ninv);
+        ctx.m_1 = ip2_mont_to_mont2_(nm1, R2, n, ninv);
         ip2_init_small_ctx_(&ctx);
         int cnt = grh_prime_count(hi, 0);
         return lmmp_ip2_small_3ch_mr_(&ctx, d, ebits, t, cnt, NULL);

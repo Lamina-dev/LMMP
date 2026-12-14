@@ -56,6 +56,17 @@ bool lmmp_trialdiv_(mp_srcptr np, mp_size_t nn, ushort N);
 bool lmmp_trialdiv_2_range_(mp_limb_t lo, mp_limb_t hi, ushort start_pi, ushort N);
 
 /**
+ * @brief 双 limb 小素因子提取：从 [q,2] 中除尽所有 <= N 完整块内的奇素数，并累乘至 [F,2]
+ * @param q 待分解奇余因子（2 limb，就地写回剩余余因子 [q,2]）
+ * @param F 已提取因子积（2 limb，就地更新 [F,2]，调用方须预先初始化如 2^t）
+ * @param N 试除上界提示（实际覆盖所有含 <=N 素数的完整块之并）
+ * @warning q!=NULL, F!=NULL, (q[0] | q[1]) != 0, (q[0] & 1) == 1
+ * @note 复用全局素数块积表与 64 位 GM 表，块内用 mont1_redc 过滤并用两步 64 位 Hensel
+ *       精确除法除尽素数幂；一旦 F >= q 即提前结束。
+ */
+void lmmp_trialdiv_2_extract_(mp_ptr q, mp_ptr F, ushort N);
+
+/**
  * @brief Proth/Riesel 专用试除法：利用 B^w mod t 判定 k*2^n + sign 是否存在 <= N 档位的奇素数因子
  * @param k 奇数系数（> 0，通常 < 2^32）
  * @param n 指数（2 的幂次，> 0）

@@ -530,6 +530,14 @@ bool lmmp_ip2_ll_sprp2_(mp_limb_t lo, mp_limb_t hi, int* m1_out) {
     return ll_small_sprp_stage2(y, t, n, minv, m1_out) != 0;
 }
 
+bool lmmp_ip2_ll_pow2_not_one_(mp_limb_t lo, mp_limb_t hi, ulong exp) {
+    lmmp_param_assert(hi > 0 && (lo & 1) == 1 && hi < LMMP_IP2_LL_SPRP2_HI_BOUND && exp >= 1);
+    u128 n = ((u128)hi << 64) | lo;
+    u128 minv = ll_small_preinv(n);
+    int ebits = 64 - lmmp_leading_zeros_(exp);
+    return ll_small_2_powmod((u128)exp, ebits, n, minv) != 1;
+}
+
 /**
  * @brief 标量乘后经 3-mul sloppy 归约到非规范剩余 [0, 3*n)
  * @param a 2-limb 被乘数
@@ -941,10 +949,9 @@ static int ll_small_is_prime_mr8(u128 n, u128 minv, u128 d, int ebits, slong t) 
     return !ip2_mr8_is_exception(n);
 }
 
-int lmmp_is_prime_2_sw_(mp_limb_t lo, mp_limb_t hi) {
-    lmmp_param_assert(hi > 0 && (lo & 1) == 1);
+bool lmmp_ip2_sw_(mp_limb_t lo, mp_limb_t hi) {
     u128 n = ((u128)hi << 64) | lo;
-    if (n >= LMMP_IP2_SWBOUND) return -1;
+    lmmp_param_assert(hi > 0 && (lo & 1) == 1 && n < LMMP_IP2_SWBOUND);
 
     slong t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
@@ -952,11 +959,11 @@ int lmmp_is_prime_2_sw_(mp_limb_t lo, mp_limb_t hi) {
     u128 minv = ll_small_preinv(n);
     u128 y = ll_small_2_powmod(d, ebits, n, minv);
 
-    if (!ll_small_sprp_stage2(y, t, n, minv, NULL)) return 0;
+    if (!ll_small_sprp_stage2(y, t, n, minv, NULL)) return false;
 
     if (hi < LMMP_IP2_MR8_HI_BOUND)
-        return ll_small_is_prime_mr8(n, minv, d, ebits, t);
+        return ll_small_is_prime_mr8(n, minv, d, ebits, t) != 0;
 
     int nb = n >= LMMP_IP2_PSI12 ? 12 : 11;
-    return ll_small_is_prime_mr(n, minv, d, ebits, t, nb) ? 1 : 0;
+    return ll_small_is_prime_mr(n, minv, d, ebits, t, nb) != 0;
 }

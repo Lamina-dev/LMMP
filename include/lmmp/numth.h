@@ -675,34 +675,14 @@ LMMP_API int lmmp_prob_prime_2_(mp_limb_t lo, mp_limb_t hi);
 LMMP_API int lmmp_prob_prime_2_notrial_(mp_limb_t lo, mp_limb_t hi);
 
 /**
- * @brief 判断 128 位素数（SW-MR 确定性基底测试）
+ * @brief 判断 128 位素数（分派 SW、相邻 n-1 平方根界缩减、伪平方与 GRH-MR）
  * @param lo 待判断数的低 64 位
  * @param hi 待判断数的高 64 位
  * @warning hi>0, lo%2==1
- * @note 无试除法（面向已过概率测试的证明场景）。
- * @return 0 = 合数；1 = 素数（无条件确定性）；-1 = 超出 SWbound 范围
+ * @note 不进行对 n 的小素数试除，要求输入为奇数。
+ * @return 若 n 为素数，返回 true，否则返回 false
  */
-LMMP_API int lmmp_is_prime_2_sw_(mp_limb_t lo, mp_limb_t hi);
-
-/**
- * @brief 判断 128 位素数（伪平方无条件确定性测试）
- * @param lo 待判断数的低 64 位
- * @param hi 待判断数的高 64 位
- * @warning hi>0, lo%2==1
- * @note 无试除法（面向已过概率测试的证明场景）。
- * @return 0 = 合数；1 = 素数（无条件确定性）；-1 = 超出伪平方表覆盖范围
- */
-LMMP_API int lmmp_is_prime_2_psquare_(mp_limb_t lo, mp_limb_t hi);
-
-/**
- * @brief 判断 128 位素数（GRH 确定性 MR 测试，覆盖 [2^120, 2^128)）
- * @param lo 待判断数的低 64 位
- * @param hi 待判断数的高 64 位
- * @warning hi>0, lo%2==1
- * @note 无试除法（面向已过概率测试的证明场景）。
- * @return 0 = 合数；1 = 素数（GRH 条件下确定性）；-1 = 小于 2^120 范围
- */
-LMMP_API int lmmp_is_prime_2_grhmr_(mp_limb_t lo, mp_limb_t hi);
+LMMP_API bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi);
 
 /**
  * @brief 强 Lucas-Selfridge 测试（大于 128 位）

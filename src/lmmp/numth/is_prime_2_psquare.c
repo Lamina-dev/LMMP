@@ -48,8 +48,6 @@
                由光滑分数鸽笼引理得 n >= (C_m(floor(sqrt((L_{p_y}-1)/2))) + 1) * L_{p_y} > L_{p_y}^(3/2)。
 */
 
-#define PS_MAX_HI 0x17ca5342cf4859dbULL
-#define PS_MAX_LO 0x8616cb9f6f263bb9ULL
 #define PS_NUM_ENTRIES 27
 
 typedef struct {
@@ -116,30 +114,29 @@ static int ps_find_m1_extra(
     return -1;
 }
 
-int lmmp_is_prime_2_psquare_(mp_limb_t lo, mp_limb_t hi) {
-    lmmp_param_assert(hi > 0 && (lo & 1) == 1);
-    lmmp_debug_assert(prime_short_table[33] == 139);
-
-    if (hi > PS_MAX_HI || (hi == PS_MAX_HI && lo > PS_MAX_LO)) return -1;
-    if (!ip2_trial_3_137_(lo, hi)) return 0;
-
+int lmmp_ip2_psquare_ll_(mp_limb_t lo, mp_limb_t hi) {
+    lmmp_param_assert(hi > 0 && (lo & 1) == 1 && hi < LMMP_IP2_LL_6N_HI_BOUND);
     u128 n = ((u128)hi << 64) | lo;
+    int cnt = ps_find_cnt(n);
+    lmmp_debug_assert(cnt > 0 && cnt <= 54);
+    return lmmp_ip2_ll_small_psquare_mr_(lo, hi, cnt);
+}
+
+int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1) {
+    ulong lo = _u128low(n), hi = _u128high(n);
+    lmmp_param_assert(hi >= LMMP_IP2_LL_6N_HI_BOUND && (lo & 1) == 1 && n <= LMMP_IP2_PS_MAX);
+
+    if ((lo & 7) == 5 && !m1) return 0;
+
     int cnt = ps_find_cnt(n);
     lmmp_debug_assert(cnt > 0 && cnt <= 75);
 
-    if (hi < LMMP_IP2_LL_6N_HI_BOUND) {
-        return lmmp_ip2_ll_small_psquare_mr_(lo, hi, cnt);
-    }
-
     ip2_small_ctx ctx;
     ctx.n = n;
-    int m1 = 0;
-
-    if (!lmmp_ip2_mont_sprp2_(lo, hi, &ctx.ninv, &ctx.R2, &m1)) return 0;
-    if ((lo & 7) == 5 && !m1) return 0;
-
-    ctx.one = ip2_mont_to_mont1_(1, ctx.R2, n, ctx.ninv);
-    ctx.m_1 = ip2_mont_to_mont2_(n - 1, ctx.R2, n, ctx.ninv);
+    ctx.ninv = ninv;
+    ctx.R2 = R2;
+    ctx.one = ip2_mont_to_mont1_(1, R2, n, ninv);
+    ctx.m_1 = ip2_mont_to_mont2_(n - 1, R2, n, ninv);
     ip2_init_small_ctx_(&ctx);
 
     slong t;
