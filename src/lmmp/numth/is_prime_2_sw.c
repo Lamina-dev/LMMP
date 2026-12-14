@@ -21,6 +21,7 @@
  */
 
 #include "impl/lmmp_macro.h"
+#include "impl/prime_table.h"
 #include "numth/is_prime.h"
 
 /*
@@ -43,95 +44,127 @@
    SW 上界须落在 GRH 查表的位长 b >= 82 段，且 psi_12 档在其之前。 */
 LMMP_STATIC_ASSERT((u128)LMMP_IP2_LL_SPRP2_HI_BOUND * 12 <= ((u128)1 << 32),
                    "12*n must fit 96 bits for the 1.5-limb window");
+LMMP_STATIC_ASSERT((u128)LMMP_IP2_LL_6N_HI_BOUND * 6 <= ((u128)1 << 32),
+                   "6*n must fit 96 bits for the 1.5-limb sloppy window");
+LMMP_STATIC_ASSERT((u128)LMMP_IP2_LL_UNRED227_HI_BOUND * 6 * 227 <= ((u128)1 << 32),
+                   "6*227*n must fit 96 bits for unreduced 1.5-limb psquare");
+LMMP_STATIC_ASSERT(LMMP_IP2_LL_SPRP2_HI_BOUND < LMMP_IP2_LL_6N_HI_BOUND,
+                   "12*n bound must precede 6*n bound");
+LMMP_STATIC_ASSERT(LMMP_IP2_PS_CUTOFF_PRIMES < PRIME_SHORT_TABLE_SIZE,
+                   "psquare cutoff must index the short prime table");
 LMMP_STATIC_ASSERT(LMMP_IP2_SWBOUND * 246 < ((u128)1 << 96), "246*n must fit 3 limbs");
 LMMP_STATIC_ASSERT(LMMP_IP2_PSI12 < LMMP_IP2_SWBOUND, "psi_12 must precede the SW bound");
 LMMP_STATIC_ASSERT(LMMP_IP2_SWBOUND > ((u128)1 << 81), "SW bound must imply bit length >= 82");
+LMMP_STATIC_ASSERT(
+    (u128)6 * LMMP_IP2_MR8_HI_BOUND * 6859ULL < ((u128)1 << 32),
+    "2-bit unreduced window for {3..19} fits 96 bits under MR8 bound"
+);
 
-/* minv = floor(B^3 / n)：2^192 除以 n 的商 */
-static void ll_small_preinv(u128* minv, u128 n) {
-    ulong q[3], nn[4] = {0, 0, 0, 1}, d[2];
+/**
+ * @brief 预计算 1.5-limb sloppy 算术所需双 limb 逆元 minv
+ * @param n 2-limb 奇模数（hi > 0）
+ * @return 128 位逆元 minv = floor(B^3 / n) - B^2（高 64 位为 floor(B^2 / n)）
+ * @note 先以 lmmp_inv_2_1_ 求归一化 3-by-2 逆元得高 limb，再经一步 _udiv_qr_3by2 补齐低 limb。
+ */
+static inline u128 ll_small_preinv(u128 n) {
+    int s = lmmp_leading_zeros_(_u128high(n));
+    u128 D = n << s;
+    ulong d1 = _u128high(D), d0 = _u128low(D);
+    ulong di = lmmp_inv_2_1_(d1, d0);
+    u128 J = ((u128)1 << 64) + di;
+    ulong minv1 = (ulong)(J >> (64 - s));
+    u128 rn = (-((u128)minv1 * n)) << s;
+    ulong minv0, rem1, rem0;
 
-    _u128store(d, n);
-    lmmp_div_2_(q, nn, 4, d);
-    *minv = ((u128)q[1] << 64) | q[0];
+    _udiv_qr_3by2(minv0, rem1, rem0, _u128high(rn), _u128low(rn), 0, d1, d0, di);
+    (void)rem1;
+    (void)rem0;
+    return ((u128)minv1 << 64) | minv0;
 }
 
-/* 平方 + sloppy 归约到非规范剩余 < 6n */
-static inline void ll_small_sqrmod_sloppy(
-    ulong* r1, ulong* r0, ulong a1, ulong a0,
-    ulong n1, ulong n0, ulong minv1, ulong minv0
-) {
+/**
+ * @brief 2-limb 平方并以 9 乘 1.5-limb sloppy 归约到非规范剩余
+ * @param a 2-limb 输入值（须满足 a < 2^96）
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @return 非规范剩余（范围 [0, 6*n)）
+ * @warning 须满足 a < 2^96 且模数落在 1.5-limb 窗口内。
+ * @note 单链延迟优先路径使用此 9 乘核。
+ */
+static inline u128 ll_small_sqrmod_sloppy(u128 a, u128 n, u128 minv) {
+    ulong a1 = _u128high(a), a0 = _u128low(a);
+    ulong n1 = _u128high(n), n0 = _u128low(n);
+    ulong minv1 = _u128high(minv), minv0 = _u128low(minv);
+
     /* a < 2^96，故 2*a1 与 a1^2 均装入单 limb。两处交叉积只取高位，
        x64 的 mulx 两输出同寄存器时保留高位。 */
 #if defined(LMMP_ASM_X64) && !defined(LMMP_SLOPPY_NO_FUSED)
     ulong l, h, t, u;
     __asm__(
         /* 平方，先倍增高 limb */
-        "lea  (%[b], %[b]), %[t]      \n\t"
-        "imul  %[b], %[b]             \n\t"
-        "mulx  %[a], %[l], %[h]       \n\t"
-        "mulx  %[t], %[t], %[u]       \n\t"
-        "add   %[t], %[h]             \n\t"
-        "adc   %[u], %[b]             \n\t"
+        "lea  (%[b], %[b]), %[t]         \n\t"
+        "imul  %[b], %[b]                \n\t"
+        "mulx  %[a], %[l], %[h]          \n\t"
+        "mulx  %[t], %[t], %[u]          \n\t"
+        "add   %[t], %[h]                \n\t"
+        "adc   %[u], %[b]                \n\t"
         /* 近似商 (b, a) */
-        "mov   %[h], %[a]             \n\t"
-        "mulx  %[v], %[t], %[t]       \n\t"
-        "mov   %[b], %[a]             \n\t"
-        "mulx  %[w], %[u], %[u]       \n\t"
-        "mulx  %[v], %[a], %[b]       \n\t"
-        "add   %[t], %[a]             \n\t"
-        "adc   $0, %[b]               \n\t"
-        "add   %[u], %[a]             \n\t"
-        "adc   $0, %[b]               \n\t"
+        "mov   %[h], %[a]                \n\t"
+        "mulx  %[v], %[t], %[t]          \n\t"
+        "mov   %[b], %[a]                \n\t"
+        "mulx  %[w], %[u], %[u]          \n\t"
+        "mulx  %[v], %[a], %[b]          \n\t"
+        "add   %[t], %[a]                \n\t"
+        "adc   $0, %[b]                  \n\t"
+        "add   %[u], %[a]                \n\t"
+        "adc   $0, %[b]                  \n\t"
         /* 减去商与模数乘积的低双 limb */
-        "imul  %[n], %[b]             \n\t"
-        "mov   %[a], %[t]             \n\t"
-        "imul  %[m], %[t]             \n\t"
-        "mulx  %[n], %[a], %[u]       \n\t"
-        "sub   %[a], %[l]             \n\t"
-        "sbb   %[u], %[h]             \n\t"
-        "sub   %[b], %[h]             \n\t"
-        "sub   %[t], %[h]             \n\t"
+        "imul  %[n], %[b]                \n\t"
+        "mov   %[a], %[t]                \n\t"
+        "imul  %[m], %[t]                \n\t"
+        "mulx  %[n], %[a], %[u]          \n\t"
+        "sub   %[a], %[l]                \n\t"
+        "sbb   %[u], %[h]                \n\t"
+        "sub   %[b], %[h]                \n\t"
+        "sub   %[t], %[h]                \n\t"
         : [a] "+&d"(a0), [b] "+&r"(a1), [l] "=&r"(l), [h] "=&r"(h),
           [t] "=&r"(t), [u] "=&r"(u)
         : [n] "r"(n0), [m] "r"(n1), [v] "r"(minv1), [w] "r"(minv0)
         : "cc");
-    *r0 = l;
-    *r1 = h;
+    return ((u128)h << 64) | l;
 #elif defined(LMMP_ASM_ARM64) && !defined(LMMP_SLOPPY_NO_FUSED)
     ulong l, h, t, u;
     __asm__(
         /* 平方，先倍增高 limb */
-        "lsl   %[t], %[b], #1         \n\t"
-        "mul   %[l], %[a], %[a]       \n\t"
-        "umulh %[h], %[a], %[a]       \n\t"
-        "mul   %[u], %[a], %[t]       \n\t"
-        "umulh %[a], %[a], %[t]       \n\t"
-        "mul   %[b], %[b], %[b]       \n\t"
-        "adds  %[h], %[h], %[u]       \n\t"
-        "adc   %[b], %[b], %[a]       \n\t"
+        "lsl   %[t], %[b], #1            \n\t"
+        "mul   %[l], %[a], %[a]          \n\t"
+        "umulh %[h], %[a], %[a]          \n\t"
+        "mul   %[u], %[a], %[t]          \n\t"
+        "umulh %[a], %[a], %[t]          \n\t"
+        "mul   %[b], %[b], %[b]          \n\t"
+        "adds  %[h], %[h], %[u]          \n\t"
+        "adc   %[b], %[b], %[a]          \n\t"
         /* 近似商 (b, a) */
-        "umulh %[t], %[h], %[v]       \n\t"
-        "umulh %[u], %[b], %[w]       \n\t"
-        "mul   %[a], %[b], %[v]       \n\t"
-        "umulh %[b], %[b], %[v]       \n\t"
-        "adds  %[a], %[a], %[t]       \n\t"
-        "adc   %[b], %[b], xzr        \n\t"
-        "adds  %[a], %[a], %[u]       \n\t"
-        "adc   %[b], %[b], xzr        \n\t"
+        "umulh %[t], %[h], %[v]          \n\t"
+        "umulh %[u], %[b], %[w]          \n\t"
+        "mul   %[a], %[b], %[v]          \n\t"
+        "umulh %[b], %[b], %[v]          \n\t"
+        "adds  %[a], %[a], %[t]          \n\t"
+        "adc   %[b], %[b], xzr           \n\t"
+        "adds  %[a], %[a], %[u]          \n\t"
+        "adc   %[b], %[b], xzr           \n\t"
         /* 减去商与模数乘积的低双 limb */
-        "mul   %[t], %[a], %[n]       \n\t"
-        "umulh %[u], %[a], %[n]       \n\t"
-        "subs  %[l], %[l], %[t]       \n\t"
-        "sbc   %[h], %[h], %[u]       \n\t"
-        "msub  %[h], %[a], %[m], %[h] \n\t"
-        "msub  %[h], %[b], %[n], %[h] \n\t"
+        "mul   %[t], %[a], %[n]          \n\t"
+        "umulh %[u], %[a], %[n]          \n\t"
+        "subs  %[l], %[l], %[t]          \n\t"
+        "sbc   %[h], %[h], %[u]          \n\t"
+        "msub  %[h], %[a], %[m], %[h]    \n\t"
+        "msub  %[h], %[b], %[n], %[h]    \n\t"
         : [a] "+&r"(a0), [b] "+&r"(a1), [l] "=&r"(l), [h] "=&r"(h),
           [t] "=&r"(t), [u] "=&r"(u)
         : [n] "r"(n0), [m] "r"(n1), [v] "r"(minv1), [w] "r"(minv0)
         : "cc");
-    *r0 = l;
-    *r1 = h;
+    return ((u128)h << 64) | l;
 #else
     ulong s[3], q[2];
     u128 t;
@@ -139,70 +172,188 @@ static inline void ll_small_sqrmod_sloppy(
     _usqr128to192_(a1, a0, s);
     _umulhi128_sloppy_(s[2], s[1], minv1, minv0, q);
     t = _umul128to128_(q[1], q[0], n1, n0);
-    _sub_ddmmss(*r1, *r0, s[1], s[0], _u128high(t), _u128low(t));
+    return (((u128)s[1] << 64) | s[0]) - t;
 #endif
 }
 
-/* 平方 + 归约到规范剩余 [0, n) */
-static inline void ll_small_sqrmod(
-    ulong* r1, ulong* r0, ulong a1, ulong a0,
-    ulong n1, ulong n0, ulong minv1, ulong minv0
-) {
-    ll_small_sqrmod_sloppy(r1, r0, a1, a0, n1, n0, minv1, minv0);
-    while (*r1 > n1 || (*r1 == n1 && *r0 >= n0))
-        _sub_ddmmss(*r1, *r0, *r1, *r0, n1, n0);
+/**
+ * @brief 2-limb 平方并以打包交叉积 8 乘 1.5-limb sloppy 归约到非规范剩余
+ * @param a 2-limb 输入值（须满足 a < 2^96）
+ * @param np 打包模数参数 np = n0 + (n1 << 32)
+ * @param n0 模数低 64 位
+ * @param minv 128 位预计算逆元
+ * @return 非规范剩余（范围 [0, 6*n)，高 64 位小于 2^32）
+ * @warning 须满足 a < 2^96 且 6*n < 2^96，使余数高 64 位 r1 < 2^32。
+ * @note 2/3 链交错吞吐路径使用此 8 乘核。
+ */
+static inline u128 ll_small_sqrmod_sloppy_8(u128 a, ulong np, ulong n0, u128 minv) {
+    ulong a1 = _u128high(a), a0 = _u128low(a);
+    ulong minv1 = _u128high(minv), minv0 = _u128low(minv);
+
+    /* 利用 6n < 2^96 => r1 < 2^32，以 qp*np - lo(q0*n0) 一次乘法提取 (q0*n1 + q1*n0) mod 2^32，总乘法 9 -> 8。 */
+#if defined(LMMP_ASM_X64) && !defined(LMMP_SLOPPY_NO_FUSED)
+    ulong l, h, t, u;
+    __asm__(
+        /* 平方，先倍增高 limb */
+        "lea  (%[b], %[b]), %[t]         \n\t"
+        "imul  %[b], %[b]                \n\t"
+        "mulx  %[a], %[l], %[h]          \n\t"
+        "mulx  %[t], %[t], %[u]          \n\t"
+        "add   %[t], %[h]                \n\t"
+        "adc   %[u], %[b]                \n\t"
+        /* 近似商 (b, a) */
+        "mov   %[h], %[a]                \n\t"
+        "mulx  %[v], %[t], %[t]          \n\t"
+        "mov   %[b], %[a]                \n\t"
+        "mulx  %[w], %[u], %[u]          \n\t"
+        "mulx  %[v], %[a], %[b]          \n\t"
+        "add   %[t], %[a]                \n\t"
+        "adc   $0, %[b]                  \n\t"
+        "add   %[u], %[a]                \n\t"
+        "adc   $0, %[b]                  \n\t"
+        /* 打包交叉积计算 (q*n) mod B^2，32 位 sub/sbb 自动零扩展高 32 位 */
+        "mov   %[a], %[t]                \n\t"
+        "mulx  %[n], %[a], %[u]          \n\t"
+        "shl   $32, %[b]                 \n\t"
+        "add   %[t], %[b]                \n\t"
+        "imul  %[m], %[b]                \n\t"
+        "sub   %[a], %[b]                \n\t"
+        "shr   $32, %[b]                 \n\t"
+        "sub   %[a], %[l]                \n\t"
+        "sbb   %k[u], %k[h]              \n\t"
+        "sub   %k[b], %k[h]              \n\t"
+        : [a] "+&d"(a0), [b] "+&r"(a1), [l] "=&r"(l), [h] "=&r"(h),
+          [t] "=&r"(t), [u] "=&r"(u)
+        : [n] "r"(n0), [m] "r"(np), [v] "r"(minv1), [w] "r"(minv0)
+        : "cc");
+    return ((u128)h << 64) | l;
+#elif defined(LMMP_ASM_ARM64) && !defined(LMMP_SLOPPY_NO_FUSED)
+    ulong l, h, t, u;
+    __asm__(
+        /* 平方，先倍增高 limb */
+        "lsl   %[t], %[b], #1            \n\t"
+        "mul   %[l], %[a], %[a]          \n\t"
+        "umulh %[h], %[a], %[a]          \n\t"
+        "mul   %[u], %[a], %[t]          \n\t"
+        "umulh %[a], %[a], %[t]          \n\t"
+        "mul   %[b], %[b], %[b]          \n\t"
+        "adds  %[h], %[h], %[u]          \n\t"
+        "adc   %[b], %[b], %[a]          \n\t"
+        /* 近似商 (b, a) */
+        "umulh %[t], %[h], %[v]          \n\t"
+        "umulh %[u], %[b], %[w]          \n\t"
+        "mul   %[a], %[b], %[v]          \n\t"
+        "umulh %[b], %[b], %[v]          \n\t"
+        "adds  %[a], %[a], %[t]          \n\t"
+        "adc   %[b], %[b], xzr           \n\t"
+        "adds  %[a], %[a], %[u]          \n\t"
+        "adc   %[b], %[b], xzr           \n\t"
+        /* 打包交叉积计算 (q*n) mod B^2，32 位写入自动零扩展高 32 位 */
+        "mul   %[t], %[a], %[n]          \n\t"
+        "umulh %[u], %[a], %[n]          \n\t"
+        "add   %[b], %[a], %[b], lsl #32 \n\t"
+        "mul   %[b], %[b], %[m]          \n\t"
+        "sub   %[b], %[b], %[t]          \n\t"
+        "lsr   %[b], %[b], #32           \n\t"
+        "subs  %[l], %[l], %[t]          \n\t"
+        "sbc   %w[h], %w[h], %w[u]       \n\t"
+        "sub   %w[h], %w[h], %w[b]       \n\t"
+        : [a] "+&r"(a0), [b] "+&r"(a1), [l] "=&r"(l), [h] "=&r"(h),
+          [t] "=&r"(t), [u] "=&r"(u)
+        : [n] "r"(n0), [m] "r"(np), [v] "r"(minv1), [w] "r"(minv0)
+        : "cc");
+    return ((u128)h << 64) | l;
+#else
+    ulong s[3], q[2];
+    ulong pl, ph, qp, cross, r0, r1;
+    u128 p;
+
+    _usqr128to192_(a1, a0, s);
+    _umulhi128_sloppy_(s[2], s[1], minv1, minv0, q);
+    p = (u128)q[0] * n0;
+    pl = _u128low(p);
+    ph = _u128high(p);
+    qp = q[0] + (q[1] << 32);
+    cross = (qp * np - pl) >> 32;
+    r0 = s[0] - pl;
+    r1 = (ulong)(uint)(s[1] - ph - (s[0] < pl) - cross);
+    return ((u128)r1 << 64) | r0;
+#endif
 }
 
-/* 2-limb 值规范化到 [0, n) */
-static inline void ll_small_reduce2_precise(
-    ulong* r1, ulong* r0, ulong x1, ulong x0, ulong n1, ulong n0, ulong minv1
-) {
-    ulong t[2];
+/**
+ * @brief 2-limb 平方并精确归约到规范剩余区间 [0, n)
+ * @param a 2-limb 输入值
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @return 规范剩余 a^2 mod n
+ * @warning 输入须满足 a < 2^96 且模数落在 1.5-limb 窗口内。
+ */
+static inline u128 ll_small_sqrmod(u128 a, u128 n, u128 minv) {
+    u128 r = ll_small_sqrmod_sloppy(a, n, minv);
 
-    _umullo128x64_(n1, n0, _umul64to64hi_(x1, minv1), t);
-    _sub_ddmmss(x1, x0, x1, x0, t[1], t[0]);
-    while (x1 > n1 || (x1 == n1 && x0 >= n0))
-        _sub_ddmmss(x1, x0, x1, x0, n1, n0);
-    *r0 = x0;
-    *r1 = x1;
+    while (r >= n) r -= n;
+    return r;
 }
 
-/* r = a * b 截断（小基底免约简乘） */
-static inline void ll_small_mul1_(ulong* r1, ulong* r0, ulong a1, ulong a0, ulong b) {
-    ulong t[2];
+/**
+ * @brief 将 2-limb 中间值精确规约到规范剩余 [0, n)
+ * @param x 待规约的 128 位值
+ * @param n 2-limb 奇模数
+ * @param minv1 预计算逆元高 64 位
+ * @return 规范剩余 x mod n
+ * @warning 须满足 x < 2^96 且模数为 2-limb 奇数。
+ * @note 先按 x1 * minv1 高位估商扣减，再经至多两次条件减法规范化到 [0, n)。
+ */
+static inline u128 ll_small_reduce2_precise(u128 x, u128 n, ulong minv1) {
+    ulong q = _umul64to64hi_(_u128high(x), minv1);
 
-    _umullo128x64_(a1, a0, b, t);
-    *r0 = t[0];
-    *r1 = t[1];
+    x -= (u128)q * n;
+    while (x >= n) x -= n;
+    return x;
 }
 
-static void ll_small_2_powmod(
-    ulong y[2], u128 d, int ebits, ulong n1, ulong n0, ulong minv1, ulong minv0
-) {
+/**
+ * @brief 1.5-limb 普通域基底 2 模幂运算
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @return 规范剩余 2^d mod n
+ * @warning 须满足 12*n < 2^96，使逢 1 左移倍增后的平方输入仍小于 2^96。
+ * @note 最高可一次装入 6 bit 前缀，之后每步用 9 乘 sloppy 平方并在 d 的 1 位后直接翻倍。
+ */
+static u128 ll_small_2_powmod(u128 d, int ebits, u128 n, u128 minv) {
     int k = ebits > 6 ? 6 : ebits;
-    int bit;
-    ulong r1 = 0, r0 = (ulong)1 << (ulong)(d >> (ebits - k));
+    u128 xr = (u128)1 << (ulong)(d >> (ebits - k));
 
-    for (bit = ebits - k - 1; bit >= 0; bit--) {
-        ll_small_sqrmod_sloppy(&r1, &r0, r1, r0, n1, n0, minv1, minv0);
-        if ((d >> bit) & 1) _add_ssaaaa(r1, r0, r1, r0, r1, r0);
+    for (int bit = ebits - k - 1; bit >= 0; bit--) {
+        xr = ll_small_sqrmod_sloppy(xr, n, minv);
+        if ((d >> bit) & 1) xr += xr;
     }
-    ll_small_reduce2_precise(&y[1], &y[0], r1, r0, n1, n0, minv1);
+    return ll_small_reduce2_precise(xr, n, _u128high(minv));
 }
 
-/* 二次探测第二阶段（普通域规范剩余比较）：m1_out 非空时记录 b^((n-1)/2) == -1 (mod n) */
-static inline int ll_small_sprp_stage2(
-    ulong y1, ulong y0, slong t, ulong nm1_1, ulong nm1_0,
-    ulong n1, ulong n0, ulong minv1, ulong minv0, int* m1_out
-) {
-    if (y1 == 0 && y0 == 1) return 1;
-    if (y1 == nm1_1 && y0 == nm1_0) {
+/**
+ * @brief 1.5-limb 强伪素数二次探测第二阶段检验
+ * @param y 初始幂值 a^d mod n（规范剩余）
+ * @param t 二次幂指标 t = v_2(n - 1)
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @param m1_out 可选输出指针，非空且命中 a^((n-1)/2) == -1 (mod n) 时置 1
+ * @return 通过该基底强伪素数检测返回 1，否则返回 0
+ */
+static inline int ll_small_sprp_stage2(u128 y, slong t, u128 n, u128 minv, int* m1_out) {
+    u128 nm1 = n - 1;
+
+    if (y == 1) return 1;
+    if (y == nm1) {
         if (m1_out != NULL && t == 1) *m1_out = 1;
         return 1;
     }
     for (slong rem = t - 1; rem > 0; rem--) {
-        ll_small_sqrmod(&y1, &y0, y1, y0, n1, n0, minv1, minv0);
-        if (y1 == nm1_1 && y0 == nm1_0) {
+        y = ll_small_sqrmod(y, n, minv);
+        if (y == nm1) {
             if (m1_out != NULL && rem == 1) *m1_out = 1;
             return 1;
         }
@@ -210,122 +361,157 @@ static inline int ll_small_sprp_stage2(
     return 0;
 }
 
-/* 三基底交错幂 y1 = b1^d, y2 = b2^d, y3 = b3^d */
-static void ll_small_powmod_3_(
-    ulong y1[2], ulong y2[2], ulong y3[2],
-    ulong b1,    ulong b2,    ulong b3,    u128  d, int ebits,
-    ulong n1,    ulong n0,    ulong minv1, ulong minv0
+/**
+ * @brief 三基底交错 1-bit 免约简模幂运算（打包 8 乘核）
+ * @param y1 第一基底规范输出指针
+ * @param y2 第二基底规范输出指针
+ * @param y3 第三基底规范输出指针
+ * @param b1 第一奇素数基底
+ * @param b2 第二奇素数基底
+ * @param b3 第三奇素数基底
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @warning 须满足 6*n < 2^96 且 6*max(b)*n < 2^96。
+ * @note 高位至多合并 3 bit 后以打包 8 乘平方与免约简标量乘交错推进三链。
+ */
+static void ll_small_powmod_3(
+    u128* y1, u128* y2, u128* y3,
+    ulong b1, ulong b2, ulong b3, u128 d, int ebits, u128 n, u128 minv
 ) {
-    ulong xr1 = 0, xr0, yr1 = 0, yr0, zr1 = 0, zr0;
+    u128 xr, yr, zr;
     int bit;
 
     if (ebits >= 3) {
         ulong bit1 = (ulong)(d >> (ebits - 2)) & 1;
         ulong bit2 = (ulong)(d >> (ebits - 3)) & 1;
 
-        xr0 = b1 * b1;
-        yr0 = b2 * b2;
-        zr0 = b3 * b3;
+        xr = b1 * b1;
+        yr = b2 * b2;
+        zr = b3 * b3;
         if (bit1) {
-            xr0 *= b1;
-            yr0 *= b2;
-            zr0 *= b3;
+            xr *= b1;
+            yr *= b2;
+            zr *= b3;
         }
-        xr0 = xr0 * xr0;
-        yr0 = yr0 * yr0;
-        zr0 = zr0 * zr0;
+        xr = xr * xr;
+        yr = yr * yr;
+        zr = zr * zr;
         if (bit2) {
-            xr0 *= b1;
-            yr0 *= b2;
-            zr0 *= b3;
+            xr *= b1;
+            yr *= b2;
+            zr *= b3;
         }
         bit = ebits - 4;
     } else {
-        xr0 = b1;
-        yr0 = b2;
-        zr0 = b3;
+        xr = b1;
+        yr = b2;
+        zr = b3;
         bit = ebits - 2;
     }
 
+    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    ulong minv1 = _u128high(minv);
+
     for (; bit >= 0; bit--) {
-        ll_small_sqrmod_sloppy(&xr1, &xr0, xr1, xr0, n1, n0, minv1, minv0);
-        ll_small_sqrmod_sloppy(&yr1, &yr0, yr1, yr0, n1, n0, minv1, minv0);
-        ll_small_sqrmod_sloppy(&zr1, &zr0, zr1, zr0, n1, n0, minv1, minv0);
+        xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
+        yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
+        zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
         if ((d >> bit) & 1) {
-            ll_small_mul1_(&xr1, &xr0, xr1, xr0, b1);
-            ll_small_mul1_(&yr1, &yr0, yr1, yr0, b2);
-            ll_small_mul1_(&zr1, &zr0, zr1, zr0, b3);
+            xr *= b1;
+            yr *= b2;
+            zr *= b3;
         }
     }
-    ll_small_reduce2_precise(&y1[1], &y1[0], xr1, xr0, n1, n0, minv1);
-    ll_small_reduce2_precise(&y2[1], &y2[0], yr1, yr0, n1, n0, minv1);
-    ll_small_reduce2_precise(&y3[1], &y3[0], zr1, zr0, n1, n0, minv1);
+    *y1 = ll_small_reduce2_precise(xr, n, minv1);
+    *y2 = ll_small_reduce2_precise(yr, n, minv1);
+    *y3 = ll_small_reduce2_precise(zr, n, minv1);
 }
 
-/* 双基底交错幂（nb == 11 时末尾两基底用） */
-static void ll_small_powmod_2ch_(
-    ulong y1[2], ulong y2[2], ulong    b1, ulong    b2, u128 d, int ebits,
-    ulong    n1, ulong    n0, ulong minv1, ulong minv0
+/**
+ * @brief 双基底交错 1-bit 免约简模幂运算（打包 8 乘核）
+ * @param y1 第一基底规范输出指针
+ * @param y2 第二基底规范输出指针
+ * @param b1 第一奇素数基底
+ * @param b2 第二奇素数基底
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @warning 须满足 6*n < 2^96 且 6*max(b)*n < 2^96。
+ * @note 专供 SW 11 基底档处理末尾 {31, 37} 双基底。
+ */
+static void ll_small_powmod_2ch(
+    u128* y1, u128* y2, ulong b1, ulong b2, u128 d, int ebits, u128 n, u128 minv
 ) {
-    ulong xr1 = 0, xr0, yr1 = 0, yr0;
+    u128 xr, yr;
     int bit;
 
     if (ebits >= 3) {
         ulong bit1 = (ulong)(d >> (ebits - 2)) & 1;
         ulong bit2 = (ulong)(d >> (ebits - 3)) & 1;
 
-        xr0 = b1 * b1;
-        yr0 = b2 * b2;
+        xr = b1 * b1;
+        yr = b2 * b2;
         if (bit1) {
-            xr0 *= b1;
-            yr0 *= b2;
+            xr *= b1;
+            yr *= b2;
         }
-        xr0 = xr0 * xr0;
-        yr0 = yr0 * yr0;
+        xr = xr * xr;
+        yr = yr * yr;
         if (bit2) {
-            xr0 *= b1;
-            yr0 *= b2;
+            xr *= b1;
+            yr *= b2;
         }
         bit = ebits - 4;
     } else {
-        xr0 = b1;
-        yr0 = b2;
+        xr = b1;
+        yr = b2;
         bit = ebits - 2;
     }
 
+    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    ulong minv1 = _u128high(minv);
+
     for (; bit >= 0; bit--) {
-        ll_small_sqrmod_sloppy(&xr1, &xr0, xr1, xr0, n1, n0, minv1, minv0);
-        ll_small_sqrmod_sloppy(&yr1, &yr0, yr1, yr0, n1, n0, minv1, minv0);
+        xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
+        yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
         if ((d >> bit) & 1) {
-            ll_small_mul1_(&xr1, &xr0, xr1, xr0, b1);
-            ll_small_mul1_(&yr1, &yr0, yr1, yr0, b2);
+            xr *= b1;
+            yr *= b2;
         }
     }
-    ll_small_reduce2_precise(&y1[1], &y1[0], xr1, xr0, n1, n0, minv1);
-    ll_small_reduce2_precise(&y2[1], &y2[0], yr1, yr0, n1, n0, minv1);
+    *y1 = ll_small_reduce2_precise(xr, n, minv1);
+    *y2 = ll_small_reduce2_precise(yr, n, minv1);
 }
 
-/* 确定性奇基底 MR（1.5-limb，基底 2 已由调用方做完）：nb 个基底 {3,5,...} 三链交错 */
+/**
+ * @brief SW 确定性测试的奇基底多链 MR 检验
+ * @param n 2-limb 奇整数
+ * @param minv 128 位预计算逆元
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param t 二次幂指标 t = v_2(n - 1)
+ * @param nb 需检测的奇素数基底数（11 或 12，基底 2 已由调用方完成）
+ * @warning nb 仅支持 11 或 12，且 n 须小于 LMMP_IP2_SWBOUND。
+ * @return 全部受测奇基底通过返回 1，检出合数返回 0
+ */
 static int ll_small_is_prime_mr(u128 n, u128 minv, u128 d, int ebits, slong t, int nb) {
     static const uchar bases[12] = {3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41};
-    ulong n1 = _u128high(n), n0 = _u128low(n);
-    ulong minv1 = _u128high(minv), minv0 = _u128low(minv);
-    ulong nm1[2], y1[2], y2[2], y3[2];
+    u128 y1, y2, y3;
     int j;
 
-    _sub_ddmmss(nm1[1], nm1[0], n1, n0, 0, 1);
-
     for (j = 0; j + 3 <= nb; j += 3) {
-        ll_small_powmod_3_(y1, y2, y3, bases[j], bases[j + 1], bases[j + 2], d, ebits,
-                           n1, n0, minv1, minv0);
-        if (!ll_small_sprp_stage2(y1[1], y1[0], t, nm1[1], nm1[0], n1, n0, minv1, minv0, NULL)) return 0;
-        if (!ll_small_sprp_stage2(y2[1], y2[0], t, nm1[1], nm1[0], n1, n0, minv1, minv0, NULL)) return 0;
-        if (!ll_small_sprp_stage2(y3[1], y3[0], t, nm1[1], nm1[0], n1, n0, minv1, minv0, NULL)) return 0;
+        ll_small_powmod_3(&y1, &y2, &y3, bases[j], bases[j + 1], bases[j + 2], d, ebits, n, minv);
+        if (!ll_small_sprp_stage2(y1, t, n, minv, NULL)) return 0;
+        if (!ll_small_sprp_stage2(y2, t, n, minv, NULL)) return 0;
+        if (!ll_small_sprp_stage2(y3, t, n, minv, NULL)) return 0;
     }
     if (nb == 11) {
-        ll_small_powmod_2ch_(y1, y2, bases[9], bases[10], d, ebits, n1, n0, minv1, minv0);
-        if (!ll_small_sprp_stage2(y1[1], y1[0], t, nm1[1], nm1[0], n1, n0, minv1, minv0, NULL)) return 0;
-        if (!ll_small_sprp_stage2(y2[1], y2[0], t, nm1[1], nm1[0], n1, n0, minv1, minv0, NULL)) return 0;
+        ll_small_powmod_2ch(&y1, &y2, bases[9], bases[10], d, ebits, n, minv);
+        if (!ll_small_sprp_stage2(y1, t, n, minv, NULL)) return 0;
+        if (!ll_small_sprp_stage2(y2, t, n, minv, NULL)) return 0;
     }
     return 1;
 }
@@ -337,16 +523,422 @@ bool lmmp_ip2_ll_sprp2_(mp_limb_t lo, mp_limb_t hi, int* m1_out) {
     slong t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
     int ebits = ip2_bitlen_(d);
-
-    u128 minv;
-    ll_small_preinv(&minv, n);
-    ulong minv1 = _u128high(minv), minv0 = _u128low(minv);
-    ulong nm1_1, nm1_0, y[2];
-    _sub_ddmmss(nm1_1, nm1_0, hi, lo, 0, 1);
+    u128 minv = ll_small_preinv(n);
+    u128 y = ll_small_2_powmod(d, ebits, n, minv);
 
     if (m1_out != NULL) *m1_out = 0;
-    ll_small_2_powmod(y, d, ebits, hi, lo, minv1, minv0);
-    return ll_small_sprp_stage2(y[1], y[0], t, nm1_1, nm1_0, hi, lo, minv1, minv0, m1_out) != 0;
+    return ll_small_sprp_stage2(y, t, n, minv, m1_out) != 0;
+}
+
+/**
+ * @brief 标量乘后经 3-mul sloppy 归约到非规范剩余 [0, 3*n)
+ * @param a 2-limb 被乘数
+ * @param mult 标量乘子（如小基底幂窗项）
+ * @param n 2-limb 奇模数
+ * @param minv1 预计算逆元高 64 位
+ * @return 非规范剩余（范围 [0, 3*n)）
+ * @warning 须满足中间积 x = a * mult < 2^128 且 x1 * minv1 < B^2。
+ */
+static inline u128 ll_small_mul_r3n(u128 a, ulong mult, u128 n, ulong minv1) {
+    u128 x = a * mult;
+    ulong q = _umul64to64hi_(_u128high(x), minv1);
+
+    return x - (u128)q * n;
+}
+
+/**
+ * @brief 基底 2 的 2-bit 窗 3-mul sloppy 模幂运算
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @return 规范剩余 2^d mod n
+ * @warning 仅适用于 6*n < 2^96 的奇数（覆盖 12*n >= 2^96 至 6*n < 2^96 段）。
+ * @note 供伪平方测试在 [2^92.42, 2^93.41) 区间做基底 2 SPRP 使用。
+ */
+static u128 ll_small_2_powmod_2bit_r3n(u128 d, int ebits, u128 n, u128 minv) {
+    ulong minv1 = _u128high(minv);
+    u128 r;
+    int pos;
+
+    if (ebits & 1) {
+        r = 2;
+        pos = ebits - 3;
+    } else {
+        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        r = (u128)1 << w;
+        pos = ebits - 4;
+    }
+    for (; pos >= 0; pos -= 2) {
+        ulong w;
+        r = ll_small_sqrmod_sloppy(r, n, minv);
+        r = ll_small_sqrmod_sloppy(r, n, minv);
+        w = (ulong)(d >> pos) & 3;
+        if (w) r = ll_small_mul_r3n(r, (ulong)1 << w, n, minv1);
+    }
+    return ll_small_reduce2_precise(r, n, minv1);
+}
+
+/**
+ * @brief 单通道 1-bit 免约简模幂运算（9 乘平方核）
+ * @param b 奇素数基底
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @return 规范剩余 b^d mod n
+ * @warning 须满足 hi < LMMP_IP2_LL_UNRED227_HI_BOUND 且 b <= 227。
+ */
+static u128 ll_small_powmod_1_unred(ulong b, u128 d, int ebits, u128 n, u128 minv) {
+    u128 r = b;
+
+    for (int bit = ebits - 2; bit >= 0; bit--) {
+        r = ll_small_sqrmod_sloppy(r, n, minv);
+        if ((d >> bit) & 1) r *= b;
+    }
+    return ll_small_reduce2_precise(r, n, _u128high(minv));
+}
+
+/**
+ * @brief 三通道交错 2-bit 窗 3-mul sloppy 模幂运算（打包 8 乘平方核）
+ * @param y1 第一基底规范输出指针
+ * @param y2 第二基底规范输出指针
+ * @param y3 第三基底规范输出指针
+ * @param b1 第一奇素数基底
+ * @param b2 第二奇素数基底
+ * @param b3 第三奇素数基底
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @warning 须满足 6*n < 2^96 且 max(b) <= 1625（保证 b^3 < 2^32）。
+ * @note 供伪平方测试在较高 1.5-limb 段按 3 链交错检验奇素数基底。
+ */
+static void ll_small_powmod_3_2bit_r3n(
+    u128* y1, u128* y2, u128* y3,
+    ulong b1, ulong b2, ulong b3, u128 d, int ebits, u128 n, u128 minv
+) {
+    ulong t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
+    ulong t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
+    ulong t3[4] = {1, b3, b3 * b3, b3 * b3 * b3};
+    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    ulong minv1 = _u128high(minv);
+    u128 xr, yr, zr;
+    int pos;
+
+    if (ebits & 1) {
+        xr = b1; yr = b2; zr = b3;
+        pos = ebits - 3;
+    } else {
+        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        xr = t1[w]; yr = t2[w]; zr = t3[w];
+        pos = ebits - 4;
+    }
+    for (; pos >= 0; pos -= 2) {
+        ulong w;
+        xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
+        yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
+        zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
+        xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
+        yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
+        zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
+        w = (ulong)(d >> pos) & 3;
+        if (w) {
+            xr = ll_small_mul_r3n(xr, t1[w], n, minv1);
+            yr = ll_small_mul_r3n(yr, t2[w], n, minv1);
+            zr = ll_small_mul_r3n(zr, t3[w], n, minv1);
+        }
+    }
+    *y1 = ll_small_reduce2_precise(xr, n, minv1);
+    *y2 = ll_small_reduce2_precise(yr, n, minv1);
+    *y3 = ll_small_reduce2_precise(zr, n, minv1);
+}
+
+/**
+ * @brief 单通道 2-bit 窗 3-mul sloppy 模幂运算（9 乘平方核）
+ * @param b 奇素数基底
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @return 规范剩余 b^d mod n
+ * @warning 须满足 6*n < 2^96 且 b <= 1625。
+ * @note 供伪平方测试处理 3 链分组余下的单条奇素数基底。
+ */
+static u128 ll_small_powmod_1_2bit_r3n(ulong b, u128 d, int ebits, u128 n, u128 minv) {
+    ulong tbl[4] = {1, b, b * b, b * b * b};
+    ulong minv1 = _u128high(minv);
+    u128 xr;
+    int pos;
+
+    if (ebits & 1) {
+        xr = b;
+        pos = ebits - 3;
+    } else {
+        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        xr = tbl[w];
+        pos = ebits - 4;
+    }
+    for (; pos >= 0; pos -= 2) {
+        ulong w;
+        xr = ll_small_sqrmod_sloppy(xr, n, minv);
+        xr = ll_small_sqrmod_sloppy(xr, n, minv);
+        w = (ulong)(d >> pos) & 3;
+        if (w) xr = ll_small_mul_r3n(xr, tbl[w], n, minv1);
+    }
+    return ll_small_reduce2_precise(xr, n, minv1);
+}
+
+/**
+ * @brief 单通道 1-bit 3-mul sloppy 模幂运算（9 乘平方核）
+ * @param b 奇素数基底（b < 2^32）
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @return 规范剩余 b^d mod n
+ * @warning 须满足 6*n < 2^96 且 b < 2^32。
+ * @note 供伪平方测试在 n == 1 (mod 8) 额外搜索 -1 见证时使用。
+ */
+static u128 ll_small_powmod_1_1bit_r3n(ulong b, u128 d, int ebits, u128 n, u128 minv) {
+    ulong minv1 = _u128high(minv);
+    u128 xr = b;
+
+    for (int bit = ebits - 2; bit >= 0; bit--) {
+        xr = ll_small_sqrmod_sloppy(xr, n, minv);
+        if ((d >> bit) & 1) xr = ll_small_mul_r3n(xr, b, n, minv1);
+    }
+    return ll_small_reduce2_precise(xr, n, minv1);
+}
+
+int lmmp_ip2_ll_small_psquare_mr_(mp_limb_t lo, mp_limb_t hi, int cnt) {
+    lmmp_param_assert(hi > 0 && (lo & 1) == 1 && hi < LMMP_IP2_LL_6N_HI_BOUND);
+    lmmp_debug_assert(cnt > 0 && cnt <= 54);
+
+    u128 n = ((u128)hi << 64) | lo;
+    slong t;
+    u128 d = ip2_factor_2adic_(n - 1, &t);
+    int ebits = ip2_bitlen_(d);
+    u128 minv = ll_small_preinv(n);
+    u128 y1, y2, y3;
+
+    int m1 = 0;
+    y1 = (hi < LMMP_IP2_LL_SPRP2_HI_BOUND)
+        ? ll_small_2_powmod(d, ebits, n, minv)
+        : ll_small_2_powmod_2bit_r3n(d, ebits, n, minv);
+    if (!ll_small_sprp_stage2(y1, t, n, minv, &m1)) return 0;
+    if ((lo & 7) == 5 && !m1) return 0;
+
+    int i = 1;
+    if (hi < LMMP_IP2_LL_UNRED227_HI_BOUND) {
+        lmmp_debug_assert(cnt <= 49);
+        for (; i + 2 < cnt; i += 3) {
+            ll_small_powmod_3(&y1, &y2, &y3, prime_short_table[i], prime_short_table[i + 1],
+                              prime_short_table[i + 2], d, ebits, n, minv);
+            if (!ll_small_sprp_stage2(y1, t, n, minv, &m1)) return 0;
+            if (!ll_small_sprp_stage2(y2, t, n, minv, &m1)) return 0;
+            if (!ll_small_sprp_stage2(y3, t, n, minv, &m1)) return 0;
+        }
+        for (; i < cnt; i++) {
+            y1 = ll_small_powmod_1_unred(prime_short_table[i], d, ebits, n, minv);
+            if (!ll_small_sprp_stage2(y1, t, n, minv, &m1)) return 0;
+        }
+    } else {
+        for (; i + 2 < cnt; i += 3) {
+            ll_small_powmod_3_2bit_r3n(&y1, &y2, &y3, prime_short_table[i], prime_short_table[i + 1],
+                                       prime_short_table[i + 2], d, ebits, n, minv);
+            if (!ll_small_sprp_stage2(y1, t, n, minv, &m1)) return 0;
+            if (!ll_small_sprp_stage2(y2, t, n, minv, &m1)) return 0;
+            if (!ll_small_sprp_stage2(y3, t, n, minv, &m1)) return 0;
+        }
+        for (; i < cnt; i++) {
+            y1 = ll_small_powmod_1_2bit_r3n(prime_short_table[i], d, ebits, n, minv);
+            if (!ll_small_sprp_stage2(y1, t, n, minv, &m1)) return 0;
+        }
+    }
+
+    if ((lo & 7) != 1 || m1) return 1;
+
+    for (int j = cnt; j < LMMP_IP2_PS_CUTOFF_PRIMES; j++) {
+        y1 = ll_small_powmod_1_1bit_r3n(prime_short_table[j], d, ebits, n, minv);
+        if (!ll_small_sprp_stage2(y1, t, n, minv, &m1)) return 0;
+        if (m1) return 1;
+    }
+    return -1;
+}
+
+/* [2^64, 2^70) 8 基底 {2,3,5,7,11,13,17,19} 强伪素数分桶例外表（按 hi in [1..63] 分桶升序） */
+static const uchar mr8_exc53_ofs[65] = {
+     0,  0,  1,  6, 10, 11, 13, 13, 14, 14, 15, 17, 19, 21, 22, 22,
+    23, 23, 23, 23, 23, 23, 24, 25, 25, 25, 25, 25, 25, 25, 25, 27,
+    29, 29, 30, 31, 32, 32, 33, 34, 35, 37, 37, 37, 37, 37, 39, 40,
+    40, 41, 42, 42, 43, 43, 45, 45, 45, 45, 47, 48, 49, 50, 51, 51,
+    53,
+};
+
+static const ulong mr8_exc53_lo[53] = {
+    0x8f89e609e434355dULL, 0x04bf2b63eb267165ULL, 0x124911d90018381dULL,
+    0x3c3db80e80e53bd1ULL, 0x5e507fa4e4fcd565ULL, 0xee9ba63cf38b11b5ULL,
+    0x1d263df78e57d245ULL, 0x600dbc66988f04f5ULL, 0xa1ae3f2b57f7d875ULL,
+    0xd1bcce048cfd3d4dULL, 0x58752968f06615e5ULL, 0x59760fef8622f2cdULL,
+    0x841508040b4ef165ULL, 0x2633e2773fb05975ULL, 0xc1a746c5755b2d75ULL,
+    0x311f132cbbb411e5ULL, 0x93217f7cf50fe15fULL, 0x45f0756aa2e94ef5ULL,
+    0x7175a70beab27b9dULL, 0x4753e37866d144bdULL, 0x5fb184ee08570449ULL,
+    0xceaba4427aead2c3ULL, 0x3b10ddc720c9eb85ULL, 0xa42d8d603a45e0b3ULL,
+    0x03e59da75f4be07fULL, 0xa7c6b5b3b3647181ULL, 0xfa4189d115a2ffedULL,
+    0x2e78d46f60bb77bdULL, 0x3c8c6dcb952bcc61ULL, 0x8f6e951629dfbf55ULL,
+    0x73b2bdd99e714e1dULL, 0x6467ce12278bb901ULL, 0x51410799b68b4a0dULL,
+    0xb28c2bbfc3759a55ULL, 0x51b4a94c5b2e614dULL, 0x216a0fac6b5389fdULL,
+    0xb5b318a9d83a5941ULL, 0x152d762bd961d7cdULL, 0x68794a78f3d7fa1dULL,
+    0x4f27b108a29ee7b5ULL, 0xe6bc874debd54ba5ULL, 0xe653768f17a6bd05ULL,
+    0x043b317c1ed88c5dULL, 0x5a4103fc2189bcb9ULL, 0xeab3d28c9f3c04edULL,
+    0x628f078182793675ULL, 0xf5d28fbcd81706adULL, 0x3b112e803c72d781ULL,
+    0xd37e30a848c541a5ULL, 0x0c73c9f9380f0841ULL, 0x2280f0fb7bf4efd3ULL,
+    0x28617faffdb22fddULL, 0x352bce0555fb2b17ULL,
+};
+
+/**
+ * @brief 查询 8 基底强伪素数 53 项分桶例外表
+ * @param n 待查 2-limb 奇数（高 64 位小于 LMMP_IP2_MR8_HI_BOUND）
+ * @return 命中例外强伪素数返回 1，否则返回 0
+ */
+static inline int ip2_mr8_is_exception(u128 n) {
+    ulong hi = _u128high(n), lo = _u128low(n);
+    lmmp_debug_assert(hi < LMMP_IP2_MR8_HI_BOUND);
+    uint end = mr8_exc53_ofs[hi + 1];
+
+    for (uint i = mr8_exc53_ofs[hi]; i < end; i++) {
+        if (mr8_exc53_lo[i] >= lo) return mr8_exc53_lo[i] == lo;
+    }
+    return 0;
+}
+
+/**
+ * @brief 三基底交错 2-bit 免约简窗模幂运算（打包 8 乘平方核）
+ * @param y1 第一基底规范输出指针
+ * @param y2 第二基底规范输出指针
+ * @param y3 第三基底规范输出指针
+ * @param b1 第一奇素数基底
+ * @param b2 第二奇素数基底
+ * @param b3 第三奇素数基底
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @warning 仅适用于 hi < LMMP_IP2_MR8_HI_BOUND 且 max(b) <= 19，保证 6*n*19^3 < 2^96。
+ */
+static void ll_small_powmod_3_2bit(
+    u128* y1, u128* y2, u128* y3,
+    ulong b1, ulong b2, ulong b3, u128 d, int ebits, u128 n, u128 minv
+) {
+    ulong t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
+    ulong t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
+    ulong t3[4] = {1, b3, b3 * b3, b3 * b3 * b3};
+    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    ulong minv1 = _u128high(minv);
+    u128 xr, yr, zr;
+    int pos;
+
+    if (ebits & 1) {
+        xr = b1; yr = b2; zr = b3;
+        pos = ebits - 3;
+    } else {
+        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        xr = t1[w]; yr = t2[w]; zr = t3[w];
+        pos = ebits - 4;
+    }
+    for (; pos >= 0; pos -= 2) {
+        ulong w;
+        xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
+        yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
+        zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
+        xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
+        yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
+        zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
+        w = (ulong)(d >> pos) & 3;
+        if (w) {
+            xr *= t1[w];
+            yr *= t2[w];
+            zr *= t3[w];
+        }
+    }
+    *y1 = ll_small_reduce2_precise(xr, n, minv1);
+    *y2 = ll_small_reduce2_precise(yr, n, minv1);
+    *y3 = ll_small_reduce2_precise(zr, n, minv1);
+}
+
+/**
+ * @brief 双基底交错 2-bit 免约简窗模幂运算（打包 8 乘平方核）
+ * @param y1 第一基底规范输出指针
+ * @param y2 第二基底规范输出指针
+ * @param b1 第一奇素数基底
+ * @param b2 第二奇素数基底
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param n 2-limb 奇模数
+ * @param minv 128 位预计算逆元
+ * @warning 仅适用于 hi < LMMP_IP2_MR8_HI_BOUND 且 max(b) <= 19，保证 6*n*19^3 < 2^96。
+ */
+static void ll_small_powmod_2ch_2bit(
+    u128* y1, u128* y2, ulong b1, ulong b2, u128 d, int ebits, u128 n, u128 minv
+) {
+    ulong t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
+    ulong t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
+    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    ulong minv1 = _u128high(minv);
+    u128 xr, yr;
+    int pos;
+
+    if (ebits & 1) {
+        xr = b1; yr = b2;
+        pos = ebits - 3;
+    } else {
+        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        xr = t1[w]; yr = t2[w];
+        pos = ebits - 4;
+    }
+    for (; pos >= 0; pos -= 2) {
+        ulong w;
+        xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
+        yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
+        xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
+        yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
+        w = (ulong)(d >> pos) & 3;
+        if (w) {
+            xr *= t1[w];
+            yr *= t2[w];
+        }
+    }
+    *y1 = ll_small_reduce2_precise(xr, n, minv1);
+    *y2 = ll_small_reduce2_precise(yr, n, minv1);
+}
+
+/**
+ * @brief [2^64, 2^70) 区间确定性 8 基底奇基底检验与例外查表
+ * @param n 2-limb 奇整数（高 64 位小于 LMMP_IP2_MR8_HI_BOUND）
+ * @param minv 128 位预计算逆元
+ * @param d 指数奇部 d = (n - 1) >> t
+ * @param ebits 指数 d 的有效比特长度
+ * @param t 二次幂指标 t = v_2(n - 1)
+ * @return 通过 {3..19} 检验且未命中 53 项例外表返回 1，否则返回 0
+ */
+static int ll_small_is_prime_mr8(u128 n, u128 minv, u128 d, int ebits, slong t) {
+    u128 y1, y2, y3;
+
+    ll_small_powmod_3_2bit(&y1, &y2, &y3, 3, 5, 7, d, ebits, n, minv);
+    if (!ll_small_sprp_stage2(y1, t, n, minv, NULL)) return 0;
+    if (!ll_small_sprp_stage2(y2, t, n, minv, NULL)) return 0;
+    if (!ll_small_sprp_stage2(y3, t, n, minv, NULL)) return 0;
+
+    ll_small_powmod_2ch_2bit(&y1, &y2, 11, 13, d, ebits, n, minv);
+    if (!ll_small_sprp_stage2(y1, t, n, minv, NULL)) return 0;
+    if (!ll_small_sprp_stage2(y2, t, n, minv, NULL)) return 0;
+
+    ll_small_powmod_2ch_2bit(&y1, &y2, 17, 19, d, ebits, n, minv);
+    if (!ll_small_sprp_stage2(y1, t, n, minv, NULL)) return 0;
+    if (!ll_small_sprp_stage2(y2, t, n, minv, NULL)) return 0;
+
+    return !ip2_mr8_is_exception(n);
 }
 
 int lmmp_is_prime_2_sw_(mp_limb_t lo, mp_limb_t hi) {
@@ -357,15 +949,13 @@ int lmmp_is_prime_2_sw_(mp_limb_t lo, mp_limb_t hi) {
     slong t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
     int ebits = ip2_bitlen_(d);
+    u128 minv = ll_small_preinv(n);
+    u128 y = ll_small_2_powmod(d, ebits, n, minv);
 
-    u128 minv;
-    ll_small_preinv(&minv, n);
-    ulong minv1 = _u128high(minv), minv0 = _u128low(minv);
-    ulong nm1_1, nm1_0, y[2];
-    _sub_ddmmss(nm1_1, nm1_0, hi, lo, 0, 1);
+    if (!ll_small_sprp_stage2(y, t, n, minv, NULL)) return 0;
 
-    ll_small_2_powmod(y, d, ebits, hi, lo, minv1, minv0);
-    if (!ll_small_sprp_stage2(y[1], y[0], t, nm1_1, nm1_0, hi, lo, minv1, minv0, NULL)) return 0;
+    if (hi < LMMP_IP2_MR8_HI_BOUND)
+        return ll_small_is_prime_mr8(n, minv, d, ebits, t);
 
     int nb = n >= LMMP_IP2_PSI12 ? 12 : 11;
     return ll_small_is_prime_mr(n, minv, d, ebits, t, nb) ? 1 : 0;

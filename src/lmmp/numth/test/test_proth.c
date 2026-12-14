@@ -200,8 +200,9 @@ TEST_CASE("numth/riesel", is_riesel_prime_2_and_n) {
             int r = lmmp_is_riesel_prime_(k, t);
             TEST_CHECK_MSG(r == 0 || r == 1, "riesel 2-limb tri-state valid");
             int ref = lmmp_is_prime_2_sw_(N[0], N[1]);
+            if (ref == -1) ref = lmmp_is_prime_2_psquare_(N[0], N[1]);
             if (ref == -1) ref = lmmp_is_prime_2_grhmr_(N[0], N[1]);
-            TEST_CHECK_MSG(r == ref, "riesel 2-limb matches sw/grhmr");
+            TEST_CHECK_MSG(r == ref, "riesel 2-limb matches sw/psquare/grhmr");
         }
     }
 

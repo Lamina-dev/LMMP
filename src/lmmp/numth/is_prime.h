@@ -45,9 +45,24 @@ extern const ulong lmmp_ip2_trial_primes_[32][4];
 /* 1.5-limb 基底 2 MR 安全上界：floor(2^96 / 12) 舍去低 64 位得高 limb 上界 357913941 */
 #define LMMP_IP2_LL_SPRP2_HI_BOUND ((mp_limb_t)357913941ULL)
 
+/* 1.5-limb 6n < 2^96 安全上界：floor(2^96 / 6) 舍去低 64 位得高 limb 上界 715827882（约 2^93.41） */
+#define LMMP_IP2_LL_6N_HI_BOUND ((mp_limb_t)715827882ULL)
+
+/* 1.5-limb 单比特免约简（b <= 227）安全上界：floor(2^96 / (6*227)) 高 limb 上界 3153407（约 2^85.59） */
+#define LMMP_IP2_LL_UNRED227_HI_BOUND ((mp_limb_t)3153407ULL)
+
+/* [2^64, 2^70) 确定性 8 基底 {2,3,5,7,11,13,17,19} + 53 项例外表高 limb 上界 */
+#define LMMP_IP2_MR8_HI_BOUND ((mp_limb_t)64)
+
+/* 伪平方 n == 1 (mod 8) 额外 -1 见证搜索在短素数表内的截断下标 */
+#define LMMP_IP2_PS_CUTOFF_PRIMES 1000
+
 /* Sorenson-Webster 12/13 基底确定性 MR 上界 psi_12 与 psi_13 (SWbound) */
 #define LMMP_IP2_PSI12   ((((u128)0x437a)  << 64) | 0xe92817f9fc85b7e5ULL)
 #define LMMP_IP2_SWBOUND ((((u128)0x2be69) << 64) | 0x51adc5b22410a5fdULL)
+
+/* GRH-MR 覆盖下界 2^120 的高 limb 阈值：hi >= 2^56 <=> n >= 2^120（位长 b >= 121） */
+#define LMMP_IP2_GRH_MIN_HI ((mp_limb_t)1 << 56)
 
 /**
  * @brief u32 档双基底强伪素数内核（基底 2 + 独立的 64 项哈希基底，普通域免蒙域算术）
@@ -70,6 +85,19 @@ LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(uint n);
  * @return 通过基底 2 强 MR 返回 true，否则返回 false
  */
 bool lmmp_ip2_ll_sprp2_(mp_limb_t lo, mp_limb_t hi, int* m1_out);
+
+/**
+ * @brief 1.5-limb sloppy 算术的伪平方基底 2 + 前 cnt 个素数三链 MR 完整内核
+ * @param lo 待测奇数低 64 位
+ * @param hi 待测奇数高 64 位
+ * @param cnt 需通过的素数基底总数（含 2，取 prime_short_table[0..cnt-1]，要求 cnt <= 54 且 hi < 3153407 时 cnt <= 49）
+ * @warning hi>0, lo%2==1, hi<LMMP_IP2_LL_6N_HI_BOUND
+ * @note 一次预计算 minv = floor(2^192 / n) 后，复用普通域 1.5-limb 完成基底 2 强 MR、
+ *       (n % 8 == 5) 的 -1 见证快筛、cnt 个素数三链 MR 幂模与 n == 1 (mod 8) 额外见证搜索：
+ *       hi < 3153407 用 1-bit 免约简三链（b <= 227），其余用 2-bit 窗 + 3 乘 sloppy 约简（< 3n）。
+ * @return 0 = 合数；1 = 通过全部测试与 -1 见证条件；-1 = 见证搜索截断超限
+ */
+int lmmp_ip2_ll_small_psquare_mr_(mp_limb_t lo, mp_limb_t hi, int cnt);
 
 /**
  * @brief 全宽 2-limb 蒙域的基底 2 强伪素数测试
