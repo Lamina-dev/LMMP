@@ -33,7 +33,7 @@
 #include "lmmp/numth.h"
 /* impl/powmod.h 为 C 头（restrict 限定符），C++ TU 以 __restrict 适配后包含 */
 #define restrict __restrict
-#include "numth/powmod.h"
+#include "impl/powmod.h"
 #undef restrict
 #include "cases.h"
 #include "support/lmmp_test_utils.h"

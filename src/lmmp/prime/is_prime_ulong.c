@@ -25,12 +25,12 @@
 #include "impl/inlines.h"
 #include "impl/longlong.h"
 #include "impl/prime_table.h"
+#include "impl/redc.h"
 #include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
-#include "numth/is_prime.h"
-#include "numth/redc.h"
+#include "prime/is_prime.h"
 
 /*
     强伪素数第二阶段检查：v = b^d（蒙域）已算出。

@@ -45,6 +45,7 @@
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
+#include "impl/powmod.h"
 #include "impl/rand_state.h"
 #include "impl/tmp_alloc.h"
 #include "impl/trialdiv.h"
@@ -52,7 +53,6 @@
 #include "lmmp/mprand.h"
 #include "lmmp/numth.h"
 #include "lmmp/prime.h"
-#include "numth/powmod.h"
 
 
 /* 1 limb 基底随机 MR 轮数上限（检出合数提前终止） */

@@ -33,14 +33,15 @@
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
+#include "impl/powmod.h"
 #include "impl/prime_table.h"
+#include "impl/redc.h"
 #include "impl/tmp_alloc.h"
 #include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "numth/is_prime.h"
-#include "numth/powmod.h"
-#include "numth/redc.h"
+#include "prime/is_prime.h"
+
 
 #define K2N_RIESEL_WITNESS_MAX 65535u
 

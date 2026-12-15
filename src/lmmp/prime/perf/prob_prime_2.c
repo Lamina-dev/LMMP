@@ -100,9 +100,9 @@ static void run_prob_prime_2_notrial(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     lmmp_global_init();
-    puts("[numth/prime/prob_prime_2]");
+    puts("[prime/prob_prime_2]");
     run_prob_prime_2();
-    puts("[numth/prime/prob_prime_2_notrial]");
+    puts("[prime/prob_prime_2_notrial]");
     run_prob_prime_2_notrial();
     lmmp_global_deinit();
     return 0;

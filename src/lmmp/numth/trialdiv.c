@@ -26,11 +26,11 @@
 #include "impl/lmmp_sync.h"
 #include "impl/longlong.h"
 #include "impl/prime_table.h"
+#include "impl/redc.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
-#include "numth/redc.h"
 
 
 #define MAX_T ((mp_limb_t)0xffffffffffff)

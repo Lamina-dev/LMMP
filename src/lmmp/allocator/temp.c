@@ -24,7 +24,8 @@
 
 #include "impl/lmmp_macro.h"
 #include "impl/tmp_alloc.h"
-#include "vmem.h"
+#include "impl/vmem.h"
+
 
 enum {
     TEMP_MIN_RESERVATION = 8 * 1024 * 1024,

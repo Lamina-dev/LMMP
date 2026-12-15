@@ -24,7 +24,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "lmmp/prime.h"
-#include "allocator/vmem.h"
+#include "impl/vmem.h"
 #include "cases.h"
 #include "impl/prime_table.h"
 #include "impl/str_conv.h"

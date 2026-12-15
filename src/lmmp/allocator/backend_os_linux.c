@@ -21,7 +21,7 @@
  */
 
 #define _DEFAULT_SOURCE
-#include "vmem.h"
+#include "impl/vmem.h"
 
 #if defined(LMMP_LINUX)
 #define LMMP_VMEM_RESERVE_FLAGS MAP_NORESERVE

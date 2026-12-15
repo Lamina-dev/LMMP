@@ -20,11 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/fft_ssa.h"
 #include "impl/inlines.h"
-#include "mparam.h"
 #include "impl/tmp_alloc.h"
-#include "lmmpn/fft_ssa.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
 
 
 static void lmmp_sqr_fermat_recurse_(fft_memstack* ms, mp_ptr* pc1, mp_size_t K0) {

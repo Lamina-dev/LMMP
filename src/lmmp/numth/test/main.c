@@ -40,10 +40,6 @@ int main(void) {
     test_nthroot();
     test_pow();
     test_powmod();
-    test_prime2();
-    test_prime_n();
-    test_prime_uint();
-    test_proth();
     test_sqrt();
     lmmp_global_deinit();
     return lmmp_test_finish();

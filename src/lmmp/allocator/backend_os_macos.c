@@ -21,7 +21,7 @@
  */
 
 #define _DARWIN_C_SOURCE
-#include "vmem.h"
+#include "impl/vmem.h"
 
 #if defined(LMMP_MACOS)
 #define LMMP_VMEM_RESERVE_FLAGS 0

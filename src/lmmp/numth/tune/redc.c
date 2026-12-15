@@ -23,7 +23,7 @@
 #include <math.h>
 
 #include "impl/inlines.h"
-#include "numth/powmod.h"
+#include "impl/powmod.h"
 #include "support/perf.h"
 #include "tune/runner.h"
 

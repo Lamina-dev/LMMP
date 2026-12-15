@@ -20,16 +20,16 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/fft_ssa.h"
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
 #include "impl/mul_cache.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
-#include "lmmpn/fft_ssa.h"
 #include "mparam.h"
 
-LMMP_VECT_CONSERVATIVE
 
+LMMP_VECT_CONSERVATIVE
 
 /**
  * @brief 费马变换乘法递归函数（核心乘法逻辑）

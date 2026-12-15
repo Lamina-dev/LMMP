@@ -26,11 +26,11 @@
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
+#include "impl/redc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "lmmp/prime.h"
 #include "mparam.h"
-#include "numth/redc.h"
 
 /*
     128 位 Granlund-Montgomery 试除表（奇素数 3..137 共 32 个）：

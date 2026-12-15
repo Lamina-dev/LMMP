@@ -20,9 +20,12 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "vmem.h"
-#include "impl/tmp_alloc.h"
+
 #include <stdio.h>
+
+#include "impl/vmem.h"
+#include "impl/tmp_alloc.h"
+
 
 size_t lmmp_vmem_page_size;
 

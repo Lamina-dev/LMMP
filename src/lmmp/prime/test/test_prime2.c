@@ -29,7 +29,7 @@
 #include "lmmp/numth.h"
 #include "lmmp/prime.h"
 #include "impl/trialdiv.h"
-#include "numth/is_prime.h"
+#include "prime/is_prime.h"
 #include "cases.h"
 #include "prime_ref.h"
 
@@ -267,7 +267,7 @@ static void check_prime_2_random_agree(mp_limb_t lo, mp_limb_t hi, const char *w
     TEST_CHECK_MSG(lmmp_is_prime_2_(lo, hi) == is_p, what);
 }
 
-TEST_CASE("numth/prime", prob_prime_2_notrial) {
+TEST_CASE("prime/prime", prob_prime_2_notrial) {
     /* 边界与分档代表（含偶数拒、psi_12/13 邻域、2^92 1.5-limb 切分界、PS_MAX 界、BPSW 档素数） */
     TEST_CHECK_MSG(lmmp_prob_prime_2_(0x0000000000000000ull, 0x0000000000000001ull) == 0, "2^64 even");
     check_prime_2_all(0x000000000000000dull, 0x0000000000000001ull, true,  "2^64+13");
@@ -336,7 +336,7 @@ TEST_CASE("numth/prime", prob_prime_2_notrial) {
     }
 }
 
-TEST_CASE("numth/prime", prob_prime_2) {
+TEST_CASE("prime/prime", prob_prime_2) {
     struct prime_case { u64 hi, lo; bool expect; const char* what; } cases[] = {
         {0x7fffffffffffffffull, 0xffffffffffffffffull, true, "2^127-1 Mersenne"},
         {0xffffffffffffffffull, 0xffffffffffffff61ull, true, "2^128-159 largest prime < 2^128"},
@@ -544,7 +544,7 @@ TEST_CASE("numth/prime", prob_prime_2) {
     }
 }
 
-TEST_CASE("numth/prime", is_prime_2_adjacent) {
+TEST_CASE("prime/prime", is_prime_2_adjacent) {
     /* 1. lmmp_trialdiv_2_extract_ 精确分解与边界块校验（块末素数 1049 vs 下一块 1051） */
     {
         /* 构造 q_in = 3^3 * 5^2 * 139 * 1049 * 1051 * P64（P64 为 >65535 素数） */
@@ -655,7 +655,7 @@ TEST_CASE("numth/prime", is_prime_2_adjacent) {
 }
 
 void test_prime2(void) {
-    TEST_RUN("numth/prime", prob_prime_2_notrial);
-    TEST_RUN("numth/prime", prob_prime_2);
-    TEST_RUN("numth/prime", is_prime_2_adjacent);
+    TEST_RUN("prime/prime", prob_prime_2_notrial);
+    TEST_RUN("prime/prime", prob_prime_2);
+    TEST_RUN("prime/prime", is_prime_2_adjacent);
 }

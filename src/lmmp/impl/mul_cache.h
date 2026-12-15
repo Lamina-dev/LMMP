@@ -23,7 +23,7 @@
 #ifndef __LMMP_MUL_CACHE_H__
 #define __LMMP_MUL_CACHE_H__
 
-#include "lmmpn/fft_ssa.h"
+#include "impl/fft_ssa.h"
 #include "impl/tmp_alloc.h"
 
 

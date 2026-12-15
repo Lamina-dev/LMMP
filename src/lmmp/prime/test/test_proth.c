@@ -40,7 +40,7 @@
 #include "cases.h"
 #include "prime_ref.h"
 
-TEST_CASE("numth/proth", is_proth_prime_small) {
+TEST_CASE("prime/proth", is_proth_prime_small) {
     u64 seed = 0x70726f7468313233ull; /* "proth123" */
     /* 穷举：奇 k ∈ [1,399] × n ∈ [1,20]（契约域 k>0 奇、n>0） */
     for (u32 k = 1; k < 400; k += 2) {
@@ -65,7 +65,7 @@ TEST_CASE("numth/proth", is_proth_prime_small) {
                    "proth ulong boundary 3*2^62+1");
 }
 
-TEST_CASE("numth/proth", is_proth_prime_driver) {
+TEST_CASE("prime/proth", is_proth_prime_driver) {
     u64 seed = 0x6b33706137686975ull;
     /* 中尺寸双向对拍：t=33/34 顶值 k 使 nn=2（2-limb 专路径，含 ne<64 与 ne>=64），
        96 起恒多 limb 稀疏路径；全范围精确返回 0/1 */
@@ -136,7 +136,7 @@ TEST_CASE("numth/proth", is_proth_prime_driver) {
 #endif
 }
 
-TEST_CASE("numth/proth", is_proth_prime_constructed) {
+TEST_CASE("prime/proth", is_proth_prime_constructed) {
     /* Fermat 合数（k=1，已证 F6..F9 均合）：nn 覆盖 2/3/5/9 limb */
     const int t_values[] = {64, 128, 256, 512};
     for (size_t t_index = 0; t_index < ARRAY_SIZE(t_values); ++t_index) {
@@ -151,7 +151,7 @@ TEST_CASE("numth/proth", is_proth_prime_constructed) {
     TEST_CHECK_MSG(lmmp_is_proth_prime_(5, 100) == 0, "jacobi-zero factor 3");
 }
 
-TEST_CASE("numth/riesel", is_riesel_prime_small) {
+TEST_CASE("prime/riesel", is_riesel_prime_small) {
     u64 seed = 0x72696573656c3634ull; /* "riesel64" */
     /* 穷举：奇 k ∈ [1,399] × n ∈ [1,20] */
     for (u32 k = 1; k < 400; k += 2) {
@@ -183,7 +183,7 @@ static inline mp_size_t riesel_limbs(mp_ptr dst, int t, mp_limb_t k) {
     return n;
 }
 
-TEST_CASE("numth/riesel", is_riesel_prime_2_and_n) {
+TEST_CASE("prime/riesel", is_riesel_prime_2_and_n) {
     u64 seed = 0x72696573656c3132ull; /* "riesel12" */
     /* 2-limb 域（ne<64 与 ne>=64 边界）：与 is_prime_2_sw_ / grhmr_ 对拍 */
     const int t2_values[] = {33, 34, 48, 63, 64, 65, 80, 95};
@@ -265,9 +265,9 @@ TEST_CASE("numth/riesel", is_riesel_prime_2_and_n) {
 }
 
 void test_proth(void) {
-    TEST_RUN("numth/proth", is_proth_prime_small);
-    TEST_RUN("numth/proth", is_proth_prime_driver);
-    TEST_RUN("numth/proth", is_proth_prime_constructed);
-    TEST_RUN("numth/riesel", is_riesel_prime_small);
-    TEST_RUN("numth/riesel", is_riesel_prime_2_and_n);
+    TEST_RUN("prime/proth", is_proth_prime_small);
+    TEST_RUN("prime/proth", is_proth_prime_driver);
+    TEST_RUN("prime/proth", is_proth_prime_constructed);
+    TEST_RUN("prime/riesel", is_riesel_prime_small);
+    TEST_RUN("prime/riesel", is_riesel_prime_2_and_n);
 }

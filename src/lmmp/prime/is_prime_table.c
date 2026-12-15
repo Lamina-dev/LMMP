@@ -20,7 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "numth/is_prime.h"
+#include "prime/is_prime.h"
 
 
 const mp_limb_t lmmp_ip2_trial_primes_[32][4] = {

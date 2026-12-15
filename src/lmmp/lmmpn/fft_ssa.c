@@ -20,7 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmpn/fft_ssa.h"
+#include "impl/fft_ssa.h"
 #include "impl/tmp_alloc.h"
 #include "mparam.h"
 

@@ -46,7 +46,7 @@
 
 /* 已证明素数：错拒即失败（不能错判）。全档位轮数差异已由小尺寸覆盖，
    此处抽 {0,4,7}（MR-only / BPSW / 最重混合档）控制耗时 */
-TEST_CASE("numth/prime", prob_prime_n_proven_primes) {
+TEST_CASE("prime/prime", prob_prime_n_proven_primes) {
     mp_limb_t buf[512];
     for (size_t p_index = 0; p_index < ARRAY_SIZE(MP_EXP); ++p_index) {
         int p = MP_EXP[p_index];
@@ -68,7 +68,7 @@ TEST_CASE("numth/prime", prob_prime_n_proven_primes) {
 /* notrial 变体：判定集合与全函数精确一致（试除仅承担合数侧廉价早拒）。
    小因子合数在全函数走试除拒、在 notrial 走 MR 拒，结论须相同；
    随机奇数流按档位全量对照 */
-TEST_CASE("numth/prime", prob_prime_n_notrial_agree) {
+TEST_CASE("prime/prime", prob_prime_n_notrial_agree) {
     const int STR[] = {0, 4, 7};
     mp_limb_t p[512], t1[512];
 
@@ -121,7 +121,7 @@ TEST_CASE("numth/prime", prob_prime_n_notrial_agree) {
 }
 
 /* 确定性拒绝：偶数 / 小因子（<= 全档最小试除上界 100）/ 素数平方（Lucas 半部） */
-TEST_CASE("numth/prime", prob_prime_n_deterministic_reject) {
+TEST_CASE("prime/prime", prob_prime_n_deterministic_reject) {
     mp_limb_t p[512], t1[512], t2[1024];
     mp_size_t pn = mersenne_limbs(p, 521);
 
@@ -184,7 +184,7 @@ TEST_CASE("numth/prime", prob_prime_n_deterministic_reject) {
     强 Lucas 单测：素数必过（定理级，硬断言）；平方数与 gcd(|D|,n)>1
     必拒（D 搜索必经出口，硬断言）；一般构造合数允许误判
 */
-TEST_CASE("numth/prime", strong_lucas_test_n) {
+TEST_CASE("prime/prime", strong_lucas_test_n) {
     mp_limb_t p[512], q[512], t1[1024], t2[1024];
 
     /* 已证素数必过（Mersenne，各 D 命中深度） */
@@ -243,7 +243,7 @@ TEST_CASE("numth/prime", strong_lucas_test_n) {
     构造性 SPRP-2 与 Carmichael 对抗：基 2 轮构造性放行，随机轮/Lucas 按
     概率拒判——允许误判（返回 2 合法），仅拒绝崩溃与非法返回值。
 */
-TEST_CASE("numth/prime", prob_prime_n_constructive_spsp) {
+TEST_CASE("prime/prime", prob_prime_n_constructive_spsp) {
     const u64 n_values[] = {2047ull, 3277ull, 4033ull, 4681ull, 8321ull, 15841ull, 29341ull};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
         u64 n = n_values[n_index];
@@ -303,7 +303,7 @@ TEST_CASE("numth/prime", prob_prime_n_constructive_spsp) {
 
 /* p1*p2 / p1*p2*p3 乘积合数：素因子均为已证素数或确定性 u64 素数，
    无小因子（试除不可达），允许概率性误判 */
-TEST_CASE("numth/prime", prob_prime_n_product_composites) {
+TEST_CASE("prime/prime", prob_prime_n_product_composites) {
     mp_limb_t a[512], b[512], t1[1024], t2[1024];
     mp_size_t an = mersenne_limbs(a, 521); /* 9 limb */
     mp_size_t bn = mersenne_limbs(b, 607); /* 10 limb */
@@ -348,7 +348,7 @@ TEST_CASE("numth/prime", prob_prime_n_product_composites) {
     {127,128,129} / {191,192,193} / {255,256,257}（nn = 3/4/5）。素性经
     Proth 证书判定：认证为素数则硬断言全档 ==2，否则按合数容许域
 */
-TEST_CASE("numth/prime", prob_prime_n_v2_boundary) {
+TEST_CASE("prime/prime", prob_prime_n_v2_boundary) {
     mp_limb_t n[512];
     const int t_values[] = {127, 128, 129, 191, 192, 193, 255, 256, 257};
     for (size_t t_index = 0; t_index < ARRAY_SIZE(t_values); ++t_index) {
@@ -366,11 +366,11 @@ TEST_CASE("numth/prime", prob_prime_n_v2_boundary) {
 }
 
 void test_prime_n(void) {
-    TEST_RUN("numth/prime", prob_prime_n_proven_primes);
-    TEST_RUN("numth/prime", prob_prime_n_notrial_agree);
-    TEST_RUN("numth/prime", prob_prime_n_deterministic_reject);
-    TEST_RUN("numth/prime", strong_lucas_test_n);
-    TEST_RUN("numth/prime", prob_prime_n_constructive_spsp);
-    TEST_RUN("numth/prime", prob_prime_n_product_composites);
-    TEST_RUN("numth/prime", prob_prime_n_v2_boundary);
+    TEST_RUN("prime/prime", prob_prime_n_proven_primes);
+    TEST_RUN("prime/prime", prob_prime_n_notrial_agree);
+    TEST_RUN("prime/prime", prob_prime_n_deterministic_reject);
+    TEST_RUN("prime/prime", strong_lucas_test_n);
+    TEST_RUN("prime/prime", prob_prime_n_constructive_spsp);
+    TEST_RUN("prime/prime", prob_prime_n_product_composites);
+    TEST_RUN("prime/prime", prob_prime_n_v2_boundary);
 }

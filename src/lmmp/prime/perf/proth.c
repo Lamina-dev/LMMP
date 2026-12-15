@@ -121,7 +121,7 @@ static void run_proth(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     lmmp_global_init();
-    puts("[numth/prime/proth]");
+    puts("[prime/proth]");
     run_proth();
     lmmp_global_deinit();
     return 0;

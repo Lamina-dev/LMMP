@@ -32,7 +32,7 @@
 #include "prime_ref.h"
 
 /* 所有 16 位输入都覆盖短表的最后一个不大于 n 的位置。 */
-TEST_CASE("numth/prime", short_table_lookup) {
+TEST_CASE("prime/prime", short_table_lookup) {
     u32 prev = 0;
     for (u32 n = 0; n < 65536; ++n) {
         bool prime = ref_is_prime32(n);
@@ -42,7 +42,7 @@ TEST_CASE("numth/prime", short_table_lookup) {
     }
 }
 
-TEST_CASE("numth/prime", hash_mr_boundaries) {
+TEST_CASE("prime/prime", hash_mr_boundaries) {
     /* 38745611 * 464947321 通过 2 和 2361，第三基底 9363 排除它。 */
     const u64 limit = 18014668034958131ULL;
     TEST_CHECK(!lmmp_is_prime_ulong_notrial_(limit));
@@ -64,7 +64,7 @@ TEST_CASE("numth/prime", hash_mr_boundaries) {
 }
 
 /* 双基底交错幂，覆盖短表界、短指数及免试除入口。 */
-TEST_CASE("numth/prime", is_prime_uint_ulong_notrial) {
+TEST_CASE("prime/prime", is_prime_uint_ulong_notrial) {
     u64 seed = 0xfeed0912eadc23aeull;
     for (u32 n = 0; n < 10000; ++n) {
         bool expect = ref_is_prime32(n);
@@ -80,7 +80,7 @@ TEST_CASE("numth/prime", is_prime_uint_ulong_notrial) {
     }
 }
 
-TEST_CASE("numth/prime", is_prime_u32_tiers) {
+TEST_CASE("prime/prime", is_prime_u32_tiers) {
     u64 seed = 0xc0ffee123456789ull;
 
     /* 2^31 档界两侧稠密扫描 */
@@ -144,7 +144,7 @@ TEST_CASE("numth/prime", is_prime_u32_tiers) {
     }
 }
 
-TEST_CASE("numth/prime", next_prev_prime) {
+TEST_CASE("prime/prime", next_prev_prime) {
     // 小范围穷举
     for (mp_limb_t n = 0; n < 1200; ++n) {
         mp_limb_t next = lmmp_next_prime_ulong_(n);
@@ -189,7 +189,7 @@ TEST_CASE("numth/prime", next_prev_prime) {
     }
 }
 
-TEST_CASE("numth/prime", mulmod_powmod) {
+TEST_CASE("prime/prime", mulmod_powmod) {
     u64 seed = 0x2cbea9127ca8019full;
     for (int i = 0; i < 400; ++i) {
         mp_limb_t mod = xorshift64(&seed) | 3;  // 避免过小且保证奇
@@ -226,10 +226,10 @@ TEST_CASE("numth/prime", mulmod_powmod) {
 }
 
 void test_prime_uint(void) {
-    TEST_RUN("numth/prime", short_table_lookup);
-    TEST_RUN("numth/prime", hash_mr_boundaries);
-    TEST_RUN("numth/prime", is_prime_uint_ulong_notrial);
-    TEST_RUN("numth/prime", is_prime_u32_tiers);
-    TEST_RUN("numth/prime", next_prev_prime);
-    TEST_RUN("numth/prime", mulmod_powmod);
+    TEST_RUN("prime/prime", short_table_lookup);
+    TEST_RUN("prime/prime", hash_mr_boundaries);
+    TEST_RUN("prime/prime", is_prime_uint_ulong_notrial);
+    TEST_RUN("prime/prime", is_prime_u32_tiers);
+    TEST_RUN("prime/prime", next_prev_prime);
+    TEST_RUN("prime/prime", mulmod_powmod);
 }

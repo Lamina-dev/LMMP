@@ -22,10 +22,11 @@
 
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
+#include "impl/redc.h"
 #include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "numth/redc.h"
+
 
 LMMP_VECT_CONSERVATIVE
 

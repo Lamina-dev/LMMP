@@ -103,9 +103,9 @@ static void run_is_prime_ulong(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     lmmp_global_init();
-    puts("[numth/prime/notrial]");
+    puts("[prime/notrial]");
     run_notrial();
-    puts("[numth/prime/is_prime_ulong]");
+    puts("[prime/is_prime_ulong]");
     run_is_prime_ulong();
     lmmp_global_deinit();
     return 0;

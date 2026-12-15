@@ -20,7 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "vmem.h"
+#include "impl/vmem.h"
 #include <sys/mman.h>
 #include <unistd.h>
 

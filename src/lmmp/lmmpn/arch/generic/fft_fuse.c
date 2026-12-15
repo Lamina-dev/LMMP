@@ -30,7 +30,7 @@
     差链补码化同 add_n_sub_n_: d = a + ~t + k, k0 = 1 - b, 借位 = 1 - k。
 */
 
-#include "lmmpn/fft_ssa.h"
+#include "impl/fft_ssa.h"
 
 mp_limb_t lmmp_ifft_bfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb,
                                mp_size_t l, mp_size_t w, mp_size_t shr) {

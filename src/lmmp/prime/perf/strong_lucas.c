@@ -43,7 +43,7 @@ static void run_strong_lucas(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     lmmp_global_init();
-    puts("[numth/prime/strong_lucas]");
+    puts("[prime/strong_lucas]");
     run_strong_lucas();
     lmmp_global_deinit();
     return 0;

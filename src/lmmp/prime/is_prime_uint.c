@@ -28,7 +28,7 @@
 #include "impl/trialdiv.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
-#include "numth/is_prime.h"
+#include "prime/is_prime.h"
 
 
 /* dinv = ceil(2^64/n)。t < 2^64，商至多高估 1，只有回绕时 r >= n。 */

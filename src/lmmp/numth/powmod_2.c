@@ -21,11 +21,11 @@
  */
 
 #include "impl/longlong.h"
+#include "impl/powmod.h"
+#include "impl/redc.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "numth/powmod.h"
-#include "numth/redc.h"
 
 
 /* 滑窗模幂的平方依赖上一轮结果。仅在这条单链上融合平方与约减。 */

@@ -22,7 +22,7 @@
 
 #include "impl/lmmp_macro.h"
 #include "impl/trialdiv.h"
-#include "numth/is_prime.h"
+#include "prime/is_prime.h"
 
 /*
     2-limb 统一判素入口（不对 n 本身试除，要求输入为奇数）：

@@ -22,10 +22,10 @@
 
 #include "impl/inlines.h"
 #include "impl/longlong.h"
+#include "impl/redc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
-#include "numth/redc.h"
 
 
 static inline mp_limb_t urem32_preinv(mp_limb_t t, mp_limb_t n, mp_limb_t dinv) {

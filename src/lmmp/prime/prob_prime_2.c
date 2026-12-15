@@ -20,7 +20,7 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "numth/is_prime.h"
+#include "prime/is_prime.h"
 
 
 /* (b|A) 二进制算法：A 奇，b < A（移位/比较/减法，几次迭代） */

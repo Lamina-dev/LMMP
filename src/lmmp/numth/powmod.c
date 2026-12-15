@@ -20,14 +20,14 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/tmp_alloc.h"
-#include "impl/longlong.h"
+#include "impl/powmod.h"
 #include "impl/inlines.h"
-#include "mparam.h"
+#include "impl/longlong.h"
 #include "impl/mul_cache.h"
-#include "numth/powmod.h"
+#include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 
 
 #define getbit(p, bi) ((p[(bi - 1) / LIMB_BITS] >> (bi - 1) % LIMB_BITS) & 1)

@@ -20,7 +20,7 @@
 
 set(LIBLMMP_VERSION "4.3.0")
 
-set(LMMP_MODULES allocator lmmp lmmpn mprand numth secret)
+set(LMMP_MODULES allocator lmmp lmmpn mprand numth prime secret)
 
 if(LMMP_BUILD_TESTS AND NOT LMMP_TARGET_SYSTEM STREQUAL "WIN")
     find_package(Threads REQUIRED)

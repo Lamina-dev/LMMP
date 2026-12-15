@@ -22,7 +22,7 @@
 
 #include "impl/lmmp_macro.h"
 #include "impl/prime_table.h"
-#include "numth/is_prime.h"
+#include "prime/is_prime.h"
 
 /*
   覆盖 [2^120, 2^128)，依据有限位长精确累加素数幂和显式判别式（以 m = 2 纯整数查表，

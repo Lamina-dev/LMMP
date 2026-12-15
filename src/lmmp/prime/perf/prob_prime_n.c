@@ -85,13 +85,13 @@ static void run_prob_prime_n_tier(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     lmmp_global_init();
-    puts("[numth/prime/prob_prime_n]");
+    puts("[prime/prob_prime_n]");
     run_prob_prime_n();
-    puts("[numth/prime/prob_prime_n_prime]");
+    puts("[prime/prob_prime_n_prime]");
     run_prob_prime_n_prime();
-    puts("[numth/prime/prob_prime_n_notrial]");
+    puts("[prime/prob_prime_n_notrial]");
     run_prob_prime_n_notrial();
-    puts("[numth/prime/prob_prime_n_tier]");
+    puts("[prime/prob_prime_n_tier]");
     run_prob_prime_n_tier();
     lmmp_global_deinit();
     return 0;
