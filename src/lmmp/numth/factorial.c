@@ -46,7 +46,7 @@
         rn += _c_ > 0;                                \
     } while (0)
 
-mp_size_t lmmp_factorial_size_(uint n, mp_bitcnt_t* restrict bits) {
+mp_size_t lmmp_factorial_size_(mp_hlimb_t n, mp_bitcnt_t* restrict bits) {
     mp_size_t rn;
     if (n < 20) {
         rn = 64;
@@ -68,7 +68,7 @@ mp_size_t lmmp_factorial_size_(uint n, mp_bitcnt_t* restrict bits) {
     i=0                    i=0                              i=0
 */
 
-mp_size_t lmmp_factors_mul_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict fac, uint nfactors) {
+mp_size_t lmmp_factors_mul_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict fac, mp_hlimb_t nfactors) {
     lmmp_param_assert(dst != NULL && fac != NULL);
     lmmp_param_assert(rn > 0 && nfactors > 0);
     if (nfactors <= FACTORS_MUL_N_THRESHOLD) {
@@ -76,12 +76,12 @@ mp_size_t lmmp_factors_mul_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict 
         dst[0] = 1;
         rn = 1;
         mp_limb_t t = 1;
-        for (uint i = 0; i < nfactors; i++) {
-            uint f = fac[i].f;
-            uint j = fac[i].j;
-            lmmp_debug_assert(j != 0 && f <= MP_USHORT_MAX);
+        for (mp_hlimb_t i = 0; i < nfactors; i++) {
+            mp_hlimb_t f = fac[i].f;
+            mp_hlimb_t j = fac[i].j;
+            lmmp_debug_assert(j != 0 && f <= MP_QLIMB_MAX);
 #define MAX_T 0xffffffffffff
-            for (uint e = 0; e < j; e++) {
+            for (mp_hlimb_t e = 0; e < j; e++) {
                 t *= f;
                 if (t > MAX_T) {
                     mul_1(dst, rn, t);
@@ -96,20 +96,20 @@ mp_size_t lmmp_factors_mul_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict 
         return rn;
     } else {
         TEMP_DECL;
-        uint new_nfactors = 0;
-        ulongp restrict limbs = TALLOC_TYPE(nfactors / 2 + 1, ulong);
-        ulong t = 1;
+        mp_hlimb_t new_nfactors = 0;
+        mp_limb_t* restrict limbs = TALLOC_TYPE(nfactors / 2 + 1, mp_limb_t);
+        mp_limb_t t = 1;
         mp_size_t limbn = 0;
-        for (uint i = 0; i < nfactors; ++i) {
-            uint f = fac[i].f;
-            uint j = fac[i].j;
+        for (mp_hlimb_t i = 0; i < nfactors; ++i) {
+            mp_hlimb_t f = fac[i].f;
+            mp_hlimb_t j = fac[i].j;
             if (j > 1) {
                 fac[new_nfactors].f = f;
                 fac[new_nfactors++].j = j >> 1;
             }
             if (j & 1) {
                 t *= f;
-                if (t > MP_UINT_MAX) {
+                if (t > MP_HLIMB_MAX) {
                     limbs[limbn++] = t;
                     t = 1;
                 }
@@ -161,8 +161,8 @@ mp_size_t lmmp_factors_mul_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict 
     }
 }
 
-static inline uint count_exp(uint n, uint p, ulong inv) {
-    uint e = 0;
+static inline mp_hlimb_t count_exp(mp_hlimb_t n, mp_hlimb_t p, mp_limb_t inv) {
+    mp_hlimb_t e = 0;
     while (n >= p) {
         _udiv32by32_q_preinv(n, n, inv);
         e += n;
@@ -175,20 +175,20 @@ static inline uint count_exp(uint n, uint p, ulong inv) {
     对任一非零商 q = floor(x / p)，在区间 [p, floor(x / q)] 内商恒定；
     取 n、a、b 三项右端点的最小值，即得该段素数共用的指数与右端点。
 */
-static inline uint ratio_seg(uint n, uint a, uint b, uint p, uint* restrict end) {
-    uint q = n / p;
-    uint r = n / q;
-    uint e = q;
+static inline mp_hlimb_t ratio_seg(mp_hlimb_t n, mp_hlimb_t a, mp_hlimb_t b, mp_hlimb_t p, mp_hlimb_t* restrict end) {
+    mp_hlimb_t q = n / p;
+    mp_hlimb_t r = n / q;
+    mp_hlimb_t e = q;
     if (p <= a) {
-        uint qa = a / p;
-        uint ra = a / qa;
+        mp_hlimb_t qa = a / p;
+        mp_hlimb_t ra = a / qa;
         if (ra < r)
             r = ra;
         e -= qa;
     }
     if (p <= b) {
-        uint qb = b / p;
-        uint rb = b / qb;
+        mp_hlimb_t qb = b / p;
+        mp_hlimb_t rb = b / qb;
         if (rb < r)
             r = rb;
         e -= qb;
@@ -197,21 +197,21 @@ static inline uint ratio_seg(uint n, uint a, uint b, uint p, uint* restrict end)
     return e;
 }
 
-ushort lmmp_factors_ratio_ushort_(fac_ptr restrict fac, ushort primen, ushort n, ushort a, ushort b) {
+mp_qlimb_t lmmp_factors_ratio_ushort_(fac_ptr restrict fac, mp_qlimb_t primen, mp_qlimb_t n, mp_qlimb_t a, mp_qlimb_t b) {
     lmmp_param_assert(fac != NULL);
-    lmmp_param_assert((uint)a + b <= (uint)n);
+    lmmp_param_assert((mp_hlimb_t)a + b <= (mp_hlimb_t)n);
 
-    uint root = (uint)lmmp_sqrt_ulong_(n);
-    ushort nfactors = 0;
-    ushort i = 1;
+    mp_hlimb_t root = (mp_hlimb_t)lmmp_sqrt_ulong_(n);
+    mp_qlimb_t nfactors = 0;
+    mp_qlimb_t i = 1;
 
     // 小素数段（p <= sqrt(n)）：保留预逆取商链处理高次幂
     for (; i < primen; ++i) {
-        uint p = prime_short_table[i];
+        mp_hlimb_t p = prime_short_table[i];
         if (p > root)
             break;
-        ulong inv = MP_ULONG_MAX / p + 1;
-        uint e = count_exp(n, p, inv) - count_exp(a, p, inv) - count_exp(b, p, inv);
+        mp_limb_t inv = LIMB_MAX / p + 1;
+        mp_hlimb_t e = count_exp(n, p, inv) - count_exp(a, p, inv) - count_exp(b, p, inv);
         if (e > 0) {
             fac[nfactors].f = p;
             fac[nfactors++].j = e;
@@ -219,10 +219,10 @@ ushort lmmp_factors_ratio_ushort_(fac_ptr restrict fac, ushort primen, ushort n,
     }
 
     // 大素数段（p > sqrt(n)）：按整除商分段批量填指数
-    uint end = 0;
-    uint e = 0;
+    mp_hlimb_t end = 0;
+    mp_hlimb_t e = 0;
     while (i < primen) {
-        uint p = prime_short_table[i];
+        mp_hlimb_t p = prime_short_table[i];
         if (p > end)
             e = ratio_seg(n, a, b, p, &end);
         if (e > 0) {
@@ -242,30 +242,30 @@ ushort lmmp_factors_ratio_ushort_(fac_ptr restrict fac, ushort primen, ushort n,
     return nfactors;
 }
 
-uint lmmp_factors_ratio_(fac_ptr restrict fac, uint n, uint a, uint b) {
+mp_hlimb_t lmmp_factors_ratio_(fac_ptr restrict fac, mp_hlimb_t n, mp_hlimb_t a, mp_hlimb_t b) {
     lmmp_param_assert(fac != NULL);
-    lmmp_param_assert(n > MP_USHORT_MAX);
-    lmmp_param_assert((ulong)a + b <= (ulong)n);
+    lmmp_param_assert(n > MP_QLIMB_MAX);
+    lmmp_param_assert((mp_limb_t)a + b <= (mp_limb_t)n);
 
     lmmp_prime_int_table_init_(n);
-    uint root = (uint)lmmp_sqrt_ulong_(n);
-    uint nfactors = 0;
-    uint end = 0;
-    uint e = 0;
+    mp_hlimb_t root = (mp_hlimb_t)lmmp_sqrt_ulong_(n);
+    mp_hlimb_t nfactors = 0;
+    mp_hlimb_t end = 0;
+    mp_hlimb_t e = 0;
 
     prime_cache_t cache;
     lmmp_prime_cache_init_(&cache, n);
     while (cache.is_end == 0) {
         lmmp_prime_cache_next_(&cache);
-        const uint* pp = cache.pp;
-        uint cnt = cache.size;
-        uint i = 0;
+        const mp_hlimb_t* pp = cache.pp;
+        mp_hlimb_t cnt = cache.size;
+        mp_hlimb_t i = 0;
 
         // 小素数段（p <= sqrt(n)）：保留预逆取商链处理高次幂
         for (; i < cnt && pp[i] <= root; ++i) {
-            uint p = pp[i];
-            ulong inv = MP_ULONG_MAX / p + 1;
-            uint exp = count_exp(n, p, inv) - count_exp(a, p, inv) - count_exp(b, p, inv);
+            mp_hlimb_t p = pp[i];
+            mp_limb_t inv = LIMB_MAX / p + 1;
+            mp_hlimb_t exp = count_exp(n, p, inv) - count_exp(a, p, inv) - count_exp(b, p, inv);
             if (exp > 0) {
                 fac[nfactors].f = p;
                 fac[nfactors++].j = exp;
@@ -274,7 +274,7 @@ uint lmmp_factors_ratio_(fac_ptr restrict fac, uint n, uint a, uint b) {
 
         // 大素数段（p > sqrt(n)）：按整除商分段，跨批次延续 [end, e]
         while (i < cnt) {
-            uint p = pp[i];
+            mp_hlimb_t p = pp[i];
             if (p > end)
                 e = ratio_seg(n, a, b, p, &end);
             if (e > 0) {
@@ -296,14 +296,14 @@ uint lmmp_factors_ratio_(fac_ptr restrict fac, uint n, uint a, uint b) {
     return nfactors;
 }
 
-mp_size_t lmmp_odd_factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n) {
+mp_size_t lmmp_odd_factorial_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n) {
     lmmp_param_assert(dst != NULL);
     lmmp_param_assert(rn > 0);
-    lmmp_param_assert(n > MP_USHORT_MAX);
+    lmmp_param_assert(n > MP_QLIMB_MAX);
 
     TEMP_DECL;
     fac_ptr restrict fac = TALLOC_TYPE(lmmp_prime_size_(n), fac_t);
-    uint nfactors = lmmp_factors_ratio_(fac, n, 0, 0);
+    mp_hlimb_t nfactors = lmmp_factors_ratio_(fac, n, 0, 0);
 
     rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
@@ -311,7 +311,7 @@ mp_size_t lmmp_odd_factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n) {
     return rn;
 }
 
-mp_size_t lmmp_factorial_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, uint n) {
+mp_size_t lmmp_factorial_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, mp_hlimb_t n) {
     lmmp_param_assert(dst != NULL);
     mp_size_t shw = bits / LIMB_BITS;
     lmmp_param_assert(rn > shw);
@@ -319,7 +319,7 @@ mp_size_t lmmp_factorial_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, u
     lmmp_zero(dst, shw);
 
     if (n <= NPR_SHORT_LIMIT)
-        rn = lmmp_odd_nPr_ushort_(dst + shw, rn - shw, n, n);
+        rn = lmmp_odd_nPr_ushort_(dst + shw, rn - shw, (mp_qlimb_t)n, (mp_qlimb_t)n);
     else
         rn = lmmp_odd_factorial_uint_(dst + shw, rn - shw, n);
 

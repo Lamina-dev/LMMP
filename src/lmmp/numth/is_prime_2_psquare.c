@@ -51,9 +51,9 @@
 #define PS_NUM_ENTRIES 27
 
 typedef struct {
-    ulong lo;
-    ulong hi;
-    ushort cnt;
+    mp_limb_t lo;
+    mp_limb_t hi;
+    mp_qlimb_t cnt;
 } ps_bound_entry;
 
 /* 去重后的加强伪平方阈值表：{floor(L_{p_y}^(3/2)), cnt}，含 L_379 > 10^25 下界（432 B） */
@@ -97,12 +97,12 @@ static inline int ps_find_cnt(u128 n) {
 
 /* n == 1 (mod 8) 且前 cnt 个素数均未出 -1 时，继续搜索 -1 见证 */
 static int ps_find_m1_extra(
-    const ip2_small_ctx* ctx, u128 d, int ebits, slong t, int start_j
+    const ip2_small_ctx* ctx, u128 d, int ebits, mp_slimb_t t, int start_j
 ) {
     const u128 n = ctx->n, ninv = ctx->ninv, R2 = ctx->R2;
     int m1 = 0;
     for (int j = start_j; j < LMMP_IP2_PS_CUTOFF_PRIMES; j++) {
-        ulong b = prime_short_table[j];
+        mp_limb_t b = prime_short_table[j];
         u128 v = ip2_mont_to_mont1_(b, R2, n, ninv);
         for (int bit = ebits - 2; bit >= 0; bit--) {
             v = mont2_sqr(v, n, ninv);
@@ -123,7 +123,7 @@ int lmmp_ip2_psquare_ll_(mp_limb_t lo, mp_limb_t hi) {
 }
 
 int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1) {
-    ulong lo = _u128low(n), hi = _u128high(n);
+    mp_limb_t lo = _u128low(n), hi = _u128high(n);
     lmmp_param_assert(hi >= LMMP_IP2_LL_6N_HI_BOUND && (lo & 1) == 1 && n <= LMMP_IP2_PS_MAX);
 
     if ((lo & 7) == 5 && !m1) return 0;
@@ -139,13 +139,13 @@ int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1) {
     ctx.m_1 = ip2_mont_to_mont2_(n - 1, R2, n, ninv);
     ip2_init_small_ctx_(&ctx);
 
-    slong t;
+    mp_slimb_t t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
     int ebits = ip2_bitlen_(d);
 
     if (!lmmp_ip2_small_3ch_mr_(&ctx, d, ebits, t, cnt, &m1)) return 0;
 
-    ulong mod8 = lo & 7;
+    mp_limb_t mod8 = lo & 7;
     if (mod8 == 3 || mod8 == 7 || mod8 == 5) return 1;
     if (m1) return 1;
     return ps_find_m1_extra(&ctx, d, ebits, t, cnt);

@@ -24,7 +24,7 @@
 
 
 /* (b|A) 二进制算法：A 奇，b < A（移位/比较/减法，几次迭代） */
-static inline int jacobi_small(ulong b, ulong A) {
+static inline int jacobi_small(mp_limb_t b, mp_limb_t A) {
     int sign = 1;
     if (b == 0) return 0;
     for (;;) {
@@ -33,7 +33,7 @@ static inline int jacobi_small(ulong b, ulong A) {
         if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
         if (b == 1) return sign;
         if (b < A) {
-            ulong s = b;
+            mp_limb_t s = b;
             b = A;
             A = s;
             if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
@@ -49,10 +49,10 @@ static inline int jacobi_small(ulong b, ulong A) {
     (A|n) = (n|A)*(-1)^(((A-1)/2)((n-1)/2)) 归结到 jacobi_small；
     D 为负时乘 (-1|n) 因子。gcd(|D|,n)>1 返回 0
 */
-static inline int jacobi_D(uint Dabs, int Dneg, u128 n) {
-    ulong A = Dabs;
-    ulong Bm = (ulong)-1 % A + 1;
-    ulong b;
+static inline int jacobi_D(mp_hlimb_t Dabs, int Dneg, u128 n) {
+    mp_limb_t A = Dabs;
+    mp_limb_t Bm = (mp_limb_t)-1 % A + 1;
+    mp_limb_t b;
     int sign = 1;
     if (Bm >= A) Bm -= A; /* Bm = 2^64 mod A */
     b = _u128high(n) % A;
@@ -66,8 +66,8 @@ static inline int jacobi_D(uint Dabs, int Dneg, u128 n) {
 
 /* 预计算 REDC 所需的逆元，并取 [nn,5] 除以 n 的余数作为 R2。 */
 void lmmp_ip2_mont_preinv_(u128* ninv, u128* R2, u128 n) {
-    ulong i2[2], q[4], nn[5] = {0, 0, 0, 0, 1};
-    ulong n2[2];
+    mp_limb_t i2[2], q[4], nn[5] = {0, 0, 0, 0, 1};
+    mp_limb_t n2[2];
 
     i2[0] = _u128low(n);
     i2[1] = _u128high(n);
@@ -80,12 +80,12 @@ void lmmp_ip2_mont_preinv_(u128* ninv, u128* R2, u128 n) {
 }
 
 static inline int is_square_2(u128 n) {
-    ulong hi = _u128high(n), lo = _u128low(n);
-    ulong src[2], rr[2], r;
+    mp_limb_t hi = _u128high(n), lo = _u128low(n);
+    mp_limb_t src[2], rr[2], r;
     lmmp_debug_assert(hi != 0);
     int nsh = lmmp_leading_zeros_(hi) / 2;
     if (nsh) {
-        ulong limbs[2] = {lo, hi};
+        mp_limb_t limbs[2] = {lo, hi};
         lmmp_shl_(src, limbs, 2, 2 * nsh);
     } else {
         src[0] = lo;
@@ -111,9 +111,9 @@ static inline int is_square_2(u128 n) {
 */
 static int mont2_lucas_strong_(u128 n, u128 ninv, u128 R2) {
     u128 one, Qm, Qk, Qk1, Vk, Vk1, d, u, w, r;
-    slong s, i;
+    mp_slimb_t s, i;
     int j, Dneg;
-    uint Dabs, Qabs;
+    mp_hlimb_t Dabs, Qabs;
 
     Dabs = 5;
     Dneg = 0;
@@ -131,10 +131,10 @@ static int mont2_lucas_strong_(u128 n, u128 ninv, u128 R2) {
 
     one = ip2_mont_to_mont1_(1, R2, n, ninv);
     if (Dabs == 5 && !Dneg) {
-        static const uchar kt[5] = {0, 4, 2, 3, 1};
+        static const mp_byte_t kt[5] = {0, 4, 2, 3, 1};
         static const u128 inv5 =
             (((u128)0xcccccccccccccccc) << 64) | 0xcccccccccccccccd; /* 5^{-1} mod 2^128 */
-        ulong r5 = (_u128low(n) % 5 + _u128high(n) % 5) % 5;
+        mp_limb_t r5 = (_u128low(n) % 5 + _u128high(n) % 5) % 5;
         u128 q = (((u128)kt[r5]) * n + 1) * inv5;
         Qm = ip2_mont_to_mont2_(q, R2, n, ninv);
     } else {
@@ -192,7 +192,7 @@ u128 lmmp_ip2_mont_pow2_ctx_(ip2_small_ctx* ctx, u128 exp, int ebits) {
 }
 
 bool lmmp_ip2_mont_sprp2_cyc_(
-    ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cap_j, u128* y_out, int* k_out
+    ip2_small_ctx* ctx, u128 d, int ebits, mp_slimb_t t, int cap_j, u128* y_out, int* k_out
 ) {
     u128 n = ctx->n;
     u128 y = lmmp_ip2_mont_pow2_ctx_(ctx, d, ebits);
@@ -209,7 +209,7 @@ bool lmmp_ip2_mont_sprp2_(mp_limb_t lo, mp_limb_t hi, u128* ninv_out, u128* R2_o
 
     u128 n = ((u128)hi << 64) | lo;
     u128 nm1 = n - 1;
-    slong t;
+    mp_slimb_t t;
     u128 d = ip2_factor_2adic_(nm1, &t);
     int ebits = ip2_bitlen_(d);
 

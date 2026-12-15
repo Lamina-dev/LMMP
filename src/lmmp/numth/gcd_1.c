@@ -35,7 +35,7 @@ mp_limb_t lmmp_gcd_11_(mp_limb_t u, mp_limb_t v) {
     v >>= 1;
     while (u != v) {
         mp_limb_t t = u - v;
-        mp_limb_t m = (mp_limb_t)((slong)t >> 63);   // u<v -> 1
+        mp_limb_t m = (mp_limb_t)((mp_slimb_t)t >> 63);   // u<v -> 1
         v += m & t;                                  // v = min(u, v)
         u = (t ^ m) - m;                             // u = |u - v|
         u = (u >> 1) >> lmmp_tailing_zeros_(t);

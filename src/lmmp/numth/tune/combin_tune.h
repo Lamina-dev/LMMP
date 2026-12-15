@@ -39,7 +39,7 @@
 #include "tune/params.h"
 
 typedef struct {
-    uint n, r;
+    mp_hlimb_t n, r;
     mp_size_t capacity, rn;
     mp_bitcnt_t bits;
 } combin_tune_input;
@@ -72,7 +72,7 @@ typedef struct {
     mp_size_t rn_threshold, div_k;
 } binomial_tune_options;
 
-static inline combin_tune_input combin_input(bool binomial, uint n, uint r) {
+static inline combin_tune_input combin_input(bool binomial, mp_hlimb_t n, mp_hlimb_t r) {
     combin_tune_input input = {.n = n, .r = r};
     input.capacity = binomial ? lmmp_nCr_size_(n, r, &input.bits) : lmmp_nPr_size_(n, r, &input.bits);
     input.rn = input.capacity - input.bits / LIMB_BITS;
@@ -200,9 +200,9 @@ static inline void binomial_print_current(binomial_tune_options current) {
     lmmp_tune_print_current("BINOMIAL_DIV_K_THRESHOLD", BINOMIAL_DIV_K_THRESHOLD, current.div_k);
 }
 
-static inline uint binomial_r_for_rn(uint n, uint low, uint high, mp_size_t rn) {
+static inline mp_hlimb_t binomial_r_for_rn(mp_hlimb_t n, mp_hlimb_t low, mp_hlimb_t high, mp_size_t rn) {
     while (low < high) {
-        const uint mid = low + (high - low) / 2;
+        const mp_hlimb_t mid = low + (high - low) / 2;
         if (combin_input(true, n, mid).rn < rn)
             low = mid + 1;
         else
@@ -211,7 +211,7 @@ static inline uint binomial_r_for_rn(uint n, uint low, uint high, mp_size_t rn) 
     return low;
 }
 
-static inline void binomial_div_lengths(uint n, uint r, mp_size_t* nPr_n, mp_size_t* fac_n) {
+static inline void binomial_div_lengths(mp_hlimb_t n, mp_hlimb_t r, mp_size_t* nPr_n, mp_size_t* fac_n) {
     mp_bitcnt_t bits;
     *nPr_n = lmmp_nPr_size_(n, r, &bits);
     *fac_n = lmmp_factorial_size_(r, &bits);

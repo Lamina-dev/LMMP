@@ -101,8 +101,8 @@ static inline void lmmp_gcd_mul_(mp_ptr dst, mp_srcptr a, mp_size_t an, mp_srcpt
 #define GCD_LEHMER_EXACT_BITS 63       /* 顶端对齐窗口位宽 */
 
 typedef struct {
-    slong m11, m12;
-    slong m21, m22;
+    mp_slimb_t m11, m12;
+    mp_slimb_t m21, m22;
 } lmmp_gcd_lehmer_t;
 
 /*
@@ -110,7 +110,7 @@ typedef struct {
 消费序 new_a = C*a + D*b、new_b = A*a + B*b（C=m21、D=m22、A=m11、B=m12），
 元素带符号，|A..D| < 2^31（v >= 2^32 停机界：元素 <= x/2^32 < 2^63/2^32）
 */
-static inline void lmmp_gcd_lehmer_step_(slong u, slong v, lmmp_gcd_lehmer_t* M) {
+static inline void lmmp_gcd_lehmer_step_(mp_slimb_t u, mp_slimb_t v, lmmp_gcd_lehmer_t* M) {
 #define A (M->m11)
 #define B (M->m12)
 #define C (M->m21)
@@ -120,8 +120,8 @@ static inline void lmmp_gcd_lehmer_step_(slong u, slong v, lmmp_gcd_lehmer_t* M)
     C = 0;
     D = 1;
     while (v != 0) {
-        slong q = u / v;
-        slong t = u % v;
+        mp_slimb_t q = u / v;
+        mp_slimb_t t = u % v;
         u = v;
         v = t;
         t = A - q * C;
@@ -130,7 +130,7 @@ static inline void lmmp_gcd_lehmer_step_(slong u, slong v, lmmp_gcd_lehmer_t* M)
         t = B - q * D;
         B = D;
         D = t;
-        if (v < (slong)GCD_LEHMER_MIN_V)
+        if (v < (mp_slimb_t)GCD_LEHMER_MIN_V)
             break;
     }
 #undef A
@@ -140,7 +140,7 @@ static inline void lmmp_gcd_lehmer_step_(slong u, slong v, lmmp_gcd_lehmer_t* M)
 }
 
 static inline void lmmp_gcd_lehmer_extract_(mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn,
-                                            slong* restrict a, slong* restrict b) {
+                                            mp_slimb_t* restrict a, mp_slimb_t* restrict b) {
     int kz = lmmp_limb_bits_(up[un - 1]);
     if (kz >= GCD_LEHMER_EXACT_BITS) {
         *a = up[un - 1] >> (kz - GCD_LEHMER_EXACT_BITS);

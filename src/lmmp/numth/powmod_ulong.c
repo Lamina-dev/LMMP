@@ -28,20 +28,20 @@
 #include "numth/redc.h"
 
 
-static inline ulong urem32_preinv(ulong t, ulong n, ulong dinv) {
-    ulong q = _umul64to64hi_(t, dinv);
-    ulong r = t - q * n;
+static inline mp_limb_t urem32_preinv(mp_limb_t t, mp_limb_t n, mp_limb_t dinv) {
+    mp_limb_t q = _umul64to64hi_(t, dinv);
+    mp_limb_t r = t - q * n;
     if (r >= n) r += n;
     return r;
 }
 
-uint lmmp_powmod_uint_odd_(uint base, ulong exp, uint mod) {
+mp_hlimb_t lmmp_powmod_uint_odd_(mp_hlimb_t base, mp_limb_t exp, mp_hlimb_t mod) {
     lmmp_param_assert(mod > base);
     lmmp_param_assert(mod % 2 == 1);
     lmmp_param_assert(mod > 1);
-    ulong dst = 1;
-    ulong b = base;
-    ulong dinv = MP_ULONG_MAX / mod + 1;
+    mp_limb_t dst = 1;
+    mp_limb_t b = base;
+    mp_limb_t dinv = LIMB_MAX / mod + 1;
     while (1) {
         if (exp & 1)
             dst = urem32_preinv(dst * b, mod, dinv);
@@ -53,16 +53,16 @@ uint lmmp_powmod_uint_odd_(uint base, ulong exp, uint mod) {
     return dst;
 }
 
-ulong lmmp_powmod_ulong_odd_(ulong base, ulong exp, ulong mod) {
+mp_limb_t lmmp_powmod_ulong_odd_(mp_limb_t base, mp_limb_t exp, mp_limb_t mod) {
     lmmp_param_assert(mod > base);
     lmmp_param_assert(mod % 2 == 1);
     lmmp_param_assert(mod > 1);
-    if (mod <= MP_UINT_MAX)
+    if (mod <= MP_HLIMB_MAX)
         return lmmp_powmod_uint_odd_(base, exp, mod);
 
-    ulong R2 = mont1_R2(mod);
-    ulong m_inv = lmmp_binvert_ulong_(mod);
-    ulong dst = mont1_redc(R2, mod, m_inv);
+    mp_limb_t R2 = mont1_R2(mod);
+    mp_limb_t m_inv = lmmp_binvert_ulong_(mod);
+    mp_limb_t dst = mont1_redc(R2, mod, m_inv);
     base = mont1_mul(base, R2, mod, m_inv);
     while (1) {
         if (exp & 1)

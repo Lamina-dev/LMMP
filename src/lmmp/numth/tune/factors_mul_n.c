@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "lmmp/lmmpn.h"
+#include "lmmp/prime.h"
 #include "mparam.h"
 #include "numth/ele_mul.h"
 #include "numth/tune/product_threshold.h"
@@ -45,7 +46,7 @@ Oracle: every measured candidate product must match the reference product.
 */
 enum { CANDIDATE_MAX = 96, MAX_FACTORS = 96, RESULT_CAPACITY = 512 };
 
-typedef mp_size_t (*factor_mul)(mp_ptr, mp_size_t, fac_ptr, uint);
+typedef mp_size_t (*factor_mul)(mp_ptr, mp_size_t, fac_ptr, mp_hlimb_t);
 
 typedef struct {
     const char* name;
@@ -61,7 +62,7 @@ typedef struct {
     fac_ptr next;
     mp_ptr dst;
     mp_size_t rn;
-    uint n;
+    mp_hlimb_t n;
     mp_size_t threshold;
 } factor_context;
 
@@ -83,8 +84,8 @@ static const factor_shape shapes[] = {
     {"double_factorial_squared", NULL, true, true},
 };
 
-static mp_size_t factors_mul_ushort(mp_ptr dst, mp_size_t rn, fac_ptr fac, uint n) {
-    return lmmp_factors_mul_ushort_(dst, rn, fac, (ushort)n);
+static mp_size_t factors_mul_ushort(mp_ptr dst, mp_size_t rn, fac_ptr fac, mp_hlimb_t n) {
+    return lmmp_factors_mul_ushort_(dst, rn, fac, (mp_qlimb_t)n);
 }
 
 static void bind_threshold(void* opaque) {
@@ -111,29 +112,29 @@ static mp_limb_t call_product(void* opaque) {
     return context->dst[0] ^ context->dst[rn - 1] ^ rn;
 }
 
-static uint factorial_exponent(uint n, uint prime) {
-    uint exponent = 0;
+static mp_hlimb_t factorial_exponent(mp_hlimb_t n, mp_hlimb_t prime) {
+    mp_hlimb_t exponent = 0;
     while ((n /= prime) != 0) exponent += n;
     return exponent;
 }
 
-static void fill_factors(fac_ptr fac, const uint* primes, uint n, const factor_shape* shape) {
-    const uint last_prime = primes[n - 1];
-    for (uint i = 0; i < n; ++i) {
-        const uint prime = primes[i];
-        uint exponent = factorial_exponent(last_prime, prime);
+static void fill_factors(fac_ptr fac, const mp_hlimb_t* primes, mp_hlimb_t n, const factor_shape* shape) {
+    const mp_hlimb_t last_prime = primes[n - 1];
+    for (mp_hlimb_t i = 0; i < n; ++i) {
+        const mp_hlimb_t prime = primes[i];
+        mp_hlimb_t exponent = factorial_exponent(last_prime, prime);
         if (shape->short_variant) exponent -= factorial_exponent(last_prime / 2, prime);
         fac[i] = (fac_t){prime, exponent << shape->square};
     }
 }
 
-static mp_size_t reference_product(mp_ptr dst, const fac_t* fac, uint n, unsigned shift, bool odd_only) {
+static mp_size_t reference_product(mp_ptr dst, const fac_t* fac, mp_hlimb_t n, unsigned shift, bool odd_only) {
     dst[0] = 1;
     mp_size_t rn = 1;
-    for (uint i = 0; i < n; ++i) {
-        uint exponent = fac[i].j >> shift;
+    for (mp_hlimb_t i = 0; i < n; ++i) {
+        mp_hlimb_t exponent = fac[i].j >> shift;
         if (odd_only) exponent &= 1;
-        for (uint e = 0; e < exponent; ++e) {
+        for (mp_hlimb_t e = 0; e < exponent; ++e) {
             dst[rn] = lmmp_mul_1_(dst, dst, rn, fac[i].f);
             rn += dst[rn] != 0;
         }
@@ -141,11 +142,11 @@ static mp_size_t reference_product(mp_ptr dst, const fac_t* fac, uint n, unsigne
     return rn;
 }
 
-static void find_path_starts(bool* starts, const fac_t* fac, uint n, mp_size_t rn, bool short_variant) {
+static void find_path_starts(bool* starts, const fac_t* fac, mp_hlimb_t n, mp_size_t rn, bool short_variant) {
     mp_limb_t odd[RESULT_CAPACITY];
     for (unsigned shift = 0;; ++shift) {
-        uint remaining = 0;
-        for (uint i = 0; i < n; ++i) remaining += (fac[i].j >> shift) != 0;
+        mp_hlimb_t remaining = 0;
+        for (mp_hlimb_t i = 0; i < n; ++i) remaining += (fac[i].j >> shift) != 0;
         if (remaining <= PRODUCT_TUNE_MIN) return;
         if (!short_variant || rn < 20) starts[remaining] = true;
         if (short_variant) {
@@ -191,14 +192,14 @@ static void cleanup_tuning(void* opaque) { (void)opaque; }
 
 static int measure_shape(tune_state* state,
                          const factor_shape* shape,
-                         const uint* primes,
+                         const mp_hlimb_t* primes,
                          const lmmp_tune_options* options) {
     product_tune_scores* scores = NULL;
     for (unsigned i = 0; i < ARRAY_SIZE(shapes); ++i)
         if (&shapes[i] == shape) scores = &state->shape_scores[i];
     const factor_mul mul = shape->mul != NULL ? shape->mul : factors_mul_ushort;
     state->baseline.mul = state->candidate.mul = mul;
-    for (uint n = PRODUCT_TUNE_MIN + 1; n <= MAX_FACTORS; ++n) {
+    for (mp_hlimb_t n = PRODUCT_TUNE_MIN + 1; n <= MAX_FACTORS; ++n) {
         fill_factors(state->fac, primes, n, shape);
         const mp_size_t expected_n = reference_product(state->expected, state->fac, n, 0, false);
         state->baseline.n = state->candidate.n = n;
@@ -214,9 +215,9 @@ static int measure_shape(tune_state* state,
 
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* context) {
     tune_state* state = context;
-    uint primes[MAX_FACTORS], prime = 2;
-    for (uint i = 0; i < MAX_FACTORS; ++i) {
-        prime = (uint)lmmp_next_prime_ulong_(prime);
+    mp_hlimb_t primes[MAX_FACTORS], prime = 2;
+    for (mp_hlimb_t i = 0; i < MAX_FACTORS; ++i) {
+        prime = (mp_hlimb_t)lmmp_next_prime_ulong_(prime);
         primes[i] = prime;
     }
     for (unsigned i = 0; i < ARRAY_SIZE(shapes); ++i) {

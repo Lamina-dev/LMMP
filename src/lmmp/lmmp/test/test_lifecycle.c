@@ -23,6 +23,7 @@
 #include "lmmp/lmmp.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "lmmp/prime.h"
 #include "allocator/vmem.h"
 #include "cases.h"
 #include "impl/prime_table.h"

@@ -31,7 +31,7 @@
 #include "lmmp/numth.h"
 
 typedef mp_limb_t u64;
-typedef uint u32;
+typedef mp_hlimb_t u32;
 
 // 简单确定性 xorshift64 随机源，避免测试输入与库 RNG 互相影响。
 static inline u64 xorshift64(u64 *s) {
@@ -228,7 +228,7 @@ static inline bool is_prime_small(u32 n) {
 // 相邻斐波那契对 (F(k), F(k+1))，F(k+1) 实际长度 >= want_n；返回 F(k+1)
 // 实际长度（fibonacci2_ 返回值）。缓冲上方零垫：F(k) 长度可为返回值或其减一。
 static inline mp_size_t fib_pair(mp_ptr x, mp_ptr y, mp_size_t buf, mp_size_t want_n) {
-    ulong k = 3;
+    mp_limb_t k = 3;
     for (;; ++k) {
         mp_size_t need = lmmp_fibonacci_size_(k + 1);
         // size_ 比实际长度多 2-4 limb：need 超 buf+4 后实际长度也不可能 <= buf

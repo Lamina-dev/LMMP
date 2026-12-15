@@ -20,6 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <mparam.h>
+
 #include "impl/longlong.h"
 #include "lmmp/lmmpn.h"
 
@@ -32,8 +34,8 @@ mp_limb_t lmmp_inv_2_1_(mp_limb_t xh, mp_limb_t xl) {
 
         /* For notation, let b denote the half-limb base, so that B = b^2.
            Split u1 = b uh + ul. */
-        ul = xh & LLIMB_MASK;
-        uh = xh >> (LIMB_BITS / 2);
+        ul = xh & (mp_limb_t)MP_HLIMB_MAX;
+        uh = xh >> MP_HLIMB_BITS;
 
         /* Approximation of the high half of quotient. Differs from the 2/1
            inverse of the half limb uh, since we have already subtracted
@@ -55,7 +57,7 @@ mp_limb_t lmmp_inv_2_1_(mp_limb_t xh, mp_limb_t xl) {
            at most 2.
         */
 
-        r = ((~xh - (mp_limb_t)qh * uh) << (LIMB_BITS / 2)) | LLIMB_MASK;
+        r = ((~xh - (mp_limb_t)qh * uh) << MP_HLIMB_BITS) | (mp_limb_t)MP_HLIMB_MAX;
 
         p = (mp_limb_t)qh * ul;
         /* Adjustment steps taken from udiv_qrnnd_c */
@@ -83,7 +85,7 @@ mp_limb_t lmmp_inv_2_1_(mp_limb_t xh, mp_limb_t xl) {
         ql = (p >> (LIMB_BITS / 2)) + 1;
 
         /* By the 3/2 trick, we don't need the high half limb. */
-        r = (r << (LIMB_BITS / 2)) + LLIMB_MASK - ql * xh;
+        r = (r << MP_HLIMB_BITS) + (mp_limb_t)MP_HLIMB_MAX - ql * xh;
 
         if (r >= (LIMB_MAX & (p << (LIMB_BITS / 2)))) {
             ql--;
@@ -127,11 +129,11 @@ mp_limb_t lmmp_inv_1_(mp_limb_t x) {
         mp_limb_t p, ql;
         unsigned ul, uh, qh;
 
-        ul = x & LLIMB_MASK;
-        uh = x >> (LIMB_BITS / 2);
+        ul = x & (mp_limb_t)MP_HLIMB_MAX;
+        uh = x >> MP_HLIMB_BITS;
         qh = (x ^ LIMB_MAX) / uh;
 
-        r = ((~x - (mp_limb_t)qh * uh) << (LIMB_BITS / 2)) | LLIMB_MASK;
+        r = ((~x - (mp_limb_t)qh * uh) << MP_HLIMB_BITS) | (mp_limb_t)MP_HLIMB_MAX;
         p = (mp_limb_t)qh * ul;
         if (r < p) {
             qh--;
@@ -145,7 +147,7 @@ mp_limb_t lmmp_inv_1_(mp_limb_t x) {
         r -= p;
         p = (r >> (LIMB_BITS / 2)) * qh + r;
         ql = (p >> (LIMB_BITS / 2)) + 1;
-        r = (r << (LIMB_BITS / 2)) + LLIMB_MASK - ql * x;
+        r = (r << MP_HLIMB_BITS) + (mp_limb_t)MP_HLIMB_MAX - ql * x;
         if (r >= (LIMB_MAX & (p << (LIMB_BITS / 2)))) {
             ql--;
             r += x;

@@ -38,10 +38,10 @@ TEST_CASE("numth/number", nPr_nCr_multinomial_arith) {
     const size_t CAP = 2048;
     mp_ptr e = alloc_limbs(CAP), f1 = alloc_limbs(CAP), f2 = alloc_limbs(CAP),
            prod = alloc_limbs(CAP);
-    const ulong n_values[] = {0, 1, 5, 10, 20, 50, 100};
+    const mp_limb_t n_values[] = {0, 1, 5, 10, 20, 50, 100};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
-        ulong n = n_values[n_index];
-        for (ulong r = 0; r <= n; r += (n > 20 ? 20 : 1)) {
+        mp_limb_t n = n_values[n_index];
+        for (mp_limb_t r = 0; r <= n; r += (n > 20 ? 20 : 1)) {
             // 链参考
             e[0] = 1;
             mp_size_t elen = 1;
@@ -149,12 +149,12 @@ TEST_CASE("numth/number", nPr_nCr_multinomial_arith) {
     {
         u32 r[] = {1, 2, 3};
         u32 n_sum = 6;
-        ulong n = 0;
+        mp_limb_t n = 0;
         mp_size_t need = lmmp_multinomial_size_(r, 3, &n);
-        TEST_CHECK_EQ(n, (ulong)n_sum);
+        TEST_CHECK_EQ(n, (mp_limb_t)n_sum);
         mp_ptr dst = alloc_limbs(need + 2);
         lmmp_zero(dst, need + 2);
-        lmmp_multinomial_(dst, need, (uint)n, r, 3);
+        lmmp_multinomial_(dst, need, (mp_hlimb_t)n, r, 3);
         TEST_CHECK_EQ(dst[0], 60ull);
         TEST_CHECK_EQ(norm_len(dst + 1, need + 1), (mp_size_t)0);
         lmmp_free(dst);

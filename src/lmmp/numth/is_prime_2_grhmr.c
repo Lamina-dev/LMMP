@@ -57,25 +57,25 @@
 #define IP2_BND13 (((u128)0x13b13b13b13b13b1ULL << 64) | 0x3b13b13b13b13b13ULL)
 
 /** @brief 默认 GRH-MR 所需素数基底数查表（m = 2 分块，覆盖位长 b in [121..128]，199..225 轮） */
-static const uchar grh_cnt_m2[8 * 4] = {
+static const mp_byte_t grh_cnt_m2[8 * 4] = {
     199, 200, 201, 201, 203, 203, 204, 205, 206, 207, 207, 208, 209, 210, 211, 211,
     213, 213, 214, 215, 216, 217, 218, 218, 219, 220, 221, 222, 223, 224, 224, 225,
 };
 
 /** @brief M >= 6 联合界素数基底数查表（t = 1 且 v_3(n-1) = 1，172..195 轮，b in [121..128]） */
-static const uchar grh_cnt_m2_6[8 * 4] = {
+static const mp_byte_t grh_cnt_m2_6[8 * 4] = {
     172, 173, 174, 174, 175, 176, 176, 177, 178, 179, 179, 180, 181, 182, 182, 183,
     184, 185, 185, 186, 187, 188, 188, 189, 190, 191, 191, 192, 193, 194, 194, 195,
 };
 
 /** @brief M >= 8 联合界素数基底数查表（t = 3 封顶 8 阶 2-进循环群，156..177 轮，b in [121..128]） */
-static const uchar grh_cnt_m2_8[8 * 4] = {
+static const mp_byte_t grh_cnt_m2_8[8 * 4] = {
     156, 157, 157, 158, 159, 159, 160, 160, 161, 162, 163, 163, 164, 165, 165, 166,
     167, 167, 168, 169, 169, 170, 171, 171, 172, 173, 174, 174, 175, 176, 176, 177,
 };
 
 /** @brief M >= 10 联合界素数基底数查表（t >= 4 封顶 16 阶或 t <= 2 奇素数群，151..169 轮） */
-static const uchar grh_cnt_m2_16[8 * 4] = {
+static const mp_byte_t grh_cnt_m2_16[8 * 4] = {
     151, 151, 152, 152, 153, 154, 154, 155, 155, 156, 157, 157, 158, 159, 159, 160,
     160, 161, 162, 162, 163, 163, 164, 164, 165, 166, 167, 167, 168, 168, 169, 169,
 };
@@ -91,10 +91,10 @@ LMMP_STATIC_ASSERT(sizeof(grh_cnt_m2_16) == (128 - 121 + 1) * 4, "grh_cnt_m2_16 
  * @param hi 待测数高 64 位（对应 121 <= bitlen(n) <= 128）
  * @return 查表下标 [0..31]
  */
-static inline int grh_table_idx(ulong hi) {
+static inline int grh_table_idx(mp_limb_t hi) {
     int lz = lmmp_leading_zeros_(hi);
     int b = 128 - lz;  /* n >= 2^120 时 b in [121..128] */
-    uint j = (uint)((hi >> (b - 67)) & 3U);
+    mp_hlimb_t j = (mp_hlimb_t)((hi >> (b - 67)) & 3U);
     lmmp_debug_assert(b >= 121 && b <= 128);
     return ((b - 121) << 2) | (int)j;
 }
@@ -105,7 +105,7 @@ static inline int grh_table_idx(ulong hi) {
  * @param cap_j 2-进阶封顶对数（0 表示普通表，3 表示 M=8 表，4 表示 M>=10 表）
  * @return 待测素数基底上限 cnt
  */
-static inline int grh_prime_count(ulong hi, int cap_j) {
+static inline int grh_prime_count(mp_limb_t hi, int cap_j) {
     int idx = grh_table_idx(hi);
     if (cap_j == 4) return grh_cnt_m2_16[idx];
     if (cap_j == 3) return grh_cnt_m2_8[idx];
@@ -282,7 +282,7 @@ static inline u128 ip2_mont_add(u128 a, u128 b, u128 n) {
  * @param ninv n 对 B^2 的正逆元
  * @return a^exp mod n（蒙域）
  */
-IP2_FORCE_INLINE u128 ip2_mont_pow_small(u128 a, ulong exp, u128 one, u128 n, u128 ninv) {
+IP2_FORCE_INLINE u128 ip2_mont_pow_small(u128 a, mp_limb_t exp, u128 one, u128 n, u128 ninv) {
     if (exp == 3) return mont2_mul(mont2_sqr(a, n, ninv), a, n, ninv);
     if (exp == 5) {
         u128 a2 = mont2_sqr(a, n, ninv);
@@ -327,7 +327,7 @@ IP2_FORCE_INLINE u128 ip2_mont_pow_small(u128 a, ulong exp, u128 one, u128 n, u1
  */
 static inline u128 ip2_mont_pow_ell_pwr(u128 a, int ell, int pwr, u128 one, u128 n, u128 ninv) {
     u128 cur = a;
-    for (int i = 0; i < pwr; i++) cur = ip2_mont_pow_small(cur, (ulong)ell, one, n, ninv);
+    for (int i = 0; i < pwr; i++) cur = ip2_mont_pow_small(cur, (mp_limb_t)ell, one, n, ninv);
     return cur;
 }
 
@@ -454,7 +454,7 @@ IP2_FORCE_INLINE int ip2_stage2_cyc_e1(u128 y, const ip2_small_ctx* ctx, ip2_cyc
     const u128 one = ctx->one, m_1 = ctx->m_1, n = ctx->n, ninv = ctx->ninv;
     if (y == one || y == m_1) return 1;
 
-    u128 z = ip2_mont_pow_small(y, (ulong)st->ell, one, n, ninv);
+    u128 z = ip2_mont_pow_small(y, (mp_limb_t)st->ell, one, n, ninv);
     u128 x0 = 0;
     if (!ip2_cyc_odd_extract_x0(y, z, st->t, &st->max_k2, st->r4, one, m_1, n, ninv, &x0)) {
         return 0;
@@ -491,7 +491,7 @@ static int ip2_cyc_gen_verify_member(
             }
             if (idx < 0) return 0;
             int j = ell - 1 - idx;
-            u128 gmul = (j == 1) ? st->g_step[m] : ip2_mont_pow_small(st->g_step[m], (ulong)j, one, n, ninv);
+            u128 gmul = (j == 1) ? st->g_step[m] : ip2_mont_pow_small(st->g_step[m], (mp_limb_t)j, one, n, ninv);
             u = mont2_mul(u, gmul, n, ninv);
         }
     }
@@ -556,7 +556,7 @@ static LMMP_NOINLINE int ip2_cyc_gen_accept(
     while (cur != one) {
         if (k >= st->e) return 0;
         chain[k++] = cur;
-        cur = ip2_mont_pow_small(cur, (ulong)ell, one, n, ninv);
+        cur = ip2_mont_pow_small(cur, (mp_limb_t)ell, one, n, ninv);
     }
 
     if (st->max_kl == 0) {
@@ -576,7 +576,7 @@ static LMMP_NOINLINE int ip2_cyc_gen_accept(
     u128 oc = old_g;
     for (int m = 0; m < st->max_kl; m++) {
         old_chain[m] = oc;
-        oc = ip2_mont_pow_small(oc, (ulong)ell, one, n, ninv);
+        oc = ip2_mont_pow_small(oc, (mp_limb_t)ell, one, n, ninv);
     }
     if (!ip2_cyc_gen_verify_member(&next_st, old_g, old_chain, st->max_kl, one, n, ninv)) return 0;
     *st = next_st;
@@ -617,7 +617,7 @@ static LMMP_NOINLINE int ip2_stage2_cyc_gen(
  * @return 通过返回 1，失败返回 0
  */
 IP2_FORCE_INLINE int ip2_stage2_dispatch(
-    u128 v, slong t, int cap_j, const ip2_small_ctx* ctx, ip2_cyc2_state* st, int* m1_out,
+    u128 v, mp_slimb_t t, int cap_j, const ip2_small_ctx* ctx, ip2_cyc2_state* st, int* m1_out,
     int odd_mode, void* st_odd
 ) {
     if (odd_mode == 1) {
@@ -654,23 +654,23 @@ IP2_FORCE_INLINE int ip2_stage2_dispatch(
  * @return 全部受测基底通过返回 1，检出合数或矛盾返回 0
  */
 IP2_FORCE_INLINE int ip2_small_3ch_mr_impl(
-    const ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cnt,
+    const ip2_small_ctx* ctx, u128 d, int ebits, mp_slimb_t t, int cnt,
     int cap_j, ip2_cyc2_state* st, int* m1_out,
     int odd_mode, int fallback_cnt, int req_kl, void* st_odd
 ) {
     const u128 n = ctx->n, ninv = ctx->ninv, R2 = ctx->R2;
     const int top_bits = ((ebits - 1) & 1) + 1;
-    const uint w0 = ebits >= 2 ? (uint)(d >> (ebits - top_bits)) : 1U;
+    const mp_hlimb_t w0 = ebits >= 2 ? (mp_hlimb_t)(d >> (ebits - top_bits)) : 1U;
     int i = 1;
 
     lmmp_debug_assert(cnt <= 225); /* prime_short_table[i]^3 < 2^32 */
 
     for (;;) {
         for (; i + 2 < cnt; i += 3) {
-            ulong b1 = prime_short_table[i];
-            ulong b2 = prime_short_table[i + 1];
-            ulong b3 = prime_short_table[i + 2];
-            ulong t1[4], t2[4], t3[4];
+            mp_limb_t b1 = prime_short_table[i];
+            mp_limb_t b2 = prime_short_table[i + 1];
+            mp_limb_t b3 = prime_short_table[i + 2];
+            mp_limb_t t1[4], t2[4], t3[4];
             t1[1] = b1; t1[2] = b1 * b1; t1[3] = t1[2] * b1;
             t2[1] = b2; t2[2] = b2 * b2; t2[3] = t2[2] * b2;
             t3[1] = b3; t3[2] = b3 * b3; t3[3] = t3[2] * b3;
@@ -680,7 +680,7 @@ IP2_FORCE_INLINE int ip2_small_3ch_mr_impl(
             u128 v3 = ip2_mont_to_mont1_(t3[w0], R2, n, ninv);
             if (ebits > 2) {
                 for (int bit = ebits - top_bits - 2; bit >= 0; bit -= 2) {
-                    uint w = (uint)((d >> bit) & 3);
+                    mp_hlimb_t w = (mp_hlimb_t)((d >> bit) & 3);
                     v1 = mont2_sqr(v1, n, ninv);
                     v2 = mont2_sqr(v2, n, ninv);
                     v3 = mont2_sqr(v3, n, ninv);
@@ -699,16 +699,16 @@ IP2_FORCE_INLINE int ip2_small_3ch_mr_impl(
             if (!ip2_stage2_dispatch(v3, t, cap_j, ctx, st, m1_out, odd_mode, st_odd)) return 0;
         }
         if (i + 1 < cnt) {
-            ulong b1 = prime_short_table[i];
-            ulong b2 = prime_short_table[i + 1];
-            ulong t1[4], t2[4];
+            mp_limb_t b1 = prime_short_table[i];
+            mp_limb_t b2 = prime_short_table[i + 1];
+            mp_limb_t t1[4], t2[4];
             t1[1] = b1; t1[2] = b1 * b1; t1[3] = t1[2] * b1;
             t2[1] = b2; t2[2] = b2 * b2; t2[3] = t2[2] * b2;
             u128 v1 = ip2_mont_to_mont1_(t1[w0], R2, n, ninv);
             u128 v2 = ip2_mont_to_mont1_(t2[w0], R2, n, ninv);
             if (ebits > 2) {
                 for (int bit = ebits - top_bits - 2; bit >= 0; bit -= 2) {
-                    uint w = (uint)((d >> bit) & 3);
+                    mp_hlimb_t w = (mp_hlimb_t)((d >> bit) & 3);
                     v1 = mont2_sqr(v1, n, ninv);
                     v2 = mont2_sqr(v2, n, ninv);
                     v1 = mont2_sqr(v1, n, ninv);
@@ -724,13 +724,13 @@ IP2_FORCE_INLINE int ip2_small_3ch_mr_impl(
             i += 2;
         }
         if (i < cnt) {
-            ulong b = prime_short_table[i];
-            ulong tbl[4];
+            mp_limb_t b = prime_short_table[i];
+            mp_limb_t tbl[4];
             tbl[1] = b; tbl[2] = b * b; tbl[3] = tbl[2] * b;
             u128 v = ip2_mont_to_mont1_(tbl[w0], R2, n, ninv);
             if (ebits > 2) {
                 for (int bit = ebits - top_bits - 2; bit >= 0; bit -= 2) {
-                    uint w = (uint)((d >> bit) & 3);
+                    mp_hlimb_t w = (mp_hlimb_t)((d >> bit) & 3);
                     v = mont2_sqr(v, n, ninv);
                     v = mont2_sqr(v, n, ninv);
                     if (w) v = ip2_mul_plain_small_(v, tbl[w], ctx);
@@ -755,7 +755,7 @@ IP2_FORCE_INLINE int ip2_small_3ch_mr_impl(
 }
 
 int lmmp_ip2_small_3ch_mr_(
-    const ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cnt, int* m1_out
+    const ip2_small_ctx* ctx, u128 d, int ebits, mp_slimb_t t, int cnt, int* m1_out
 ) {
     return ip2_small_3ch_mr_impl(ctx, d, ebits, t, cnt, 0, NULL, m1_out, 0, 0, 0, NULL);
 }
@@ -772,7 +772,7 @@ int lmmp_ip2_small_3ch_mr_(
  * @return 通过返回 1，失败返回 0
  */
 static LMMP_NOINLINE int ip2_small_3ch_mr_cyc2(
-    const ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cnt, int cap_j, ip2_cyc2_state* st
+    const ip2_small_ctx* ctx, u128 d, int ebits, mp_slimb_t t, int cnt, int cap_j, ip2_cyc2_state* st
 ) {
     return ip2_small_3ch_mr_impl(ctx, d, ebits, t, cnt, cap_j, st, NULL, 0, 0, 0, NULL);
 }
@@ -845,7 +845,7 @@ static inline u128 ip2_factor_ell(u128 d, u128 inv, u128 bnd, int* e_out) {
  *       因此作为次优回退仅当无其它 e == 1 或 e >= 2 因子可用时选用。
  */
 static inline int ip2_select_t12_odd(
-    u128 d, slong t, int* ell_out, int* e_out, u128* h_out
+    u128 d, mp_slimb_t t, int* ell_out, int* e_out, u128* h_out
 ) {
     static const int ells[5] = {3, 5, 7, 11, 13};
     static const u128 invs[5] = {IP2_INV3, IP2_INV5, IP2_INV7, IP2_INV11, IP2_INV13};
@@ -894,7 +894,7 @@ static inline int ip2_select_t12_odd(
  * @return 素数返回 1，合数返回 0
  */
 static LMMP_NOINLINE int ip2_grhmr_t12_cyc_odd(
-    u128 n, slong t, int idx, int ell, int e, u128 h
+    u128 n, mp_slimb_t t, int idx, int ell, int e, u128 h
 ) {
     ip2_small_ctx ctx;
     ctx.n = n;
@@ -945,11 +945,11 @@ static LMMP_NOINLINE int ip2_grhmr_t12_cyc_odd(
 }
 
 int lmmp_ip2_grhmr_from_sprp2_(u128 n, u128 ninv, u128 R2) {
-    ulong lo = _u128low(n), hi = _u128high(n);
+    mp_limb_t lo = _u128low(n), hi = _u128high(n);
     lmmp_param_assert(hi >= LMMP_IP2_GRH_MIN_HI && (lo & 1) == 1);
 
     u128 nm1 = n - 1;
-    slong t;
+    mp_slimb_t t;
     u128 d = ip2_factor_2adic_(nm1, &t);
     int ebits = ip2_bitlen_(d);
 

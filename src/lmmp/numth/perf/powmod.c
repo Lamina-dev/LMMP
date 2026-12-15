@@ -59,7 +59,7 @@ static double bench_powmod_odd(mp_size_t n, const bench_options *o) {
     m 含 2^65 因子（深移位）。e ~ 64n 时偶底数结果恒 0（2^k 部短路），
     故底数强制取奇以衡量典型负载。
 */
-static double bench_powmod_even(mp_size_t n, uint nb2, const bench_options *o) {
+static double bench_powmod_even(mp_size_t n, mp_hlimb_t nb2, const bench_options *o) {
     if (n < 3 && nb2 > 1) nb2 = 1;
     if (nb2 < 1 || nb2 >= n) nb2 = 1;  /* 奇部至少占顶 1 limb */
     mp_ptr m = alloc_limbs(n), b = alloc_limbs(n), e = alloc_limbs(n), dst = alloc_limbs(n);

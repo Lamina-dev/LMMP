@@ -46,13 +46,13 @@ TEST_CASE("numth/modinv", modinv_ulong) {
     // 穷举小值（u*inv mod m 经 mod_1 判模）
     for (u64 m = 1; m <= 200; ++m) {
         for (u64 u = 1; u <= 200; ++u) {
-            ulong inv = lmmp_modinv_ulong_(u, m);
+            mp_limb_t inv = lmmp_modinv_ulong_(u, m);
             if (m == 1) {
                 TEST_CHECK_MSG(inv == 0, "m=1 inverse is 0");
                 continue;
             }
             u64 r = u % m;
-            ulong g = (r == 0) ? m : gcd_u64(r, m);
+            mp_limb_t g = (r == 0) ? m : gcd_u64(r, m);
             if (g != 1) {
                 TEST_CHECK_MSG(inv == 0, "non-invertible");
             } else {
@@ -69,9 +69,9 @@ TEST_CASE("numth/modinv", modinv_ulong) {
         u64 u = xorshift64(&seed);
         if (m == 0) m = 1;
         if (u == 0) u = 1;
-        ulong inv = lmmp_modinv_ulong_(u, m);
+        mp_limb_t inv = lmmp_modinv_ulong_(u, m);
         u64 r = u % m;
-        ulong g = (r == 0) ? m : gcd_u64(r, m);
+        mp_limb_t g = (r == 0) ? m : gcd_u64(r, m);
         if (m == 1) {
             TEST_CHECK_MSG(inv == 0, "m=1");
         } else if (g != 1) {

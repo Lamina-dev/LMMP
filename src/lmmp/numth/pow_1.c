@@ -33,14 +33,14 @@ static mp_size_t lmmp_1pow_1_(mp_ptr restrict dst) {
     return 1;
 }
 
-static mp_size_t lmmp_2pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_2pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     lmmp_zero(dst, exp / LIMB_BITS);
     dst[exp / LIMB_BITS] = (1ull << (exp % LIMB_BITS));
     rn = exp / LIMB_BITS + 1;
     return rn;
 }
 
-static mp_size_t lmmp_4pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_4pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     exp <<= 1;
     lmmp_zero(dst, exp / LIMB_BITS);
     dst[exp / LIMB_BITS] = (1ull << (exp % LIMB_BITS));
@@ -48,7 +48,7 @@ static mp_size_t lmmp_4pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
     return rn;
 }
 
-static mp_size_t lmmp_8pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_8pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     exp *= 3;
     lmmp_zero(dst, exp / LIMB_BITS);
     dst[exp / LIMB_BITS] = (1ull << (exp % LIMB_BITS));
@@ -56,7 +56,7 @@ static mp_size_t lmmp_8pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
     return rn;
 }
 
-static mp_size_t lmmp_3pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_3pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     TEMP_DECL;
     static const mp_limb_t tab[32] = {
     1,           3,           9,            27,           81,            243,           729,            2187,
@@ -102,7 +102,7 @@ static mp_size_t lmmp_3pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
 }
 
 #define define_1_npow_1_(_n_)                                                                                    \
-    static mp_size_t lmmp_##_n_##pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {                          \
+    static mp_size_t lmmp_##_n_##pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {                      \
         TEMP_DECL;                                                                                               \
         static const mp_limb_t tab[16] = {                                                                       \
             1,                                                                                                   \
@@ -161,7 +161,7 @@ define_1_npow_1_(11)
 define_1_npow_1_(13)
 define_1_npow_1_(15)
 
-static mp_size_t lmmp_6pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_6pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     mp_size_t n = exp / LIMB_BITS;
     lmmp_zero(dst, n);
     rn = lmmp_3pow_1_(dst + n, rn - n, exp);
@@ -171,7 +171,7 @@ static mp_size_t lmmp_6pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
     return rn;
 }
 
-static mp_size_t lmmp_9pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_9pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     TEMP_DECL;
     mp_ptr restrict tp = TALLOC_TYPE((rn + 1) >> 1, mp_limb_t);
     rn = lmmp_3pow_1_(tp, (rn + 1) >> 1, exp);
@@ -182,7 +182,7 @@ static mp_size_t lmmp_9pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
     return rn;
 }
 
-static mp_size_t lmmp_10pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_10pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     mp_size_t n = exp / LIMB_BITS;
     lmmp_zero(dst, n);
     rn = lmmp_5pow_1_(dst + n, rn - n, exp);
@@ -192,7 +192,7 @@ static mp_size_t lmmp_10pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
     return rn;
 }
 
-static mp_size_t lmmp_12pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_12pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     mp_size_t n = (2 * exp) / LIMB_BITS;
     lmmp_zero(dst, n);
     rn = lmmp_3pow_1_(dst + n, rn - n, exp);
@@ -202,7 +202,7 @@ static mp_size_t lmmp_12pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
     return rn;
 }
 
-static mp_size_t lmmp_14pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
+static mp_size_t lmmp_14pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t exp) {
     mp_size_t n = exp / LIMB_BITS;
     lmmp_zero(dst, n);
     rn = lmmp_7pow_1_(dst + n, rn - n, exp);
@@ -212,7 +212,7 @@ static mp_size_t lmmp_14pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong exp) {
     return rn;
 }
 
-mp_size_t lmmp_u4_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong exp) {
+mp_size_t lmmp_u4_pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_byte_t base, mp_limb_t exp) {
     switch (base) {
         case 1:
             return lmmp_1pow_1_(dst);
@@ -250,9 +250,8 @@ mp_size_t lmmp_u4_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong ex
     }
 }
 
-mp_size_t lmmp_u8_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong exp) {
+mp_size_t lmmp_u8_pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_byte_t base, mp_limb_t exp) {
     lmmp_param_assert(base >= 2);
-    lmmp_param_assert(base <= MP_UCHAR_MAX);
     TEMP_DECL;
     mp_limb_t tab[8];
     tab[0] = 1;
@@ -290,9 +289,8 @@ mp_size_t lmmp_u8_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong ex
     return rn;
 }
 
-mp_size_t lmmp_u16_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong exp) {
+mp_size_t lmmp_u16_pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_qlimb_t base, mp_limb_t exp) {
     lmmp_param_assert(base >= 2);
-    lmmp_param_assert(base <= MP_USHORT_MAX);
     TEMP_DECL;
     mp_limb_t tab[8][2];
     tab[0][0] = 1;
@@ -349,13 +347,12 @@ mp_size_t lmmp_u16_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong e
     rn += b##i##n;                                      \
     rn -= (dst[rn - 1] == 0) ? 1 : 0;
 
-mp_size_t lmmp_u32_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong exp) {
+mp_size_t lmmp_u32_pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t base, mp_limb_t exp) {
     lmmp_param_assert(base >= 2);
-    lmmp_param_assert(base <= MP_UINT_MAX);
     TEMP_DECL;
     mp_limb_t b1[1] = {base};
 #define b1n 1
-    mp_limb_t b2[1] = {base * base};
+    mp_limb_t b2[1] = {(mp_limb_t)base * base};
 #define b2n 1
 
     mp_limb_t b3[2];
@@ -432,8 +429,8 @@ mp_size_t lmmp_u32_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong e
 #undef b2n
 }
 
-mp_size_t lmmp_u64_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong exp) {
-    lmmp_param_assert(base > MP_UINT_MAX);
+mp_size_t lmmp_u64_pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t base, mp_limb_t exp) {
+    lmmp_param_assert(base > MP_HLIMB_MAX);
     TEMP_DECL;
 
 #define b1n 1
@@ -527,11 +524,11 @@ mp_size_t lmmp_u64_pow_1_(mp_ptr restrict dst, mp_size_t rn, ulong base, ulong e
  * - base <= 2^64-1  : 64-bit  lmmp_u64_pow_1_
  */
 
-mp_size_t lmmp_pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t base, ulong exp) {
+mp_size_t lmmp_pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t base, mp_limb_t exp) {
     lmmp_param_assert(base >= 1);
     lmmp_param_assert(exp > 0);
     if (base <= (mp_limb_t)0xf) {
-        return lmmp_u4_pow_1_(dst, rn, base, exp);
+        return lmmp_u4_pow_1_(dst, rn, (mp_byte_t)base, exp);
     } else {
         int tz = lmmp_tailing_zeros_(base);
         base >>= tz;
@@ -541,13 +538,13 @@ mp_size_t lmmp_pow_1_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t base, ulong e
         lmmp_param_assert(rn > shw);
         lmmp_zero(dst, shw);
         if (base <= (mp_limb_t)0xf)
-            rn = lmmp_u4_pow_1_(dst + shw, rn - shw, base, exp);
-        else if (base <= (mp_limb_t)MP_UCHAR_MAX)
-            rn = lmmp_u8_pow_1_(dst + shw, rn - shw, base, exp);
-        else if (base <= (mp_limb_t)MP_USHORT_MAX)
-            rn = lmmp_u16_pow_1_(dst + shw, rn - shw, base, exp);
-        else if (base <= (mp_limb_t)MP_UINT_MAX)
-            rn = lmmp_u32_pow_1_(dst + shw, rn - shw, base, exp);
+            rn = lmmp_u4_pow_1_(dst + shw, rn - shw, (mp_byte_t)base, exp);
+        else if (base <= (mp_limb_t)MP_BYTE_MAX)
+            rn = lmmp_u8_pow_1_(dst + shw, rn - shw, (mp_byte_t)base, exp);
+        else if (base <= (mp_limb_t)MP_QLIMB_MAX)
+            rn = lmmp_u16_pow_1_(dst + shw, rn - shw, (mp_qlimb_t)base, exp);
+        else if (base <= (mp_limb_t)MP_HLIMB_MAX)
+            rn = lmmp_u32_pow_1_(dst + shw, rn - shw, (mp_hlimb_t)base, exp);
         else
             rn = lmmp_u64_pow_1_(dst + shw, rn - shw, base, exp);
 

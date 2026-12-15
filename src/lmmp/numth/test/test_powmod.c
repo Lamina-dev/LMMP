@@ -302,9 +302,9 @@ TEST_CASE("numth/powmod", powlo_family) {
             ep[2] |= (u64)1 << 63;
             lmmp_zero(bp, n + 1);
             memcpy(bp, b, (size_t)n * 8);  // b < B^n
-            ulong es[5] = {1, 2, 5, 0xdeadbeef, ep[0]};  // 同上：mp_limb_t 与 ull 异型
+            mp_limb_t es[5] = {1, 2, 5, 0xdeadbeef, ep[0]};  // 同上：mp_limb_t 与 ull 异型
             for (size_t e_index = 0; e_index < ARRAY_SIZE(es); ++e_index) {
-                ulong e = es[e_index];
+                mp_limb_t e = es[e_index];
                 mp_limb_t e1[1] = {e};
                 lmmp_powlo_(dst, b, n, e1, 1);
                 lmmp_powmod_(dst2, bp, e1, 1, bn, n + 1);

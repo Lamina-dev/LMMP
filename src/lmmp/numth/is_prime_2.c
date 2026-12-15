@@ -51,23 +51,23 @@ LMMP_STATIC_ASSERT(LMMP_IP2_GRH_MIN_HI < LMMP_IP2_PS_MAX_HI,
                    "GRH minimum must overlap below PS_MAX");
 
 /* 判断当前 (n, q, F) 是否值得切到子问题 q 上完成证明 */
-static inline bool ip2_should_try_cofactor(u128 n, u128 q, ulong F) {
+static inline bool ip2_should_try_cofactor(u128 n, u128 q, mp_limb_t F) {
     if (q < LMMP_IP2_SWBOUND) return true;
     if (n > LMMP_IP2_PS_MAX && q <= LMMP_IP2_PS_MAX) return true;
     if (_u128high(n) >= LMMP_IP2_LL_6N_HI_BOUND &&
         _u128high(q) < LMMP_IP2_LL_6N_HI_BOUND) {
         return true;
     }
-    return F >= (ulong)LMMP_IP2_NM1_SAME_TIER_MIN_F;
+    return F >= (mp_limb_t)LMMP_IP2_NM1_SAME_TIER_MIN_F;
 }
 
 /* 验证 2^F != 1 (mod n)；已知 F >= 2 且 F < q */
 static inline bool ip2_pow2_not_one(
-    u128 n, mp_limb_t lo, mp_limb_t hi, ulong F,
+    u128 n, mp_limb_t lo, mp_limb_t hi, mp_limb_t F,
     int have_mont, u128 ninv, u128 R2
 ) {
     lmmp_debug_assert(F >= 2);
-    if (F < (ulong)ip2_bitlen_(n)) return true;
+    if (F < (mp_limb_t)ip2_bitlen_(n)) return true;
     if (have_mont) {
         int ebits = 64 - lmmp_leading_zeros_(F);
         u128 y = ip2_mont_pow2_((u128)F, ebits, R2, n, ninv);
@@ -114,7 +114,7 @@ bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi) {
     if ((lo & 7) == 5 && !m1) return false;
 
     /* 单步 n-1 试除缩减（平方根界 F < q） */
-    slong t;
+    mp_slimb_t t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
     if (t < 64) {
         mp_limb_t q_arr[2] = {_u128low(d), _u128high(d)};
@@ -125,7 +125,7 @@ bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi) {
         u128 F = ((u128)f_arr[1] << 64) | f_arr[0];
         if (F < q) {
             lmmp_debug_assert(f_arr[1] == 0);
-            ulong F_u64 = (ulong)F;
+            mp_limb_t F_u64 = (mp_limb_t)F;
             if (ip2_should_try_cofactor(n, q, F_u64)) {
                 mp_limb_t q_lo = q_arr[0], q_hi = q_arr[1];
                 if (q_hi == 0) {

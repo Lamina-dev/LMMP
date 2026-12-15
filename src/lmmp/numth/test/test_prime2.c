@@ -27,6 +27,7 @@
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "lmmp/prime.h"
 #include "impl/trialdiv.h"
 #include "numth/is_prime.h"
 #include "cases.h"
@@ -312,9 +313,9 @@ TEST_CASE("numth/prime", prob_prime_2_notrial) {
     check_prime_2_all(0x012bc50aa1865489ull, 0x0000000000000002ull, false, "66-bit Euler-Fermat Carmichael");
     /* 随机奇数流：位宽扫 65..128（含 [2^64, 2^70) 8 基底边界、psquare 覆盖区与 2^92 边界） */
     u64 seed = 0x6e6f747269616c32ull;
-    const uint HB[] = {1, 2, 3, 4, 5, 6, 7, 17, 18, 29, 31, 63, 64};
+    const mp_hlimb_t HB[] = {1, 2, 3, 4, 5, 6, 7, 17, 18, 29, 31, 63, 64};
     for (size_t hb_index = 0; hb_index < ARRAY_SIZE(HB); ++hb_index) {
-        uint hb = HB[hb_index];
+        mp_hlimb_t hb = HB[hb_index];
         for (int i = 0; i < 120; ++i) {
             mp_limb_t lo = xorshift64(&seed), hi = xorshift64(&seed);
             if (hb < 64) hi &= ((mp_limb_t)-1) >> (64 - hb);
@@ -384,7 +385,7 @@ TEST_CASE("numth/prime", prob_prime_2) {
         mp_limb_t n[4];
         for (int g = 0; g < 3; ++g) {
             for (int t = groups[g][0]; t <= groups[g][1] && found[g] < 2; ++t) {
-                for (uint k = 3; k < 999 && found[g] < 2; k += 2) {
+                for (mp_hlimb_t k = 3; k < 999 && found[g] < 2; k += 2) {
                     mp_size_t nn = k2t_limbs(n, t, k, 1);
                     if (nn > 2) break;
                     int r = lmmp_prob_prime_2_(n[0], n[1]);

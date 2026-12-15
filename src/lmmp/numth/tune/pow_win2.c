@@ -52,7 +52,7 @@ enum {
 };
 
 static const mp_size_t n_grid[N_COUNT] = {2, 8, 32, 64, 128, 256, 384, 512, 640, 768, 1024};
-static const ulong exp_grid[] = {3, 7,  15, 31, 63, 95,  127, 159, 191, 223, 255,
+static const mp_limb_t exp_grid[] = {3, 7,  15, 31, 63, 95,  127, 159, 191, 223, 255,
                                  5, 13, 29, 53, 93, 125, 141, 173, 205, 237, 253};
 enum { EXP_COUNT = ARRAY_SIZE(exp_grid), TE_COUNT = EXP_COUNT + 1 };
 static const double tn_cand[TN_COUNT] = {1, 2, 8, 32, 64, 128, 256, 384, 512, 640, 768, 1024};
@@ -61,7 +61,7 @@ typedef struct {
     mp_ptr dst;
     mp_srcptr base;
     mp_size_t n;
-    ulong exp;
+    mp_limb_t exp;
     mp_size_t cap;
     mp_size_t bind_te;
     mp_size_t bind_tn;
@@ -83,7 +83,7 @@ typedef struct {
 } tune_state;
 
 /* win2 是否可达的指数形状判据，与 lmmp_pow_ 根层一致。 */
-static int shape_ok(ulong exp) {
+static int shape_ok(mp_limb_t exp) {
     return (exp & 1) && (2 * lmmp_limb_popcnt_(exp) >= lmmp_limb_bits_(exp));
 }
 
@@ -164,7 +164,7 @@ static void cleanup_tuning(void* opaque) {
 
 static int measure_point_at(tune_state* state,
                             mp_size_t n,
-                            ulong exp,
+                            mp_limb_t exp,
                             const lmmp_tune_options* options,
                             double* low_us,
                             double* high_us,
@@ -214,13 +214,13 @@ static int measure_point_at(tune_state* state,
     return EXIT_SUCCESS;
 }
 
-static void score_point(tune_state* state, mp_size_t n, ulong exp, double low_us, double high_us) {
+static void score_point(tune_state* state, mp_size_t n, mp_limb_t exp, double low_us, double high_us) {
     const double faster = low_us < high_us ? low_us : high_us;
     const double excess_low = low_us / faster - 1.0;
     const double excess_high = high_us / faster - 1.0;
     for (unsigned x = 0; x < state->te_count; ++x) {
         for (int y = 0; y < TN_COUNT; ++y) {
-            const int use_win2 = (exp > (ulong)state->te_cand[x]) && (n > (mp_size_t)tn_cand[y]);
+            const int use_win2 = (exp > (mp_limb_t)state->te_cand[x]) && (n > (mp_size_t)tn_cand[y]);
             state->scores[x * TN_COUNT + y] += use_win2 ? excess_high : excess_low;
             ++state->counts[x * TN_COUNT + y];
         }
@@ -255,7 +255,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
         fill_random(state->base_buf, n, (mp_limb_t)(options->seed + 7 * n));
         if (state->base_buf[0] == 0) state->base_buf[0] = 1;
         for (int ei = 0; ei < EXP_COUNT; ++ei) {
-            const ulong exp = exp_grid[ei];
+            const mp_limb_t exp = exp_grid[ei];
             if (!shape_ok(exp)) {
                 ++state->skipped_shape;
                 continue;

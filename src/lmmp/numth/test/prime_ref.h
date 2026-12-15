@@ -137,7 +137,7 @@ static inline mp_size_t limbs_norm(const mp_limb_t* p, mp_size_t n) {
     a^((N-1)/2) ≡ -1 (mod N)；走 lmmp_powmod_ 通用路径（独立于被测实现）。
     nbase 为基底表用量（默认全表至 61），求不出仅返回 false
 */
-static inline bool proth_cert_g(uint k, int t, int nbase) {
+static inline bool proth_cert_g(mp_hlimb_t k, int t, int nbase) {
     static const u64 bases[] = {3,  5,  7,  11, 13, 17, 19, 23, 29, 31,
                                 37, 41, 43, 47, 53, 59, 61};
     const int nbases = (int)(sizeof(bases) / sizeof(bases[0]));

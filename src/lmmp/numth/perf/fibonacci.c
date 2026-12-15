@@ -24,7 +24,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 
-static double bench_fib(ulong n, const bench_options *o) {
+static double bench_fib(mp_limb_t n, const bench_options *o) {
     mp_size_t rn = lmmp_fibonacci_size_(n);
     mp_ptr a = alloc_limbs(rn + 2);
     double us;
@@ -34,9 +34,9 @@ static double bench_fib(ulong n, const bench_options *o) {
 }
 
 static void run_fib(void) {
-    const ulong SZ[] = {100000, 1000000, 10000000, 50000000};
+    const mp_limb_t SZ[] = {100000, 1000000, 10000000, 50000000};
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
-        ulong n = SZ[i];
+        mp_limb_t n = SZ[i];
         char buf[64];
         snprintf(buf, sizeof(buf), "fibonacci(%llu)", (unsigned long long)n);
         report(buf, bench_fib(n, &bench_default), 0);

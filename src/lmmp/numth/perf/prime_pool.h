@@ -26,6 +26,7 @@
 #include "support/perf.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "lmmp/prime.h"
 
 /*
     素性检验的输入池：单次判定成本对输入性质极度敏感（小因子合数

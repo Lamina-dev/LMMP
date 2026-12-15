@@ -28,7 +28,7 @@
  12.7 kb data in prime_short_table
  */
 // all primes from 2 to 2^16-1
-const ushort prime_short_table[6542] = {
+const mp_qlimb_t prime_short_table[6542] = {
     2,     3,     5,     7,     11,    13,    17,    19,    23,    29,    31,    37,    41,    43,    47,    53,
     59,    61,    67,    71,    73,    79,    83,    89,    97,    101,   103,   107,   109,   113,   127,   131,
     137,   139,   149,   151,   157,   163,   167,   173,   179,   181,   191,   193,   197,   199,   211,   223,
@@ -439,7 +439,7 @@ const ushort prime_short_table[6542] = {
     65173, 65179, 65183, 65203, 65213, 65239, 65257, 65267, 65269, 65287, 65293, 65309, 65323, 65327, 65353, 65357,
     65371, 65381, 65393, 65407, 65413, 65419, 65423, 65437, 65447, 65449, 65479, 65497, 65519, 65521};
 
-LMMP_STATIC_ASSERT(sizeof(prime_short_table) / sizeof(ushort) == PRIME_SHORT_TABLE_SIZE,
+LMMP_STATIC_ASSERT(sizeof(prime_short_table) / sizeof(mp_qlimb_t) == PRIME_SHORT_TABLE_SIZE,
                    "prime_short_table length must match PRIME_SHORT_TABLE_SIZE");
 LMMP_STATIC_ASSERT(PRIME_SHORT_TABLE_SIZE <= 0xffff && PRIME_SHORT_TABLE_N <= 0x10000,
                    "prime table indices/counts are stored in ushort");

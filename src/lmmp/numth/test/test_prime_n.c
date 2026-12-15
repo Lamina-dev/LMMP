@@ -40,6 +40,7 @@
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "lmmp/prime.h"
 #include "cases.h"
 #include "prime_ref.h"
 

@@ -51,21 +51,22 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/mprand.h"
 #include "lmmp/numth.h"
+#include "lmmp/prime.h"
 #include "numth/powmod.h"
 
 
 /* 1 limb 基底随机 MR 轮数上限（检出合数提前终止） */
-static const uchar ipn_r1_rounds[8] = {3, 4, 5, 6, 0, 2, 3, 4};
+static const mp_byte_t ipn_r1_rounds[8] = {3, 4, 5, 6, 0, 2, 3, 4};
 
 /* 全域（n limb，[2,n-2] 均匀）基底随机 MR 轮数上限（检出合数提前终止） */
-static const uchar ipn_rn_rounds[8] = {2, 3, 4, 5, 0, 0, 1, 2};
+static const mp_byte_t ipn_rn_rounds[8] = {2, 3, 4, 5, 0, 0, 1, 2};
 
 /* 试除上界成本模型：单轮基底 2 SPRP 约 O(nn*M(nn))，每块试除约 O(nn)，
    最优点满足 B*(ln B)^2 ∝ M(nn)，以 16*nn^2 + 150 近似并饱和至 65535 */
-static inline ushort ipn_trial_bound(mp_size_t nn) {
-    ulong u = (ulong)(nn > 65535 ? 65535 : nn);
-    ulong b = u * u * 16 + 150;
-    return (ushort)(b > 65535 ? 65535 : b);
+static inline mp_qlimb_t ipn_trial_bound(mp_size_t nn) {
+    mp_limb_t u = (mp_limb_t)(nn > 65535 ? 65535 : nn);
+    mp_limb_t b = u * u * 16 + 150;
+    return (mp_qlimb_t)(b > 65535 ? 65535 : b);
 }
 
 /* 蒙域加倍 x+x-m。值 < 2m：进位回绕（2x >= B^n）时 B^n 与 m 的差额由
@@ -251,7 +252,7 @@ static inline void ipn_sdiv_mul1_(mp_ptr x, mp_limb_t a, const ipn_sdiv_t* sd) {
 static void ipn_mont_mul_small_(
     mp_ptr    restrict  dst,
     mp_srcptr restrict    x,
-    ulong              qabs,
+    mp_limb_t              qabs,
     int                qneg,
     const lmmp_mont_t*   mc,
     const ipn_sdiv_t*    sd
@@ -329,7 +330,7 @@ static int ipn_sprp_1_(
 
 /* (b|A) 二进制算法：A 奇，b < A（移位/比较/减法，几次迭代），
    与 prob_prime_2.c 的 jacobi_small 同源 */
-static inline int ipn_jacobi_small_(ulong b, ulong A) {
+static inline int ipn_jacobi_small_(mp_limb_t b, mp_limb_t A) {
     int sign = 1;
     if (b == 0) return 0;
     for (;;) {
@@ -338,7 +339,7 @@ static inline int ipn_jacobi_small_(ulong b, ulong A) {
         if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
         if (b == 1) return sign;
         if (b < A) {
-            ulong s = b;
+            mp_limb_t s = b;
             b = A;
             A = s;
             if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
@@ -354,9 +355,9 @@ static inline int ipn_jacobi_small_(ulong b, ulong A) {
     (A|n) = (n|A)*(-1)^(((A-1)/2)((n-1)/2)) 归结到 (n mod A | A)；
     D 为负时乘 (-1|n) 因子。gcd(|D|,n)>1 返回 0
 */
-LMMP_NOINLINE static int ipn_jacobi_D_(uint Dabs, int Dneg, mp_srcptr np, mp_size_t nn) {
-    ulong A = Dabs;
-    ulong b = lmmp_mod_1_(np, nn, A);
+LMMP_NOINLINE static int ipn_jacobi_D_(mp_hlimb_t Dabs, int Dneg, mp_srcptr np, mp_size_t nn) {
+    mp_limb_t A = Dabs;
+    mp_limb_t b = lmmp_mod_1_(np, nn, A);
     int sign = 1;
     if ((A & 3) == 3 && (np[0] & 3) == 3) sign = -sign;
     sign *= ipn_jacobi_small_(b, A);
@@ -384,7 +385,7 @@ static int ipn_lucas_i_(
     const ipn_sdiv_t*       sd,
     mp_ptr       restrict prod
 ) {
-    uint Dabs = 5;
+    mp_hlimb_t Dabs = 5;
     int Dneg = 0;
     for (;;) {
         int j = ipn_jacobi_D_(Dabs, Dneg, np, nn);
@@ -396,7 +397,7 @@ static int ipn_lucas_i_(
     }
 
     /* Q = (1-D)/4，可为负；d*2^s = n+1 */
-    uint Qabs = Dneg ? (Dabs + 1) / 4 : (Dabs - 1) / 4;
+    mp_hlimb_t Qabs = Dneg ? (Dabs + 1) / 4 : (Dabs - 1) / 4;
 
     TEMP_DECL;
 
@@ -594,7 +595,7 @@ LMMP_NOINLINE static int ipn_notrial_i_(mp_srcptr np, mp_size_t nn, int strength
        期望 <= 2 次填充，免去每轮一次 nn/nn 全除归约（旧路径 lmmp_div_）。
        1 limb 短基底轮与全域轮的梯子均留在蒙域，y 的 ±1 探测以 one/m1
        为基准，尾部探测平方走 sqr_+REDC（与基底 2 轮同构） */
-    uint tb = lmmp_limb_bits_(np[nn - 1]);
+    mp_hlimb_t tb = lmmp_limb_bits_(np[nn - 1]);
     mp_limb_t tmask = (tb == LIMB_BITS) ? ~(mp_limb_t)0 : (((mp_limb_t)1 << tb) - 1);
     for (int r = rn; r > 0; r--) {
         for (;;) {

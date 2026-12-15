@@ -93,7 +93,7 @@ u1 += q*u0 经补零 + addmul_1 原位完成，随后 u0/u1 指针对调（新 u
 原 u1 槽）；u0 == 0 时纯对调。u1 槽容量 >= max(u0n,u1n)+1（行槽 n0+2 覆盖）
 */
 static void gcdext_row_qscalar_(mp_ptr* u0p, mp_ptr* u1p, mp_size_t* u0n, mp_size_t* u1n,
-                                ulong q) {
+                                mp_limb_t q) {
     if (*u0n == 0) {
         LMMP_SWAP(*u0p, *u1p, mp_ptr);
         LMMP_SWAP(*u0n, *u1n, mp_size_t);
@@ -263,7 +263,7 @@ mp_size_t lmmp_gcdext_derive_(mp_ptr dst, int* tneg, mp_srcptr gp, mp_size_t gn,
     mp_size_t j = 0;
     while (yp[j] == 0)
         ++j;
-    ulong y0; /* 仅需 cnt，奇化值不使用 */
+    mp_limb_t y0; /* 仅需 cnt，奇化值不使用 */
     int sb;
     ctz_shr_u64(y0, yp[j], sb);
     (void)y0;
@@ -706,20 +706,20 @@ mp_size_t lmmp_gcdext_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp
     return lmmp_gcdext_lehmer_(dstg, dsts, sn, dstt, tn, up, un, vp, vn);
 }
 
-ulong lmmp_modinv_ulong_(ulong u, ulong m) {
+mp_limb_t lmmp_modinv_ulong_(mp_limb_t u, mp_limb_t m) {
     lmmp_param_assert(u > 0 && m > 0);
 
     if (m == 1)
         return 0; // 模 1：逆元存在且为 0
-    ulong r = u % m;
+    mp_limb_t r = u % m;
     if (r == 0)
         return 0; // m | u 且 m > 1：无逆
-    slong s;
-    ulong g = lmmp_gcdext_11_(r, m, &s, NULL);
+    mp_slimb_t s;
+    mp_limb_t g = lmmp_gcdext_11_(r, m, &s, NULL);
     if (g != 1)
         return 0;
     // s*r = 1 (mod m)，|s| <= m/2 → 归一化到 [0,m)
-    ulong sm = s < 0 ? (ulong)-s : (ulong)s;
+    mp_limb_t sm = s < 0 ? (mp_limb_t)-s : (mp_limb_t)s;
     return s < 0 ? m - sm : sm;
 }
 
@@ -733,7 +733,7 @@ mp_size_t lmmp_modinv_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr mp, mp_
             dst[0] = 0;
             return 1; // 模 1：逆元存在且为 0
         }
-        ulong inv = lmmp_modinv_ulong_(lmmp_mod_1_(up, un, mp[0]), mp[0]);
+        mp_limb_t inv = lmmp_modinv_ulong_(lmmp_mod_1_(up, un, mp[0]), mp[0]);
         if (inv == 0)
             return 0;
         dst[0] = inv;

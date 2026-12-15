@@ -54,7 +54,7 @@ static mp_ptr pad_add_value(const mp_limb_t* a, mp_size_t la, const mp_limb_t* b
 
 // oracle 校验：r = floor(A^(1/root)) 且（若给 rem）A == r^root + rem。
 // 幂经 lmmp_pow_（多 limb 底）重建，dst/工作区由调用方提供。
-static void check_floor(const mp_limb_t* A, mp_size_t an, const mp_limb_t* r, mp_size_t rn, ulong root,
+static void check_floor(const mp_limb_t* A, mp_size_t an, const mp_limb_t* r, mp_size_t rn, mp_limb_t root,
                  const mp_limb_t* rem, mp_ptr pw, mp_ptr pw1, mp_ptr rp1, mp_ptr sum) {
     mp_size_t cap = root * rn + root + 4;
     // r^root（pow_ 契约 [base,n]>1：r==1 时直接写 1；长度一律取返回值，
@@ -84,10 +84,10 @@ static void check_floor(const mp_limb_t* A, mp_size_t an, const mp_limb_t* r, mp
 }
 
 // u64 幂（溢出感知：溢出置 *ovf，值无效）
-static u64 pow_u64_ovf(u64 r, ulong k, bool* ovf) {
+static u64 pow_u64_ovf(u64 r, mp_limb_t k, bool* ovf) {
     *ovf = false;
     u64 acc = 1;
-    for (ulong i = 0; i < k; ++i) {
+    for (mp_limb_t i = 0; i < k; ++i) {
         if (acc != 0 && r > UINT64_MAX / acc) *ovf = true;
         acc *= r;
     }
@@ -100,11 +100,11 @@ static u64 pow_u64_ovf(u64 r, ulong k, bool* ovf) {
 */
 TEST_CASE("numth/nthroot", nthroot_top_random_and_powers) {
     u64 seed = 0xF1E2D3C4B5A69788ull;
-    const ulong roots[] = {4, 5, 8, 16, 32, 100};
+    const mp_limb_t roots[] = {4, 5, 8, 16, 32, 100};
     const mp_size_t NAMAX = 520;
     mp_size_t tpsize = 0;
     for (size_t root_index = 0; root_index < ARRAY_SIZE(roots); ++root_index) {
-        ulong root = roots[root_index];
+        mp_limb_t root = roots[root_index];
         tpsize = LMMP_MAX(tpsize, lmmp_nthroot_size_(NAMAX, root));
     }
     mp_ptr numa = alloc_limbs(NAMAX), dst = alloc_limbs(64), tp = alloc_limbs((size_t)tpsize);
@@ -112,7 +112,7 @@ TEST_CASE("numth/nthroot", nthroot_top_random_and_powers) {
            rp1 = alloc_limbs(NAMAX + 128), sum = alloc_limbs(NAMAX + 128);
 
     for (size_t root_index = 0; root_index < ARRAY_SIZE(roots); ++root_index) {
-        ulong root = roots[root_index];
+        mp_limb_t root = roots[root_index];
         for (mp_size_t na = 1; na <= 5 * (mp_size_t)root && na <= 64; na += (mp_size_t)root / 4 + 1) {
             mp_size_t nr = (na + (mp_size_t)root - 1) / (mp_size_t)root;
             mp_ptr dstr = alloc_limbs((size_t)((root - 1) * nr + 1));
@@ -168,11 +168,11 @@ TEST_CASE("numth/nthroot", nthroot_top_random_and_powers) {
 */
 TEST_CASE("numth/nthroot", nthroot_top_probe_construction) {
     u64 seed = 0xA5A512349ABCDEF7ull;
-    const ulong roots[] = {4, 5, 8, 16, 32, 64, 100};
+    const mp_limb_t roots[] = {4, 5, 8, 16, 32, 64, 100};
     const mp_size_t NRS[] = {4, 5};
 
     for (size_t root_index = 0; root_index < ARRAY_SIZE(roots); ++root_index) {
-        ulong root = roots[root_index];
+        mp_limb_t root = roots[root_index];
         for (size_t nr_index = 0; nr_index < ARRAY_SIZE(NRS); ++nr_index) {
             mp_size_t nr = NRS[nr_index];
             /* 统一工作容量：S^root 与 S^root+root·S^(root-1) 均不超过
@@ -250,9 +250,9 @@ TEST_CASE("numth/nthroot", nthroot_ulong_scalar) {
     for (int i = 0; i < 1500; ++i) {
         u64 x = xorshift64(&seed);
         if (x == 0) x = 1;
-        const ulong k_values[] = {2ul, 3ul, 4ul, 5ul, 7ul, 17ul, 63ul};
+        const mp_limb_t k_values[] = {2ul, 3ul, 4ul, 5ul, 7ul, 17ul, 63ul};
         for (size_t k_index = 0; k_index < ARRAY_SIZE(k_values); ++k_index) {
-            ulong k = k_values[k_index];
+            mp_limb_t k = k_values[k_index];
             u64 r = lmmp_nthroot_ulong_(x, k);
             if (k == 2) TEST_CHECK_EQ(r, lmmp_sqrt_ulong_(x));
             if (k == 3) TEST_CHECK_EQ(r, lmmp_cbrt_ulong_(x));

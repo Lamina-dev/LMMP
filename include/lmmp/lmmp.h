@@ -89,13 +89,16 @@ extern "C" {
 #endif
 
 typedef uint8_t mp_byte_t;           // 字节类型 (8位无符号整数)
+typedef uint16_t mp_qlimb_t;         // 四分之一limb类型 (16位无符号整数)
+typedef uint32_t mp_hlimb_t;         // 半limb类型 (32位无符号整数)
+typedef int32_t mp_shlimb_t;         // 有符号半limb类型 (32位有符号整数)
 typedef uint64_t mp_limb_t;          // 基本运算单元(limb)类型 (64位无符号整数)
 typedef uint64_t mp_size_t;          // 表示limb数量的无符号整数类型
 typedef int64_t mp_slimb_t;          // 有符号limb类型 (64位有符号整数)
 typedef int64_t mp_ssize_t;          // 表示limb数量的有符号整数类型
 typedef mp_limb_t* mp_ptr;           // 指向limb类型的指针
 typedef const mp_limb_t* mp_srcptr;  // 指向const limb类型的指针（源操作数指针）
-typedef size_t mp_bitcnt_t;          // 表示bit数量的无符号整数类型
+typedef uint64_t mp_bitcnt_t;        // 表示bit数量的无符号整数类型
 
 #define LMMP_MAX_ALIGN 16  // 最大对齐单位（字节）
 
@@ -103,9 +106,6 @@ typedef size_t mp_bitcnt_t;          // 表示bit数量的无符号整数类型
 #define LIMB_BYTES 8
 #define LOG2_LIMB_BITS 6
 #define LIMB_MAX (~(mp_limb_t)0)
-#define LLIMB_BITS 32
-#define LLIMB_BYTES 4
-#define LLIMB_MASK ((mp_limb_t)0xffffffff)
 
 #if defined(LMMP_WINDOWS)
     #if defined(__clang__)

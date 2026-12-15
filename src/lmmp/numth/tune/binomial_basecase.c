@@ -37,8 +37,8 @@ verification set checks the recommendation at unchanged deployed call sites.
 */
 enum { FIRST_RN = 8, LAST_RN = 144, MAX_FACTOR_N = 2097152 };
 
-static const uint n_values[] = {512, 2048, 4095, 4096, 8192, 32768, 65535,
-                                 65536, 131072, 524288, 2097152, 0x10000003, MP_UINT_MAX};
+static const mp_hlimb_t n_values[] = {512, 2048, 4095, 4096, 8192, 32768, 65535,
+                                 65536, 131072, 524288, 2097152, 0x10000003, MP_HLIMB_MAX};
 static const unsigned rn_levels[] = {6, 8, 12, 16, 17, 18, 19, 20, 22, 24, 28, 32,
                                      36, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
 
@@ -75,11 +75,11 @@ static bool factor_path_measurable(const combin_tune_input* input, const lmmp_tu
     /* 每个不同的奇素因数至少占一位。此范围内宽素因数的指数至多为 1，
        所以只需检查第一次调用是否会把它们交给窄因子批乘分支。 */
     fac_ptr factors = lmmp_alloc(sizeof(*factors) * LIMB_BITS * input->rn);
-    const uint count = lmmp_factors_ratio_(factors, input->n, input->n - input->r, input->r);
+    const mp_hlimb_t count = lmmp_factors_ratio_(factors, input->n, input->n - input->r, input->r);
     bool measurable = true;
     if (count <= lmmp_tune_FACTORS_MUL_N_THRESHOLD)
-        for (uint i = 0; i < count; ++i)
-            if (factors[i].f > MP_USHORT_MAX) {
+        for (mp_hlimb_t i = 0; i < count; ++i)
+            if (factors[i].f > MP_QLIMB_MAX) {
                 measurable = false;
                 break;
             }
@@ -91,7 +91,7 @@ static bool factor_path_measurable(const combin_tune_input* input, const lmmp_tu
 }
 
 static bool verify(unsigned candidate, binomial_tune_options current, const lmmp_tune_options* options) {
-    static const uint verify_n[] = {3072, 5120, 16384, 49152, 98304, 786432, 1572864, 0x20000001};
+    static const mp_hlimb_t verify_n[] = {3072, 5120, 16384, 49152, 98304, 786432, 1572864, 0x20000001};
     const binomial_tune_options tuned = {candidate, current.div_k};
     const binomial_tune_options deployed = {BINOMIAL_RN_BASECASE_THRESHOLD, BINOMIAL_DIV_K_THRESHOLD};
     const mp_size_t low = candidate < deployed.rn_threshold ? candidate : deployed.rn_threshold;
@@ -99,10 +99,10 @@ static bool verify(unsigned candidate, binomial_tune_options current, const lmmp
     const mp_size_t lengths[] = {low, (low + high) / 2, high, high + 16};
     unsigned measured = 0;
     for (unsigned i = 0; i < ARRAY_SIZE(verify_n); ++i) {
-        const uint n = verify_n[i], min_r = n <= NCR_SHORT_LIMIT ? ODD_FACTORIAL_SIZE : 4;
-        uint previous = 0;
+        const mp_hlimb_t n = verify_n[i], min_r = n <= NCR_SHORT_LIMIT ? ODD_FACTORIAL_SIZE : 4;
+        mp_hlimb_t previous = 0;
         for (unsigned j = 0; j < ARRAY_SIZE(lengths); ++j) {
-            const uint r = binomial_r_for_rn(n, min_r, n / 2, lengths[j]);
+            const mp_hlimb_t r = binomial_r_for_rn(n, min_r, n / 2, lengths[j]);
             if (r == previous) continue;
             previous = r;
             const combin_tune_input input = combin_input(true, n, r);
@@ -158,10 +158,10 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     const unsigned last = state->current.rn_threshold > LAST_RN ? (unsigned)state->current.rn_threshold : LAST_RN;
     const char* groups[] = {"ushort_factor", "uint_div", "uint_factor"};
     for (unsigned i = 0; i < ARRAY_SIZE(n_values); ++i) {
-        const uint n = n_values[i], min_r = n <= NCR_SHORT_LIMIT ? ODD_FACTORIAL_SIZE : 4;
-        uint previous = 0;
+        const mp_hlimb_t n = n_values[i], min_r = n <= NCR_SHORT_LIMIT ? ODD_FACTORIAL_SIZE : 4;
+        mp_hlimb_t previous = 0;
         for (unsigned j = 0; j < ARRAY_SIZE(rn_levels); ++j) {
-            const uint r = binomial_r_for_rn(n, min_r, n / 2, rn_levels[j]);
+            const mp_hlimb_t r = binomial_r_for_rn(n, min_r, n / 2, rn_levels[j]);
             const combin_tune_input input = combin_input(true, n, r);
             if (r == previous || input.rn < rn_levels[j]) continue;
             previous = r;

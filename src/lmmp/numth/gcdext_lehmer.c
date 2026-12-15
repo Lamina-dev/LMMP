@@ -101,10 +101,10 @@ static int mag_cmp_(mp_srcptr x, mp_size_t xn, mp_srcptr y, mp_size_t yn) {
  *         借位经 sub_1 传播；借位穿底表示真值为负，须换向重算。
  *       逐次运行时核验借位/进位，正确性不依赖符号性质或值序假设
  */
-static void lc1_(sco_t* dst, slong al, mp_srcptr x, mp_size_t xn, slong be, mp_srcptr y,
+static void lc1_(sco_t* dst, mp_slimb_t al, mp_srcptr x, mp_size_t xn, mp_slimb_t be, mp_srcptr y,
                  mp_size_t yn) {
-    ulong am = al < 0 ? (ulong)-al : (ulong)al;
-    ulong bm = be < 0 ? (ulong)-be : (ulong)be;
+    mp_limb_t am = al < 0 ? (mp_limb_t)-al : (mp_limb_t)al;
+    mp_limb_t bm = be < 0 ? (mp_limb_t)-be : (mp_limb_t)be;
     if (am == 0 || xn == 0) {
         /* 项1 为零：dst = be*y */
         mp_size_t tn = 0;
@@ -134,8 +134,8 @@ static void lc1_(sco_t* dst, slong al, mp_srcptr x, mp_size_t xn, slong be, mp_s
         if (xn < yn) {
             LMMP_SWAP(x, y, mp_srcptr);
             LMMP_SWAP(xn, yn, mp_size_t);
-            LMMP_SWAP(am, bm, ulong);
-            LMMP_SWAP(al, be, slong);
+            LMMP_SWAP(am, bm, mp_limb_t);
+            LMMP_SWAP(al, be, mp_slimb_t);
         }
         mp_limb_t h1 = lmmp_mul_1_(dst->p, x, xn, am);
         dst->p[xn] = h1;
@@ -162,8 +162,8 @@ static void lc1_(sco_t* dst, slong al, mp_srcptr x, mp_size_t xn, slong be, mp_s
     if (xn < yn) {
         LMMP_SWAP(x, y, mp_srcptr);
         LMMP_SWAP(xn, yn, mp_size_t);
-        LMMP_SWAP(am, bm, ulong);
-        LMMP_SWAP(al, be, slong);
+        LMMP_SWAP(am, bm, mp_limb_t);
+        LMMP_SWAP(al, be, mp_slimb_t);
     }
     for (int dir = 0;; ++dir) {
         mp_limb_t h1 = lmmp_mul_1_(dst->p, x, xn, am);
@@ -184,8 +184,8 @@ static void lc1_(sco_t* dst, slong al, mp_srcptr x, mp_size_t xn, slong be, mp_s
         /* 真值为负：换向（一次即出，第二轮被减数必大） */
         LMMP_SWAP(x, y, mp_srcptr);
         LMMP_SWAP(xn, yn, mp_size_t);
-        LMMP_SWAP(am, bm, ulong);
-        LMMP_SWAP(al, be, slong);
+        LMMP_SWAP(am, bm, mp_limb_t);
+        LMMP_SWAP(al, be, mp_slimb_t);
         lmmp_debug_assert(dir == 0);
     }
 }
@@ -271,7 +271,7 @@ mp_size_t lmmp_gcdext_lehmer_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr d
     mp_ptr gp = NULL;  /* g 暂存 */
     mp_size_t gn = 0;
     lmmp_gcd_lehmer_t M;
-    slong x = 0, y = 0;
+    mp_slimb_t x = 0, y = 0;
     for (;;) {
         if (bn == 0) {
             /*
@@ -316,13 +316,13 @@ mp_size_t lmmp_gcdext_lehmer_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr d
             lmmp_debug_assert(tg[0] != 0);
             gp = tg;
             gn = 1;
-            slong sigma = sgn < 0 ? -(slong)ts[0] : (slong)ts[0];
+            mp_slimb_t sigma = sgn < 0 ? -(mp_slimb_t)ts[0] : (mp_slimb_t)ts[0];
             mp_size_t tqn = tgn < 0 ? -tgn : tgn;
             mp_size_t p1n = 0, p2n = 0;
             int p1neg = 0, p2neg = 0;
             if (sigma != 0 && u1.n != 0) {
                 mp_limb_t c = lmmp_mul_1_(k0.p, u1.p, u1.n,
-                                          sigma < 0 ? (ulong)-sigma : (ulong)sigma);
+                                          sigma < 0 ? (mp_limb_t)-sigma : (mp_limb_t)sigma);
                 p1n = u1.n;
                 if (c != 0)
                     k0.p[p1n++] = c;
@@ -361,7 +361,7 @@ mp_size_t lmmp_gcdext_lehmer_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr d
             if (qn == 1 && qt[0] < (1ull << 63)) {
                 /* 商为标量：行更新走 lc1_（两遍扫描快路） */
                 int d0 = u0.neg ? -1 : 1, d1 = u1.neg ? -1 : 1;
-                lc1_(&k0, (slong)qt[0] * d0, u0.p, u0.n, d1, u1.p, u1.n);
+                lc1_(&k0, (mp_slimb_t)qt[0] * d0, u0.p, u0.n, d1, u1.p, u1.n);
             } else {
                 mp_size_t pn = 0;
                 if (qn != 0 && u0.n != 0) {
@@ -404,8 +404,8 @@ mp_size_t lmmp_gcdext_lehmer_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr d
         lc1_(&sb, M.m11, a, an, M.m12, b, bn);
         lmmp_debug_assert(sa.n != 0 || sb.n != 0);
         int da = sa.neg ? -1 : 1, db = sb.neg ? -1 : 1;
-        slong dlin = M.m21 * M.m12 - M.m22 * M.m11; /* det_lin = C*B - D*A = ±1 */
-        slong sda = (slong)da * dlin, sdb = (slong)db * dlin;
+        mp_slimb_t dlin = M.m21 * M.m12 - M.m22 * M.m11; /* det_lin = C*B - D*A = ±1 */
+        mp_slimb_t sda = (mp_slimb_t)da * dlin, sdb = (mp_slimb_t)db * dlin;
         /* 行元素带符号：符号折入组合标量（sda、d0 均为 ±1，|标量| = |矩阵元素| < 2^31） */
         int d0 = u0.neg ? -1 : 1, d1 = u1.neg ? -1 : 1;
         lc1_(&k0, sda * M.m12 * d0, u0.p, u0.n, -sda * M.m11 * d1, u1.p, u1.n);

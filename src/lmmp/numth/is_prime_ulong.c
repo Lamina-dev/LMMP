@@ -36,7 +36,7 @@
     强伪素数第二阶段检查：v = b^d（蒙域）已算出。
     one/m_1 为蒙域的 1 与 m-1。
 */
-static inline int sprp_check(ulong v, ulong t, ulong m, ulong m_inv, ulong one, ulong m_1) {
+static inline int sprp_check(mp_limb_t v, mp_limb_t t, mp_limb_t m, mp_limb_t m_inv, mp_limb_t one, mp_limb_t m_1) {
     if (v == one || v == m_1) return 1;
     for (t--; t > 0; t--) {
         v = mont1_mul(v, v, m, m_inv);
@@ -50,17 +50,17 @@ static inline int sprp_check(ulong v, ulong t, ulong m, ulong m_inv, ulong one, 
     loose 仅用于 n < 2^62。输入 < 2n 时 a*b < 4n^2 < n*2^64。
     REDC 使用正逆元，加 n 后落在 [0, 2n)，比较 ±1 前统一规约。
 */
-static inline ulong mr_mul(ulong a, ulong b, ulong n, ulong inv, bool loose) {
+static inline mp_limb_t mr_mul(mp_limb_t a, mp_limb_t b, mp_limb_t n, mp_limb_t inv, bool loose) {
     if (!loose) return mont1_mul(a, b, n, inv);
     u128 t = (u128)a * b;
-    ulong q = (ulong)t * inv;
-    return (ulong)(t >> 64) + n - _umul64to64hi_(q, n);
+    mp_limb_t q = (mp_limb_t)t * inv;
+    return (mp_limb_t)(t >> 64) + n - _umul64to64hi_(q, n);
 }
 
 /* R = 2^64。以低 6 位初始化，R2 正好是 2^64 在蒙域中的表示。 */
-static inline ulong powmod_base2(ulong d, ulong R2, ulong n, ulong inv, bool loose) {
-    ulong v = mont1_mul((ulong)1 << (d & 63), R2, n, inv);
-    ulong base = R2;
+static inline mp_limb_t powmod_base2(mp_limb_t d, mp_limb_t R2, mp_limb_t n, mp_limb_t inv, bool loose) {
+    mp_limb_t v = mont1_mul((mp_limb_t)1 << (d & 63), R2, n, inv);
+    mp_limb_t base = R2;
     d >>= 6;
     while (d) {
         if (d & 1) v = mr_mul(v, base, n, inv, loose);
@@ -72,8 +72,8 @@ static inline ulong powmod_base2(ulong d, ulong R2, ulong n, ulong inv, bool loo
 }
 
 /* 2MR 的第二轮总在宽松约减范围内。 */
-static void powmod_win3(ulong* pv, ulong bm, ulong d, int ebits, ulong m, ulong m_inv) {
-    ulong w[8], v = bm;
+static void powmod_win3(mp_limb_t* pv, mp_limb_t bm, mp_limb_t d, int ebits, mp_limb_t m, mp_limb_t m_inv) {
+    mp_limb_t w[8], v = bm;
     int bit = ebits - 2;
     w[1] = bm;
     w[2] = mr_mul(bm, bm, m, m_inv, true);
@@ -83,7 +83,7 @@ static void powmod_win3(ulong* pv, ulong bm, ulong d, int ebits, ulong m, ulong 
     w[6] = mr_mul(w[3], w[3], m, m_inv, true);
     w[7] = mr_mul(w[6], bm, m, m_inv, true);
     if (ebits >= 3) {
-        uint top = (uint)(d >> (ebits - 3));
+        mp_hlimb_t top = (mp_hlimb_t)(d >> (ebits - 3));
         v = w[top];
         bit -= 2;
     }
@@ -92,7 +92,7 @@ static void powmod_win3(ulong* pv, ulong bm, ulong d, int ebits, ulong m, ulong 
         v = mr_mul(v, v, m, m_inv, true);
         v = mr_mul(v, v, m, m_inv, true);
         {
-            uint idx = (uint)(d >> (bit - 2)) & 7;
+            mp_hlimb_t idx = (mp_hlimb_t)(d >> (bit - 2)) & 7;
             if (idx) v = mr_mul(v, w[idx], m, m_inv, true);
         }
         bit -= 3;
@@ -106,9 +106,9 @@ static void powmod_win3(ulong* pv, ulong bm, ulong d, int ebits, ulong m, ulong 
 
 /* 3MR 的后两轮交错计算，调用处传入常量以消除内层分支。 */
 static inline void powmod2_win3(
-    ulong* pv1, ulong* pv2, ulong bm1, ulong bm2, ulong d, int ebits, ulong m, ulong m_inv, bool loose
+    mp_limb_t* pv1, mp_limb_t* pv2, mp_limb_t bm1, mp_limb_t bm2, mp_limb_t d, int ebits, mp_limb_t m, mp_limb_t m_inv, bool loose
 ) {
-    ulong w1[8], w2[8], v1 = bm1, v2 = bm2;
+    mp_limb_t w1[8], w2[8], v1 = bm1, v2 = bm2;
     int bit = ebits - 2;
     w1[1] = bm1;
     w1[2] = mr_mul(bm1, bm1, m, m_inv, loose);
@@ -125,7 +125,7 @@ static inline void powmod2_win3(
     w2[6] = mr_mul(w2[3], w2[3], m, m_inv, loose);
     w2[7] = mr_mul(w2[6], bm2, m, m_inv, loose);
     if (ebits >= 3) {
-        uint top = (uint)(d >> (ebits - 3));
+        mp_hlimb_t top = (mp_hlimb_t)(d >> (ebits - 3));
         v1 = w1[top];
         v2 = w2[top];
         bit -= 2;
@@ -138,7 +138,7 @@ static inline void powmod2_win3(
         v1 = mr_mul(v1, v1, m, m_inv, loose);
         v2 = mr_mul(v2, v2, m, m_inv, loose);
         {
-            uint idx = (uint)(d >> (bit - 2)) & 7;
+            mp_hlimb_t idx = (mp_hlimb_t)(d >> (bit - 2)) & 7;
             if (idx) {
                 v1 = mr_mul(v1, w1[idx], m, m_inv, loose);
                 v2 = mr_mul(v2, w2[idx], m, m_inv, loose);
@@ -163,7 +163,7 @@ static inline void powmod2_win3(
     位 8..14 标记该 p 提供的候选，位 15 为负二次特征。
     witness 的低半字编码两档共用的第二基底，高半字编码第三基底。
 */
-alignas(64) static const ushort info[] = {
+alignas(64) static const mp_qlimb_t info[] = {
     127,   0,     32821, 33050, 4143,  127,   0,     18483, 33404, 12363, 32823, 33100, 127,   0,     32851, 4398,
     3170,  3185,  41038, 32817, 33309, 16415, 32876, 127,   0,     34162, 126,   111,   34931, 32780, 34833, 33134,
     25105, 25116, 36877, 99,    127,   0,     54,    41050, 366,   49189, 43014, 49201, 1129,  533,   32892, 36940,
@@ -184,7 +184,7 @@ alignas(64) static const ushort info[] = {
     33357, 53,    63,    32808,
 };
 
-alignas(64) static const uint witness[] = {
+alignas(64) static const mp_hlimb_t witness[] = {
     243925141, 168037759,  123798342, 36046262,  13435158,  174719324, 38537286,  2886525,   16061633,   12452927,
     17958106,  7087621,    101718371, 31723584,  24122336,  132711251, 1376964,   127079496, 41681445,   21102638,
     8847590,   109775476,  18612999,  1445446,   26937368,  545456687, 29426798,  12321037,  1323523,    12551241,
@@ -298,32 +298,32 @@ LMMP_STATIC_ASSERT(sizeof(info) == 552, "wrong residue table size");
 LMMP_STATIC_ASSERT(sizeof(witness) == 4096, "witness must match >> 22");
 LMMP_STATIC_ASSERT(sizeof(plist) == 12, "wrong prime count");
 
-static LMMP_NOINLINE uint choose_second(ulong n, uint c) {
-    uint x0  = info[      n %  5];
-    uint x1  = info[5   + n %  7];
-    uint x2  = info[12  + n % 11];
-    uint x3  = info[23  + n % 13];
-    uint x4  = info[36  + n % 17];
-    uint x5  = info[53  + n % 19];
-    uint x6  = info[72  + n % 23];
-    uint x7  = info[95  + n % 29];
-    uint x8  = info[124 + n % 31];
-    uint x9  = info[155 + n % 37];
-    uint x10 = info[192 + n % 41];
-    uint x11 = info[233 + n % 43];
-    uint y = x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10 | x11;
-    uint possible = ~y & (y >> 8) & 127u;
+static LMMP_NOINLINE mp_hlimb_t choose_second(mp_limb_t n, mp_hlimb_t c) {
+    mp_hlimb_t x0  = info[      n %  5];
+    mp_hlimb_t x1  = info[5   + n %  7];
+    mp_hlimb_t x2  = info[12  + n % 11];
+    mp_hlimb_t x3  = info[23  + n % 13];
+    mp_hlimb_t x4  = info[36  + n % 17];
+    mp_hlimb_t x5  = info[53  + n % 19];
+    mp_hlimb_t x6  = info[72  + n % 23];
+    mp_hlimb_t x7  = info[95  + n % 29];
+    mp_hlimb_t x8  = info[124 + n % 31];
+    mp_hlimb_t x9  = info[155 + n % 37];
+    mp_hlimb_t x10 = info[192 + n % 41];
+    mp_hlimb_t x11 = info[233 + n % 43];
+    mp_hlimb_t y = x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10 | x11;
+    mp_hlimb_t possible = ~y & (y >> 8) & 127u;
     if (n & 2) possible &= ~89u;
     if (n % 3 == 2) possible &= ~71u;
-    uint bit = (possible & -possible) << 8;
-    uint offer =
-        ((uint)((x0  & bit) != 0) <<  0) | ((uint)((x1  & bit) != 0) <<  1) |
-        ((uint)((x2  & bit) != 0) <<  2) | ((uint)((x3  & bit) != 0) <<  3) |
-        ((uint)((x4  & bit) != 0) <<  4) | ((uint)((x5  & bit) != 0) <<  5) |
-        ((uint)((x6  & bit) != 0) <<  6) | ((uint)((x7  & bit) != 0) <<  7) |
-        ((uint)((x8  & bit) != 0) <<  8) | ((uint)((x9  & bit) != 0) <<  9) |
-        ((uint)((x10 & bit) != 0) << 10) | ((uint)((x11 & bit) != 0) << 11);
-    uint neg =
+    mp_hlimb_t bit = (possible & -possible) << 8;
+    mp_hlimb_t offer =
+        ((mp_hlimb_t)((x0  & bit) != 0) <<  0) | ((mp_hlimb_t)((x1  & bit) != 0) <<  1) |
+        ((mp_hlimb_t)((x2  & bit) != 0) <<  2) | ((mp_hlimb_t)((x3  & bit) != 0) <<  3) |
+        ((mp_hlimb_t)((x4  & bit) != 0) <<  4) | ((mp_hlimb_t)((x5  & bit) != 0) <<  5) |
+        ((mp_hlimb_t)((x6  & bit) != 0) <<  6) | ((mp_hlimb_t)((x7  & bit) != 0) <<  7) |
+        ((mp_hlimb_t)((x8  & bit) != 0) <<  8) | ((mp_hlimb_t)((x9  & bit) != 0) <<  9) |
+        ((mp_hlimb_t)((x10 & bit) != 0) << 10) | ((mp_hlimb_t)((x11 & bit) != 0) << 11);
+    mp_hlimb_t neg =
         ((x0  >> 15) <<  0) | ((x1  >> 15) <<  1) |
         ((x2  >> 15) <<  2) | ((x3  >> 15) <<  3) |
         ((x4  >> 15) <<  4) | ((x5  >> 15) <<  5) |
@@ -336,10 +336,10 @@ static LMMP_NOINLINE uint choose_second(ulong n, uint c) {
     }
     if (!offer) return 3 + 2 * c;
     /* 低四位给出循环选择起点，越过第 12 项时从头选。 */
-    uint mask = offer & (65535u << (c & 15));
-    uint a = plist[lmmp_tailing_zeros_(mask ? mask : offer)];
+    mp_hlimb_t mask = offer & (65535u << (c & 15));
+    mp_hlimb_t a = plist[lmmp_tailing_zeros_(mask ? mask : offer)];
     if (!bit && n % 3 == 2 && !(c & 3)) a = 3;
-    uint f = 1 + 2 * (c >> 4);
+    mp_hlimb_t f = 1 + 2 * (c >> 4);
     /* 43 * 8191^2 < 2^32，两个大数档均有 1 < base < n。 */
     return a * f * f;
 }
@@ -353,16 +353,16 @@ static LMMP_NOINLINE uint choose_second(ulong n, uint c) {
  * @param loose 编译期量，n<2^62 时，为 true，否则为 false
  * @param two 编译期量，只进行两轮时为 true，否则为 false
  */
-static inline bool mr64(ulong n, bool loose, bool two) {
-    uint bucket = ((uint)n * 0x3AC69A35u) >> 22;
+static inline bool mr64(mp_limb_t n, bool loose, bool two) {
+    mp_hlimb_t bucket = ((mp_hlimb_t)n * 0x3AC69A35u) >> 22;
 #if defined(__GNUC__) || defined(__clang__)
     /* 在基底 2 运算期间取表，实际解码留到首轮通过后。 */
     __builtin_prefetch(&witness[bucket], 0, 3);
-    for (uint j = 0; j < 276; j += 32) __builtin_prefetch(&info[j], 0, 3);
+    for (mp_hlimb_t j = 0; j < 276; j += 32) __builtin_prefetch(&info[j], 0, 3);
     __builtin_prefetch(plist, 0, 3);
 #endif
-    ulong m_inv = lmmp_binvert_ulong_(n);
-    ulong one, R2;
+    mp_limb_t m_inv = lmmp_binvert_ulong_(n);
+    mp_limb_t one, R2;
 #if defined(LMMP_ASM_X64) && (defined(__GNUC__) || defined(__clang__))
     /* 两次除法的高半部分均小于 n，商可放入单 limb。 */
     _udiv128by64to64_(1, 0, n, &one);
@@ -371,41 +371,41 @@ static inline bool mr64(ulong n, bool loose, bool two) {
     R2 = mont1_R2(n);
     one = mont1_redc(R2, n, m_inv);
 #endif
-    ulong m_1 = n - one;
-    ulong d, t;
+    mp_limb_t m_1 = n - one;
+    mp_limb_t d, t;
     ctz_shr_u64(d, n - 1, t);
-    ulong v = powmod_base2(d, R2, n, m_inv, loose);
+    mp_limb_t v = powmod_base2(d, R2, n, m_inv, loose);
     if (!sprp_check(v, t, n, m_inv, one, m_1)) return false;
 
     int ebits = lmmp_limb_bits_(d);
-    uint entry = witness[bucket];
-    ulong bm1 = mont1_mul(choose_second(n, entry & 65535u), R2, n, m_inv);
+    mp_hlimb_t entry = witness[bucket];
+    mp_limb_t bm1 = mont1_mul(choose_second(n, entry & 65535u), R2, n, m_inv);
     if (two) {
         powmod_win3(&v, bm1, d, ebits, n, m_inv);
         return sprp_check(v, t, n, m_inv, one, m_1);
     }
-    ulong bm2 = mont1_mul(3 + 2 * (entry >> 16), R2, n, m_inv);
-    ulong v1, v2;
+    mp_limb_t bm2 = mont1_mul(3 + 2 * (entry >> 16), R2, n, m_inv);
+    mp_limb_t v1, v2;
     powmod2_win3(&v1, &v2, bm1, bm2, d, ebits, n, m_inv, loose);
     if (!sprp_check(v1, t, n, m_inv, one, m_1)) return false;
     return sprp_check(v2, t, n, m_inv, one, m_1);
 }
 
-LMMP_NOINLINE bool lmmp_is_prime_ulong_notrial_(ulong n) {
+LMMP_NOINLINE bool lmmp_is_prime_ulong_notrial_(mp_limb_t n) {
     lmmp_param_assert(n > 2);
     lmmp_param_assert(n % 2 == 1);
-    if (n <= MP_UINT_MAX) return lmmp_is_prime_uint_notrial_((uint)n);
+    if (n <= MP_HLIMB_MAX) return lmmp_is_prime_uint_notrial_((mp_hlimb_t)n);
     if (n < MR2_LIMIT) return mr64(n, true, true);
-    if (n < ((ulong)1 << 62)) return mr64(n, true, false);
+    if (n < ((mp_limb_t)1 << 62)) return mr64(n, true, false);
     return mr64(n, false, false);
 }
 
-bool lmmp_is_prime_ulong_(ulong n) {
+bool lmmp_is_prime_ulong_(mp_limb_t n) {
     if (n == 2)
         return true;
     if (n % 2 == 0 || n <= 1)
         return false;
-    if (n <= MP_UINT_MAX) {
+    if (n <= MP_HLIMB_MAX) {
         int judge = lmmp_is_prime_table_(n);
         if (judge == 0) {
             return false;
@@ -422,7 +422,7 @@ bool lmmp_is_prime_ulong_(ulong n) {
 #define ULONG_PRIME_MAX 0xFFFFFFFFFFFFFFC5ull
 #define ULONG_PRIME_MIN 2
 
-static inline int trial_div16(ulong n) {
+static inline int trial_div16(mp_limb_t n) {
     return trial_div35711(n)
         || n % 13 == 0 || n % 17 == 0 || n % 19 == 0 || n % 23 == 0
         || n % 29 == 0 || n % 31 == 0 || n % 37 == 0 || n % 41 == 0
@@ -430,12 +430,12 @@ static inline int trial_div16(ulong n) {
         || n % 61 == 0 || n % 67 == 0 || n % 71 == 0;
 }
 
-ulong lmmp_next_prime_ulong_(ulong n) {
+mp_limb_t lmmp_next_prime_ulong_(mp_limb_t n) {
     if (n < prime_short_table[PRIME_SHORT_TABLE_SIZE - 1]) {
-        ushort idx = lmmp_prime_cnt16_(n);
+        mp_qlimb_t idx = lmmp_prime_cnt16_(n);
         return prime_short_table[idx];
     } else if (n >= ULONG_PRIME_MAX) {
-        return MP_ULONG_MAX;
+        return LIMB_MAX;
     } else {
         n += (n % 2 == 0) ? 1 : 2;
         while (1) {
@@ -452,11 +452,11 @@ ulong lmmp_next_prime_ulong_(ulong n) {
     }
 }
 
-ulong lmmp_prev_prime_ulong_(ulong n) {
+mp_limb_t lmmp_prev_prime_ulong_(mp_limb_t n) {
     if (n < ULONG_PRIME_MIN) {
         return 0;
     } else if (n < PRIME_SHORT_TABLE_N) {
-        ushort idx = lmmp_prime_cnt16_(n);
+        mp_qlimb_t idx = lmmp_prime_cnt16_(n);
         return prime_short_table[idx - 1];
     } else {
         n -= (n % 2 == 0) ? 1 : 0;

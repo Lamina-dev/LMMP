@@ -45,18 +45,18 @@ gcdext_1_ 将 [up,un] 归约至 r = u mod v 后调标量核：s 对 r 的系数�
 经一次 mul_1 与一次除法精确导出（整除性由恒等式保证）。
 */
 
-ulong lmmp_gcdext_11_(ulong u, ulong v, slong* s, slong* t) {
+mp_limb_t lmmp_gcdext_11_(mp_limb_t u, mp_limb_t v, mp_slimb_t* s, mp_slimb_t* t) {
     lmmp_param_assert(u > 0 && v > 0);
     lmmp_param_assert(s != NULL);
 
     int sw = 0;
     if (u < v) {
-        LMMP_SWAP(u, v, ulong);
+        LMMP_SWAP(u, v, mp_limb_t);
         sw = 1;
     }
     // u >= v
 
-    ulong r1 = u % v;
+    mp_limb_t r1 = u % v;
     if (r1 == 0) {
         // v | u：g = v，系数在较小者
         *s = sw ? 1 : 0;
@@ -65,17 +65,17 @@ ulong lmmp_gcdext_11_(ulong u, ulong v, slong* s, slong* t) {
         return v;
     }
 
-    ulong r0 = v;
-    ulong su0 = 0, su1 = 1;     // u 系数幅度（符号交替，su1 当前为正）
-    ulong tv0 = 1, tv1 = u / v; // v 系数幅度（与 su 相位相反）
+    mp_limb_t r0 = v;
+    mp_limb_t su0 = 0, su1 = 1;     // u 系数幅度（符号交替，su1 当前为正）
+    mp_limb_t tv0 = 1, tv1 = u / v; // v 系数幅度（与 su 相位相反）
     int phase = 1;              // su1 的符号 [+1|-1]
     for (;;) {
-        ulong q = r0 / r1;
-        ulong r2 = r0 % r1;
+        mp_limb_t q = r0 / r1;
+        mp_limb_t r2 = r0 % r1;
         if (r2 == 0)
             break; // g = r1，系数即 (su1, tv1) 当前行
-        ulong su2 = q * su1 + su0;
-        ulong tv2 = q * tv1 + tv0;
+        mp_limb_t su2 = q * su1 + su0;
+        mp_limb_t tv2 = q * tv1 + tv0;
         r0 = r1;
         r1 = r2;
         su0 = su1;
@@ -84,8 +84,8 @@ ulong lmmp_gcdext_11_(ulong u, ulong v, slong* s, slong* t) {
         tv1 = tv2;
         phase = -phase;
     }
-    slong gu = phase > 0 ? (slong)su1 : -(slong)su1;
-    slong gv = phase > 0 ? -(slong)tv1 : (slong)tv1;
+    mp_slimb_t gu = phase > 0 ? (mp_slimb_t)su1 : -(mp_slimb_t)su1;
+    mp_slimb_t gv = phase > 0 ? -(mp_slimb_t)tv1 : (mp_slimb_t)tv1;
     *s = sw ? gv : gu;
     if (t != NULL)
         *t = sw ? gu : gv;
@@ -93,11 +93,11 @@ ulong lmmp_gcdext_11_(ulong u, ulong v, slong* s, slong* t) {
 }
 
 mp_size_t lmmp_gcdext_1_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp_ssize_t* tn,
-                         mp_srcptr up, mp_size_t un, ulong v) {
+                         mp_srcptr up, mp_size_t un, mp_limb_t v) {
     lmmp_param_assert(un > 0 && v > 0);
     lmmp_param_assert(up != NULL && dstg != NULL && dsts != NULL && sn != NULL);
 
-    ulong r = lmmp_mod_1_(up, un, v);
+    mp_limb_t r = lmmp_mod_1_(up, un, v);
     if (r == 0) {
         dstg[0] = v;
         dsts[0] = 0;
@@ -109,13 +109,13 @@ mp_size_t lmmp_gcdext_1_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, 
         return 1;
     }
 
-    slong sg;
-    ulong g = lmmp_gcdext_11_(r, v, &sg, NULL);
+    mp_slimb_t sg;
+    mp_limb_t g = lmmp_gcdext_11_(r, v, &sg, NULL);
     lmmp_debug_assert(sg != 0); // r>0 且 v∤r → g<v → σ≠0
 
     if (dstt == NULL) {
         dstg[0] = g;
-        dsts[0] = sg < 0 ? (ulong)-sg : (ulong)sg;
+        dsts[0] = sg < 0 ? (mp_limb_t)-sg : (mp_limb_t)sg;
         *sn = sg < 0 ? -1 : 1; /* 带符号长度（sg!=0 已断言） */
         return 1;
     }
@@ -127,7 +127,7 @@ mp_size_t lmmp_gcdext_1_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, 
     mp_ptr x = TALLOC_TYPE(un + 2, mp_limb_t);
     mp_ptr nb = TALLOC_TYPE(un + 2, mp_limb_t);
     mp_ptr tq = TALLOC_TYPE(un + 2, mp_limb_t);
-    ulong sm = sg < 0 ? (ulong)-sg : (ulong)sg;
+    mp_limb_t sm = sg < 0 ? (mp_limb_t)-sg : (mp_limb_t)sg;
     mp_limb_t c = lmmp_mul_1_(x, up, un, sm);
     mp_size_t xn = un;
     if (c != 0)

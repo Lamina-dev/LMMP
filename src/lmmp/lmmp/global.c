@@ -32,16 +32,17 @@ LMMP_STATIC_ASSERT(sizeof(void*) == 8, "64-bit architecture required");
 LMMP_STATIC_ASSERT(sizeof(size_t) == 8, "size_t must be 64-bit");
 LMMP_STATIC_ASSERT(sizeof(mp_limb_t) == 8 && LIMB_BITS == 64 && LIMB_BYTES == sizeof(mp_limb_t),
                    "mp_limb_t must match LIMB_BITS/LIMB_BYTES");
-LMMP_STATIC_ASSERT(LLIMB_BITS * 2 == LIMB_BITS && sizeof(unsigned) * 8 >= LLIMB_BITS,
+LMMP_STATIC_ASSERT(MP_HLIMB_BITS * 2 == LIMB_BITS && sizeof(unsigned) * 8 >= MP_HLIMB_BITS,
                    "half-limb values must fit unsigned");
 LMMP_STATIC_ASSERT(sizeof(unsigned long long) * 8 == LIMB_BITS, "clzll/ctzll assume 64-bit limbs");
-LMMP_STATIC_ASSERT(MP_CHAR_BITS == 8 && MP_LONG_BITS == LIMB_BITS, "byte/long width assumptions");
-LMMP_STATIC_ASSERT(MP_UCHAR_MAX == 0xff && MP_USHORT_MAX == 0xffff, "uchar/ushort must be 8/16-bit");
-LMMP_STATIC_ASSERT((unsigned long)MP_USHORT_MAX * MP_USHORT_MAX <= MP_UINT_MAX,
-                   "ushort squares must fit uint");
-LMMP_STATIC_ASSERT(MP_UINT_MAX == 0xffffffffu, "uint must be 32-bit");
-LMMP_STATIC_ASSERT(MP_ULONG_MAX == LIMB_MAX && MP_SIZE_MAX == (mp_size_t)LIMB_MAX,
-                   "ulong/mp_size_t must span a full limb");
+LMMP_STATIC_ASSERT(MP_BYTE_BITS == 8 && MP_QLIMB_BITS == 16 && MP_HLIMB_BITS == 32,
+                   "narrow type bit-width assumptions");
+LMMP_STATIC_ASSERT(MP_BYTE_MAX == 0xff && MP_QLIMB_MAX == 0xffff, "mp_byte_t/mp_qlimb_t must be 8/16-bit");
+LMMP_STATIC_ASSERT((unsigned long)MP_QLIMB_MAX * MP_QLIMB_MAX <= MP_HLIMB_MAX,
+                   "mp_qlimb_t squares must fit mp_hlimb_t");
+LMMP_STATIC_ASSERT(MP_HLIMB_MAX == 0xffffffffu, "mp_hlimb_t must be 32-bit");
+LMMP_STATIC_ASSERT(MP_SIZE_MAX == (mp_size_t)LIMB_MAX,
+                   "mp_size_t must span a full limb");
 LMMP_STATIC_ASSERT(LIMB_B_2 == ((mp_limb_t)1 << (LIMB_BITS - 1)) && LIMB_B_4 == (LIMB_B_2 >> 1)
                        && LIMB_B_8 == (LIMB_B_2 >> 2),
                    "LIMB_B_2/4/8 must equal B/2, B/4, B/8");

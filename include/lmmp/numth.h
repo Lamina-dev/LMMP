@@ -31,23 +31,6 @@
 extern "C" {
 #endif // __cplusplus
 
-typedef uint8_t uchar;
-typedef int8_t schar;
-typedef uint16_t ushort;
-typedef int16_t sshort;
-typedef uint32_t uint;
-typedef uint64_t ulong;
-typedef int32_t sint;
-typedef int64_t slong;
-typedef uint8_t* ucharp;
-typedef int8_t* scharp;
-typedef uint16_t* ushortp;
-typedef int16_t* sshortp;
-typedef uint32_t* uintp;
-typedef int32_t* sintp;
-typedef uint64_t* ulongp;
-typedef int64_t* slongp;
-
 
 /**
  * @brief 计算 a 在2^32下的逆元
@@ -55,7 +38,7 @@ typedef int64_t* slongp;
  * @warning a%2==1
  * @return 逆元
  */
-LMMP_API uint lmmp_binvert_uint_(uint a);
+LMMP_API mp_hlimb_t lmmp_binvert_uint_(mp_hlimb_t a);
 
 /**
  * @brief 计算 a 在2^64下的逆元
@@ -63,7 +46,7 @@ LMMP_API uint lmmp_binvert_uint_(uint a);
  * @warning a%2==1
  * @return 逆元
  */
-LMMP_API ulong lmmp_binvert_ulong_(ulong a);
+LMMP_API mp_limb_t lmmp_binvert_ulong_(mp_limb_t a);
 
 /**
  * @brief 计算 [numa,2] 在 B^2 下的逆元
@@ -348,7 +331,7 @@ LMMP_API mp_size_t lmmp_gcd_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr v
  * @return 最大公约数 g
  * @note 取极小系数：|s| <= v/(2g)、|t| <= u/(2g)（由此唯一）。v|u 时 s=0、t=1
  */
-LMMP_API ulong lmmp_gcdext_11_(ulong u, ulong v, slong* s, slong* t);
+LMMP_API mp_limb_t lmmp_gcdext_11_(mp_limb_t u, mp_limb_t v, mp_slimb_t* s, mp_slimb_t* t);
 
 /**
  * @brief 扩展欧几里得（任意长度对单 limb）：g = gcd([up,un],v)，s*u + t*v = g
@@ -366,7 +349,7 @@ LMMP_API ulong lmmp_gcdext_11_(ulong u, ulong v, slong* s, slong* t);
  *       dstg 允许与 up 别名（eqsep）；dsts/dstt 在 up 的所有读取完成后才写入
  */
 LMMP_API mp_size_t lmmp_gcdext_1_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp_ssize_t* tn,
-                                  mp_srcptr up, mp_size_t un, ulong v);
+                                  mp_srcptr up, mp_size_t un, mp_limb_t v);
 
 /**
  * @brief 扩展欧几里得（任意长度对双 limb）：g = gcd([up,un],[vp,2])，s*u + t*v = g
@@ -463,7 +446,7 @@ LMMP_API mp_size_t lmmp_gcdext_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr
  * @warning u!=0, m!=0
  * @return 逆元（落在 [0,m)）；m>1 且 gcd(u,m)>1（不存在）时返回 0；m==1 时返回 0（模 1 下逆元为 0）
  */
-LMMP_API ulong lmmp_modinv_ulong_(ulong u, ulong m);
+LMMP_API mp_limb_t lmmp_modinv_ulong_(mp_limb_t u, mp_limb_t m);
 
 /**
  * @brief 模逆元（任意长度）：求 [up,un]^{-1} mod [mp,mn]
@@ -488,7 +471,7 @@ LMMP_API mp_size_t lmmp_modinv_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcpt
  * @warning a < mod, b < mod, q!=NULL
  * @return 余数
  */
-LMMP_API ulong lmmp_mulmod_ulong_(ulong a, ulong b, ulong mod, ulongp q);
+LMMP_API mp_limb_t lmmp_mulmod_ulong_(mp_limb_t a, mp_limb_t b, mp_limb_t mod, mp_limb_t* q);
 
 /**
  * @brief 计算 base^exp 对 mod 取模
@@ -498,7 +481,7 @@ LMMP_API ulong lmmp_mulmod_ulong_(ulong a, ulong b, ulong mod, ulongp q);
  * @warning base<mod, mod>1, mod%2==1
  * @return base^exp 对 mod 取模的结果
  */
-LMMP_API uint lmmp_powmod_uint_odd_(uint base, ulong exp, uint mod);
+LMMP_API mp_hlimb_t lmmp_powmod_uint_odd_(mp_hlimb_t base, mp_limb_t exp, mp_hlimb_t mod);
 
 /**
  * @brief 计算 base^exp 对 mod 取模
@@ -508,7 +491,7 @@ LMMP_API uint lmmp_powmod_uint_odd_(uint base, ulong exp, uint mod);
  * @warning base<mod, mod>1, mod%2==1
  * @return base^exp 对 mod 取模的结果
  */
-LMMP_API ulong lmmp_powmod_ulong_odd_(ulong base, ulong exp, ulong mod);
+LMMP_API mp_limb_t lmmp_powmod_ulong_odd_(mp_limb_t base, mp_limb_t exp, mp_limb_t mod);
 
 /**
  * @brief 计算 [bp,n]^[ep,en] mod B^n，并将结果写入 [dst,n]
@@ -615,161 +598,6 @@ LMMP_API void lmmp_powmod_odd_(mp_ptr dst, mp_srcptr bp, mp_srcptr ep, mp_size_t
 LMMP_API void lmmp_powmod_(mp_ptr dst, mp_srcptr bp, mp_srcptr ep, mp_size_t en, mp_srcptr mp, mp_size_t n);
 
 /**
- * @brief 大于n的下一个素数
- * @param n 起始点（不含）
- * @warning 如果 n 大于等于ulong可表示最大的质数，则返回ulong_max
- * @return 大于n的下一个素数
- */
-LMMP_API ulong lmmp_next_prime_ulong_(ulong n);
-
-/**
- * @brief 小于等于n的上一个素数
- * @param n 起始点（含）
- * @warning 如果 n 小于2，则返回 0
- * @return 小于等于n的上一个素数，如果n恰好为素数，则返回 n
- */
-LMMP_API ulong lmmp_prev_prime_ulong_(ulong n);
-
-/**
- * @brief 判断素数
- * @param n 待判断的数
- * @return 若 n 为素数，返回 true，否则返回 false
- */
-LMMP_API bool lmmp_is_prime_uint_(uint n);
-
-/**
- * @brief 判断素数
- * @param n 待判断的数
- * @return 若 n 为素数，返回 true，否则返回 false
- */
-LMMP_API bool lmmp_is_prime_ulong_(ulong n);
-
-/**
- * @brief 判断素数（无试除法，单 limb 档）
- * @param n 待判断的数（建议为极有可能为素数的数）
- * @note 不进行试除法过滤，适用于判断已被小素数试除法过滤的数或强伪素数
- * @warning n>2, n%2==1
- * @return 若 n 为素数，返回 true，否则返回 false
- */
-LMMP_API bool lmmp_is_prime_ulong_notrial_(ulong n);
-
-/**
- * @brief 判断 128 位素数（强 BPSW 概率测试）
- * @param lo 待判断数的低 64 位
- * @param hi 待判断数的高 64 位
- * @warning hi>0
- * @note 在 lmmp_prob_prime_2_notrial_ 前进行 2..137 试除。适合随机输入或一般情况。
- * @return 0 = 合数；1 = 素数（确定性判据，本契约域不可达）；2 = 极可能是素数（强 BPSW 型非确定性判据）
- */
-LMMP_API int lmmp_prob_prime_2_(mp_limb_t lo, mp_limb_t hi);
-
-/**
- * @brief 判断 128 位素数（强 BPSW 概率测试，无试除法）
- * @param lo 待判断数的低 64 位
- * @param hi 待判断数的高 64 位
- * @warning hi>0, lo%2==1
- * @note 不进行试除法，对于含有明显小因子的输入不会早退。建议输入
- *       不含小因子或强伪素数、半素数等。
- * @return 0 = 合数；1 = 素数（确定性判据，本契约域不可达）；2 = 极可能是素数（强 BPSW 型非确定性判据）
- */
-LMMP_API int lmmp_prob_prime_2_notrial_(mp_limb_t lo, mp_limb_t hi);
-
-/**
- * @brief 判断 128 位素数（分派 SW、相邻 n-1 平方根界缩减、伪平方与 GRH-MR）
- * @param lo 待判断数的低 64 位
- * @param hi 待判断数的高 64 位
- * @warning hi>0, lo%2==1
- * @note 不进行对 n 的小素数试除，要求输入为奇数。
- * @return 若 n 为素数，返回 true，否则返回 false
- */
-LMMP_API bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi);
-
-/**
- * @brief 强 Lucas-Selfridge 测试（大于 128 位）
- * @param np 待测奇数指针（nn 个limb）
- * @param nn 待测数的 limb 长度
- * @warning np!=NULL, nn>2, np[nn-1]>0, np[0]%2==1
- * @note Selfridge 方法 A：P=1，Q=(1-D)/4，D 取 5,-7,9,-11,... 中首个
- *       (D|n)=-1 者；V-only 阶梯实现，判据与标准 U/V 强 Lucas 测试精确一致
- *       （U_d=0 经 P=1 恒等式 D*U_d = 2V_{d+1} - V_d 以 2V_{d+1}=V_d 检出），
- *       判据命中后叠加 BFW vpsp（V_{n+1}=2Q）与 Q-Euler（Q^{(n+1)/2}=+-Q）
- *       两项强化检查（Baillie-Fiori-Wagstaff 2021，素数必然全过）。
- *       判定合数的情形含 gcd(|D|,n)>1 与 n 为完全平方数。
- *       单轮成本约为单轮 MR 的 1.6~2 倍
- * @return 1 = 通过强 Lucas 测试；0 = 合数
- */
-LMMP_API int lmmp_strong_lucas_test_(mp_srcptr np, mp_size_t nn);
-
-/**
- * @brief 大整数素性检验（强度分档，大于 128 位）
- * @param np 待测数指针（nn 个limb）
- * @param nn 待测数的 limb 长度
- * @param strength 检测强度 [0,7]，语义同 lmmp_prob_prime_n_notrial_，强度越高理论误判率越低。
- *                 强度>=4时，已是接受集为标准 BPSW 素性（学界目前无已知反例）接受集的子集。
- * @warning np!=NULL, nn>2, np[nn-1]>0, 0<=strength<=7
- * @note 在 lmmp_prob_prime_n_notrial_ 前进行小素数试除，适合随机输入或者一般情况。
- *       建议使用强度 5 档，能够很好的平衡伪素数和素数的平均耗时。素性强度可以参照
- *       lmmp_prob_prime_n_notrial_中的说明。
- * @return 0 = 合数；1 = 素数（确定性判据，本契约域不可达）；
- *         2 = 极大概率为素数
- */
-LMMP_API int lmmp_prob_prime_n_(mp_srcptr np, mp_size_t nn, int strength);
-
-/**
- * @brief 大整数素性检验（无试除法，强度分档，大于 128 位）
- * @param np 待测数指针（nn 个limb）
- * @param nn 待测数的 limb 长度
- * @param strength 检测强度 [0,7]。随机基底 MR 分两层："1+n" 搭配指先跑至多
- *        x 轮 1 limb 随机基底（a in [3,B) 均匀，廉价，可尽早拒判）再跑至多 y 轮
- *        全域（n limb 随机基底，[2,n-2] 均匀）基底。各层均为“至多”轮数，任一轮检出
- *        合数即提前终止：
- *        | 强度| 基底2 MR | 1 limb 基底 MR | n limb 基底 MR | 强 Lucas |
- *        | --- | ------- | -------------- | -------------- | -------- |
- *        |  0  |   √     |       3        |       2        |    -     |
- *        |  1  |   √     |       4        |       3        |    -     |
- *        |  2  |   √     |       5        |       4        |    -     |
- *        |  3  |   √     |       6        |       5        |    -     |
- *        |  4  |   √     |       0        |       0        |    √     |
- *        |  5  |   √     |       2        |       0        |    √     |
- *        |  6  |   √     |       3        |       1        |    √     |
- *        |  7  |   √     |       4        |       2        |    √     |
- * @warning np!=NULL, nn>2, np[nn-1]>0, np[0]%2==1, 0<=strength<=7
- * @note 1. 不进行试除法，对于含有明显小因子的输入不会早退。建议输入不含小因子或强伪素数、半素数等。
- *       2. 建议实际使用强度 5 档，能够很好的平衡伪素数和素数的平均耗时，对于真素数不会耗费过长的时间，
- *          且可以更快的过滤伪素数。该档为 BPSW 型判据（基底 2 MR 叠加强 Lucas）之上增加 2 轮
- *          1 limb 随机基底 MR；其中 Lucas 半部含 BFW vpsp 与 Q-Euler 两项强化检查
- *          （Baillie-Fiori-Wagstaff 2021，素数必然全过），故接受集为标准 BPSW 接受集的子集
- *          （合数只可能多拒、不可能少拒）。
- *       3. 强卢卡斯判据本身和 MR 测量相当正交，因此强度档大于4时，增加更多轮次 MR 测试存在边际效应，
- *          并不能无条件的降低 BPSW 条件下的实际误判率。更多的 MR 轮次，只承担早退的任务，对于部分
- *          伪素数可以更早的返回，而不是进行卢卡斯检验。但对于可能通过的（伪）素数，总时间反而增加。
- * @attention 1 limb 基底空间仅 2^64，可能存在精心构造的伪素数，使其可以通过 1 limb 基底空间的所有
- *            MR 测试。此测试主要用于搭配全基底空间快速过滤，不承诺对抗性输入下的强度保证。
- * @return 0 = 合数；1 = 素数（确定性判据，本契约域不可达）；2 = 极大概率为素数
- */
-LMMP_API int lmmp_prob_prime_n_notrial_(mp_srcptr np, mp_size_t nn, int strength);
-
-/**
- * @brief Proth 数 k*2^n+1 的确定性素性判定（普罗斯定理）
- * @param k 系数
- * @param n 指数（2 的幂次，bit 数）
- * @warning k>0, k%2==1, n>0
- * @return 0 = 合数；1 = 素数（确定性判据）；-1 = （极低概率）未搜到有效见证，无法判定
- * @note 本函数远快于概率性或通用确定性测试，且函数内部存在试除法，此形状建议直接调用本函数即可
- */
-LMMP_API int lmmp_is_proth_prime_(uint k, mp_bitcnt_t n);
-
-/**
- * @brief Riesel 数 k*2^n-1 的确定性素性判定（Atnashev 2023 Lucas V 判据）
- * @param k 系数
- * @param n 指数（2 的幂次，bit 数）
- * @warning k>0, k%2==1, n>0
- * @return 0 = 合数；1 = 素数（确定性判据）；-1 = （极低概率）未搜到有效见证，无法判定
- * @note 本函数远快于概率性或通用确定性测试，且函数内部存在试除法，此形状建议直接调用本函数即可
- */
-LMMP_API int lmmp_is_riesel_prime_(uint k, mp_bitcnt_t n);
-
-/**
  * @brief 计算幂次方需要的limb缓冲区长度 [base,n] ^ exp
  * @param base 底数指针
  * @param n 底数 limb 长度
@@ -777,7 +605,7 @@ LMMP_API int lmmp_is_riesel_prime_(uint k, mp_bitcnt_t n);
  * @warning n>0, base[n-1]!=0, [base,n]>1
  * @return 返回值为 [base,n]^exp 需要的 limb 缓冲区长度（比实际长度多）
  */
-LMMP_API mp_size_t lmmp_pow_size_(mp_srcptr base, mp_size_t n, ulong exp);
+LMMP_API mp_size_t lmmp_pow_size_(mp_srcptr base, mp_size_t n, mp_limb_t exp);
 
 /**
  * @brief 计算幂次方需要的limb缓冲区长度 base ^ exp
@@ -786,7 +614,7 @@ LMMP_API mp_size_t lmmp_pow_size_(mp_srcptr base, mp_size_t n, ulong exp);
  * @warning exp>0, base>=1
  * @return 返回值为 base^exp 需要的 limb 缓冲区长度（比实际长度多）
  */
-LMMP_API mp_size_t lmmp_pow_1_size_(mp_limb_t base, ulong exp);
+LMMP_API mp_size_t lmmp_pow_1_size_(mp_limb_t base, mp_limb_t exp);
 
 /**
  * @brief 计算奇数次幂算法 [dst,rn] = [base,n] ^ exp
@@ -798,7 +626,7 @@ LMMP_API mp_size_t lmmp_pow_1_size_(mp_limb_t base, ulong exp);
  * @warning n>0, base[n-1]!=0, sep(dst,base), [base,n]>1, exp>=3, exp%2==1
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_pow_basecase_(mp_ptr dst, mp_size_t rn, mp_srcptr base, mp_size_t n, ulong exp);
+LMMP_API mp_size_t lmmp_pow_basecase_(mp_ptr dst, mp_size_t rn, mp_srcptr base, mp_size_t n, mp_limb_t exp);
 
 /**
  * @brief 计算幂次方 [dst,rn] = [base,1] ^ exp
@@ -809,7 +637,7 @@ LMMP_API mp_size_t lmmp_pow_basecase_(mp_ptr dst, mp_size_t rn, mp_srcptr base, 
  * @warning 1<=base<=0xf, exp>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_u4_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong exp);
+LMMP_API mp_size_t lmmp_u4_pow_1_(mp_ptr dst, mp_size_t rn, mp_byte_t base, mp_limb_t exp);
 
 /**
  * @brief 计算幂次方 [dst,rn] = [base,1] ^ exp
@@ -820,7 +648,7 @@ LMMP_API mp_size_t lmmp_u4_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong ex
  * @warning 0<base<=0xff, exp>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_u8_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong exp);
+LMMP_API mp_size_t lmmp_u8_pow_1_(mp_ptr dst, mp_size_t rn, mp_byte_t base, mp_limb_t exp);
 
 /**
  * @brief 计算幂次方 [dst,rn] = [base,1] ^ exp
@@ -831,7 +659,7 @@ LMMP_API mp_size_t lmmp_u8_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong ex
  * @warning 0<base<=0xffff, exp>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_u16_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong exp);
+LMMP_API mp_size_t lmmp_u16_pow_1_(mp_ptr dst, mp_size_t rn, mp_qlimb_t base, mp_limb_t exp);
 
 /**
  * @brief 计算幂次方 [dst,rn] = [base,1] ^ exp
@@ -842,7 +670,7 @@ LMMP_API mp_size_t lmmp_u16_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong e
  * @warning 0<base<=2^32-1, exp>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_u32_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong exp);
+LMMP_API mp_size_t lmmp_u32_pow_1_(mp_ptr dst, mp_size_t rn, mp_hlimb_t base, mp_limb_t exp);
 
 /**
  * @brief 计算幂次方 [dst,rn] = [base,1] ^ exp
@@ -853,7 +681,7 @@ LMMP_API mp_size_t lmmp_u32_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong e
  * @warning 2^32<=base<=2^64-1, exp>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_u64_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong exp);
+LMMP_API mp_size_t lmmp_u64_pow_1_(mp_ptr dst, mp_size_t rn, mp_limb_t base, mp_limb_t exp);
 
 /**
  * @brief 计算幂次方 [dst,rn] = [base,1] ^ exp
@@ -863,7 +691,7 @@ LMMP_API mp_size_t lmmp_u64_pow_1_(mp_ptr dst, mp_size_t rn, ulong base, ulong e
  * @warning base>=1, exp>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_pow_1_(mp_ptr dst, mp_size_t rn, mp_limb_t base, ulong exp);
+LMMP_API mp_size_t lmmp_pow_1_(mp_ptr dst, mp_size_t rn, mp_limb_t base, mp_limb_t exp);
 
 /**
  * @brief 计算幂次方2比特窗口快速幂算法 [dst,rn] = [base,n] ^ exp
@@ -875,7 +703,7 @@ LMMP_API mp_size_t lmmp_pow_1_(mp_ptr dst, mp_size_t rn, mp_limb_t base, ulong e
  * @warning n>0, base[n-1]!=0, sep(dst,base), exp>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_pow_win2_(mp_ptr dst, mp_size_t rn, mp_srcptr base, mp_size_t n, ulong exp);
+LMMP_API mp_size_t lmmp_pow_win2_(mp_ptr dst, mp_size_t rn, mp_srcptr base, mp_size_t n, mp_limb_t exp);
 
 /**
  * @brief 计算大整数幂 [dst,rn] = [base,n] ^ exp
@@ -887,14 +715,14 @@ LMMP_API mp_size_t lmmp_pow_win2_(mp_ptr dst, mp_size_t rn, mp_srcptr base, mp_s
  * @warning n>0, base[n-1]!=0, sep(dst,base), exp>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_pow_(mp_ptr dst, mp_size_t rn, mp_srcptr base, mp_size_t n, ulong exp);
+LMMP_API mp_size_t lmmp_pow_(mp_ptr dst, mp_size_t rn, mp_srcptr base, mp_size_t n, mp_limb_t exp);
 
 /**
  * @brief 计算 Fibonacci 数 F[n]（及 F[n-1]）所需的 limb 缓冲区长度
  * @param n Fibonacci 数列的下标
  * @return 缓冲区长度，比 F[n] 的实际长度多 2-4 个 limb
  */
-LMMP_API mp_size_t lmmp_fibonacci_size_(ulong n);
+LMMP_API mp_size_t lmmp_fibonacci_size_(mp_limb_t n);
 
 /**
  * @brief 计算 Fibonacci 数 [dst,rn] = F[n]
@@ -904,7 +732,7 @@ LMMP_API mp_size_t lmmp_fibonacci_size_(ulong n);
  * @warning dst!=NULL, rn>=lmmp_fibonacci_size_(n)
  * @return F[n] 的实际 limb 长度（n==0 时 返回 0）
  */
-LMMP_API mp_size_t lmmp_fibonacci_(mp_ptr dst, mp_size_t rn, ulong n);
+LMMP_API mp_size_t lmmp_fibonacci_(mp_ptr dst, mp_size_t rn, mp_limb_t n);
 
 /**
  * @brief 计算 Fibonacci 数对：[dst,rn] = F[n]，[dst2,rn] = F[n-1]
@@ -915,7 +743,7 @@ LMMP_API mp_size_t lmmp_fibonacci_(mp_ptr dst, mp_size_t rn, ulong n);
  * @warning dst!=NULL, dst2!=NULL, sep(dst,dst2), rn>=lmmp_fibonacci_size_(n)
  * @return F[n] 的实际 limb 长度（n==0时，返回1）；F[n-1] 的实际长度为ret-(dst2[ret-1]==0)，至多比返回值少1
  */
-LMMP_API mp_size_t lmmp_fibonacci2_(mp_ptr dst, mp_ptr dst2, mp_size_t rn, ulong n);
+LMMP_API mp_size_t lmmp_fibonacci2_(mp_ptr dst, mp_ptr dst2, mp_size_t rn, mp_limb_t n);
 
 /**
  * @brief 计算 nPr 排列数的 limb 缓冲区长度
@@ -925,7 +753,7 @@ LMMP_API mp_size_t lmmp_fibonacci2_(mp_ptr dst, mp_ptr dst2, mp_size_t rn, ulong
  * @warning r<=n, bits!=NULL
  * @return nPr 排列数的 limb 缓冲区长度（比实际长度多）
  */
-LMMP_API mp_size_t lmmp_nPr_size_(ulong n, ulong r, mp_bitcnt_t* bits);
+LMMP_API mp_size_t lmmp_nPr_size_(mp_limb_t n, mp_limb_t r, mp_bitcnt_t* bits);
 
 /**
  * @brief 计算 nPr 排列数的奇数部分
@@ -936,7 +764,7 @@ LMMP_API mp_size_t lmmp_nPr_size_(ulong n, ulong r, mp_bitcnt_t* bits);
  * @warning 0xffff>=n>=r, dst!=NULL, rn>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_odd_nPr_ushort_(mp_ptr dst, mp_size_t rn, ulong n, ulong r);
+LMMP_API mp_size_t lmmp_odd_nPr_ushort_(mp_ptr dst, mp_size_t rn, mp_qlimb_t n, mp_qlimb_t r);
 
 /**
  * @brief 计算 nPr 排列数的奇数部分
@@ -947,7 +775,7 @@ LMMP_API mp_size_t lmmp_odd_nPr_ushort_(mp_ptr dst, mp_size_t rn, ulong n, ulong
  * @warning 0xffff<n<=0xffffffff, r<=n, dst!=NULL, rn>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_odd_nPr_uint_(mp_ptr dst, mp_size_t rn, ulong n, ulong r);
+LMMP_API mp_size_t lmmp_odd_nPr_uint_(mp_ptr dst, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t r);
 
 /**
  * @brief 计算 nPr 排列数的奇数部分
@@ -958,7 +786,7 @@ LMMP_API mp_size_t lmmp_odd_nPr_uint_(mp_ptr dst, mp_size_t rn, ulong n, ulong r
  * @warning n>=r, dst!=NULL, rn>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_odd_nPr_ulong_(mp_ptr dst, mp_size_t rn, ulong n, ulong r);
+LMMP_API mp_size_t lmmp_odd_nPr_ulong_(mp_ptr dst, mp_size_t rn, mp_limb_t n, mp_limb_t r);
 
 /**
  * @brief 计算 nPr 排列数 ( nPr = n! / (n-r)! )
@@ -970,7 +798,7 @@ LMMP_API mp_size_t lmmp_odd_nPr_ulong_(mp_ptr dst, mp_size_t rn, ulong n, ulong 
  * @warning n>=r, dst!=NULL, rn>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_nPr_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, ulong n, ulong r);
+LMMP_API mp_size_t lmmp_nPr_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, mp_limb_t n, mp_limb_t r);
 
 /**
  * @brief 计算 n! 阶乘的 limb 缓冲区长度
@@ -979,7 +807,7 @@ LMMP_API mp_size_t lmmp_nPr_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, ulong n
  * @warning bits!=NULL
  * @return n! 阶乘的 limb 缓冲区长度（比实际长度多）
  */
-LMMP_API mp_size_t lmmp_factorial_size_(uint n, mp_bitcnt_t* bits);
+LMMP_API mp_size_t lmmp_factorial_size_(mp_hlimb_t n, mp_bitcnt_t* bits);
 
 /**
  * @brief 计算 n! 阶乘的奇数部分
@@ -989,7 +817,7 @@ LMMP_API mp_size_t lmmp_factorial_size_(uint n, mp_bitcnt_t* bits);
  * @warning n>0xffff, dst!=NULL, rn>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_odd_factorial_uint_(mp_ptr dst, mp_size_t rn, uint n);
+LMMP_API mp_size_t lmmp_odd_factorial_uint_(mp_ptr dst, mp_size_t rn, mp_hlimb_t n);
 
 /**
  * @brief 计算 n! 阶乘
@@ -1000,7 +828,7 @@ LMMP_API mp_size_t lmmp_odd_factorial_uint_(mp_ptr dst, mp_size_t rn, uint n);
  * @warning dst!=NULL, rn>0
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_factorial_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, uint n);
+LMMP_API mp_size_t lmmp_factorial_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, mp_hlimb_t n);
 
 /**
  * @brief 计算 n!! 双阶乘的 limb 缓冲区长度
@@ -1009,7 +837,7 @@ LMMP_API mp_size_t lmmp_factorial_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, u
  * @warning bits!=NULL
  * @return n!! 双阶乘的 limb 缓冲区长度
  */
-LMMP_API mp_size_t lmmp_2factorial_size_(uint n, mp_bitcnt_t* bits);
+LMMP_API mp_size_t lmmp_2factorial_size_(mp_hlimb_t n, mp_bitcnt_t* bits);
 
 /**
  * @brief 计算 n!! 双阶乘
@@ -1021,7 +849,7 @@ LMMP_API mp_size_t lmmp_2factorial_size_(uint n, mp_bitcnt_t* bits);
  * @note 0的双阶乘为1，n为偶数时，n!!=2*4*...*n，n为奇数时，n!!=1*3*...*n
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_2factorial_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, uint n);
+LMMP_API mp_size_t lmmp_2factorial_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, mp_hlimb_t n);
 
 /**
  * @brief 计算hyper阶乘的 limb 缓冲区长度
@@ -1030,7 +858,7 @@ LMMP_API mp_size_t lmmp_2factorial_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, 
  * @warning bits!=NULL
  * @return hyper阶乘的 limb 缓冲区长度
  */
-LMMP_API mp_size_t lmmp_hyperfac_size_(ushort n, mp_bitcnt_t* bits);
+LMMP_API mp_size_t lmmp_hyperfac_size_(mp_qlimb_t n, mp_bitcnt_t* bits);
 
 /**
  * @brief 计算hyper阶乘（k^k累乘至n）
@@ -1041,7 +869,7 @@ LMMP_API mp_size_t lmmp_hyperfac_size_(ushort n, mp_bitcnt_t* bits);
  * @warning dst!=NULL, rn>0
  * @return dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_hyperfac_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, ushort n);
+LMMP_API mp_size_t lmmp_hyperfac_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, mp_qlimb_t n);
 
 /**
  * @brief 计算super阶乘的 limb 缓冲区长度
@@ -1050,7 +878,7 @@ LMMP_API mp_size_t lmmp_hyperfac_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, us
  * @warning bits!=NULL
  * @return super阶乘的 limb 缓冲区长度
  */
-LMMP_API mp_size_t lmmp_superfac_size_(ushort n, mp_bitcnt_t* bits);
+LMMP_API mp_size_t lmmp_superfac_size_(mp_qlimb_t n, mp_bitcnt_t* bits);
 
 /**
  * @brief 计算super阶乘（k!累乘至n）
@@ -1061,14 +889,14 @@ LMMP_API mp_size_t lmmp_superfac_size_(ushort n, mp_bitcnt_t* bits);
  * @warning dst!=NULL, rn>0
  * @return dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_superfac_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, ushort n);
+LMMP_API mp_size_t lmmp_superfac_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, mp_qlimb_t n);
 
 /**
  * @brief 计算质数阶乘的 limb 缓冲区长度
  * @param n 质数阶乘的阶数
  * @return 质数阶乘的 limb 缓冲区长度
  */
-LMMP_API mp_size_t lmmp_primefac_size_(uint n);
+LMMP_API mp_size_t lmmp_primefac_size_(mp_hlimb_t n);
 
 /**
 * @brief 计算质数阶乘（不超过n的质数累乘）
@@ -1078,7 +906,7 @@ LMMP_API mp_size_t lmmp_primefac_size_(uint n);
 * @warning dst!=NULL, rn>0
 * @return dst 的实际 limb 长度
 */
-LMMP_API mp_size_t lmmp_primefac_(mp_ptr dst, mp_size_t rn, uint n);
+LMMP_API mp_size_t lmmp_primefac_(mp_ptr dst, mp_size_t rn, mp_hlimb_t n);
 
 /**
  * @brief 计算 nCr 组合数的 limb 缓冲区长度
@@ -1088,7 +916,7 @@ LMMP_API mp_size_t lmmp_primefac_(mp_ptr dst, mp_size_t rn, uint n);
  * @warning r<=n/2, bits!=NULL
  * @return nCr 组合数的 limb 缓冲区长度（比实际长度多 1-2 个 limb）
  */
-LMMP_API mp_size_t lmmp_nCr_size_(uint n, uint r, mp_bitcnt_t* bits);
+LMMP_API mp_size_t lmmp_nCr_size_(mp_hlimb_t n, mp_hlimb_t r, mp_bitcnt_t* bits);
 
 /**
  * @brief 计算 nCr 组合数的奇数部分
@@ -1099,7 +927,7 @@ LMMP_API mp_size_t lmmp_nCr_size_(uint n, uint r, mp_bitcnt_t* bits);
  * @return 返回 dst 的实际 limb 长度
  * @warning r<=n/2, n<=0xffff, dst!=NULL, rn>0
  */
-LMMP_API mp_size_t lmmp_odd_nCr_ushort_(mp_ptr dst, mp_size_t rn, uint n, uint r);
+LMMP_API mp_size_t lmmp_odd_nCr_ushort_(mp_ptr dst, mp_size_t rn, mp_qlimb_t n, mp_qlimb_t r);
 
 /**
  * @brief 计算 nCr 组合数的奇数部分
@@ -1110,7 +938,7 @@ LMMP_API mp_size_t lmmp_odd_nCr_ushort_(mp_ptr dst, mp_size_t rn, uint n, uint r
  * @return 返回 dst 的实际 limb 长度
  * @warning r<=n/2, 0xffff<n, dst!=NULL, rn>0
  */
-LMMP_API mp_size_t lmmp_odd_nCr_uint_(mp_ptr dst, mp_size_t rn, uint n, uint r);
+LMMP_API mp_size_t lmmp_odd_nCr_uint_(mp_ptr dst, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t r);
 
 /**
  * @brief 计算 nCr 组合数 ( nCr = n! / (r!(n-r)!) )
@@ -1122,7 +950,7 @@ LMMP_API mp_size_t lmmp_odd_nCr_uint_(mp_ptr dst, mp_size_t rn, uint n, uint r);
  * @return 返回 dst 的实际 limb 长度
  * @warning r<=n/2, n<=0xffffffff, dst!=NULL, rn>0
  */
-LMMP_API mp_size_t lmmp_nCr_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, uint n, uint r);
+LMMP_API mp_size_t lmmp_nCr_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t r);
 
 /**
  * @brief 计算多项式系数的 limb 缓冲区长度
@@ -1131,12 +959,12 @@ LMMP_API mp_size_t lmmp_nCr_(mp_ptr dst, mp_bitcnt_t bits, mp_size_t rn, uint n,
  * @param n 输出变量，将会被修改为 r[i] 的总和，即r1+r2+...+rm
  * @return 多项式系数的 limb 缓冲区长度（比实际长度多 1-2 个 limb）
  * @note 多项式系数为 ( r1+r2+...+rm )! / ( r1! * r2! * ... * rm!)
- * @warning 我们使用 ulong* n 来同时计算 r[i] 的总和，因为 n 可能超过 0xffffffff。
+ * @warning 我们使用 mp_limb_t* n 来同时计算 r[i] 的总和，因为 n 可能超过 0xffffffff。
  *          我们预计算 n，这不仅可以作为后续多项式系数函数的参数传入。
  *          同时也请调用者注意判断 n 是否超过了 0xffffffff
  *          这是 lmmp_multinomial_ 函数的限制。
  */
-LMMP_API mp_size_t lmmp_multinomial_size_(const uintp r, uint m, ulong* n);
+LMMP_API mp_size_t lmmp_multinomial_size_(const mp_hlimb_t* r, mp_hlimb_t m, mp_limb_t* n);
 
 /**
  * @brief 计算多项式系数
@@ -1149,7 +977,7 @@ LMMP_API mp_size_t lmmp_multinomial_size_(const uintp r, uint m, ulong* n);
  * @note 多项式系数为 ( r1+r2+...+rm )! / ( r1! * r2! * ... * rm!)
  * @return 返回 dst 的实际 limb 长度
  */
-LMMP_API mp_size_t lmmp_multinomial_(mp_ptr dst, mp_size_t rn, uint n, const uintp r, uint m);
+LMMP_API mp_size_t lmmp_multinomial_(mp_ptr dst, mp_size_t rn, mp_hlimb_t n, const mp_hlimb_t* r, mp_hlimb_t m);
 
 /**
  * @brief 计算等差数列乘积 x(x+m)...(x+n*m)的 limb 缓冲区长度
@@ -1159,7 +987,7 @@ LMMP_API mp_size_t lmmp_multinomial_(mp_ptr dst, mp_size_t rn, uint n, const uin
  * @warning x>0, m>1, n>0, x+n*m<=0xffffffff
  * @return 等差数列乘积的 limb 缓冲区长度（比实际长度多 1-2 个 limb）
  */
-LMMP_API mp_size_t lmmp_arith_seqprod_size_(uint x, uint n, uint m);
+LMMP_API mp_size_t lmmp_arith_seqprod_size_(mp_hlimb_t x, mp_hlimb_t n, mp_hlimb_t m);
 
 /**
  * @brief 计算等差数列乘积 x(x+m)...(x+n*m)
@@ -1171,7 +999,7 @@ LMMP_API mp_size_t lmmp_arith_seqprod_size_(uint x, uint n, uint m);
  * @warning x>0, m>1, n>0, dst!=NULL, rn>0, x+n*m<=0xffffffff
  * @return 结果的实际的 limb 缓冲区长度
  */
-LMMP_API mp_size_t lmmp_arith_seqprod_(mp_ptr dst, mp_size_t rn, uint x, uint n, uint m);
+LMMP_API mp_size_t lmmp_arith_seqprod_(mp_ptr dst, mp_size_t rn, mp_hlimb_t x, mp_hlimb_t n, mp_hlimb_t m);
 
 /**
  * @brief 除去 [np,nn] 中的 [dp,dn] 的因子
@@ -1191,7 +1019,7 @@ LMMP_API mp_size_t lmmp_remove_(mp_ptr np, mp_size_t* nn, mp_srcptr dp, mp_size_
  * @param a 被开方数
  * @return floor(sqrt(a))
  */
-LMMP_API ulong lmmp_sqrt_ulong_(ulong a);
+LMMP_API mp_limb_t lmmp_sqrt_ulong_(mp_limb_t a);
 
 /**
  * @brief 计算算术平方根 floor(sqrt(x))
@@ -1306,7 +1134,7 @@ LMMP_API void lmmp_sqrt_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na,
  * @warning n>0
  * @note 使用Chebyshev估计，当n较大时，此算法更占优势
  */
-LMMP_API ulong lmmp_cbrt_chebyshev_(ulong n);
+LMMP_API mp_limb_t lmmp_cbrt_chebyshev_(mp_limb_t n);
 
 /**
  * @brief 计算算数立方根 floor(cbrt(n))
@@ -1314,7 +1142,7 @@ LMMP_API ulong lmmp_cbrt_chebyshev_(ulong n);
  * @return floor(cbrt(n))
  * @note 会依据n的大小，选择合适的算法
  */
-LMMP_API ulong lmmp_cbrt_ulong_(ulong n);
+LMMP_API mp_limb_t lmmp_cbrt_ulong_(mp_limb_t n);
 
 /**
  * @brief 计算算数立方根 floor(cbrt(a0+a1*B+a2*B^2))
@@ -1421,7 +1249,7 @@ LMMP_API void lmmp_cbrt_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na,
  * @return floor(n^(1/root))
  * @note root=0时，返回0
  */
-LMMP_API ulong lmmp_nthroot_ulong_(ulong n, ulong root);
+LMMP_API mp_limb_t lmmp_nthroot_ulong_(mp_limb_t n, mp_limb_t root);
 
 /**
  * @brief 计算 lmmp_nthroot_ 所需的 tp 缓冲区长度（任意长度输入入口）
@@ -1430,7 +1258,7 @@ LMMP_API ulong lmmp_nthroot_ulong_(ulong n, ulong root);
  * @return tp 至少需要的 limb 数
  * @warning na>0, root>=4, root<=2^56
  */
-LMMP_API mp_size_t lmmp_nthroot_size_(mp_size_t na, ulong root);
+LMMP_API mp_size_t lmmp_nthroot_size_(mp_size_t na, mp_limb_t root);
 
 /**
  * @brief 计算算术根 [dsts,nr] = floor([numa,na]^(1/root))（任意 na/任意顶 limb）
@@ -1449,7 +1277,7 @@ LMMP_API mp_size_t lmmp_nthroot_size_(mp_size_t na, ulong root);
  *       sqrt∘sqrt 专用路线（嵌套 floor 恒等式，余数由两级 sqrtrem
  *       代数展开）。ns<=1 域分派至 lmmp_nthroot_ulong_。
  */
-LMMP_API void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong root, mp_ptr tp);
+LMMP_API void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_limb_t root, mp_ptr tp);
 
 /**
  * @brief 计算 [p,n] % 2^48-1

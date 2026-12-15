@@ -24,7 +24,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 
-static double bench_factorial(uint n, const bench_options *o) {
+static double bench_factorial(mp_hlimb_t n, const bench_options *o) {
     mp_bitcnt_t bits = 0;
     mp_size_t need = lmmp_factorial_size_(n, &bits);
     mp_ptr d = alloc_limbs(need + 2);
@@ -35,9 +35,9 @@ static double bench_factorial(uint n, const bench_options *o) {
 }
 
 static void run_factorial(void) {
-    const uint SZ[] = {100, 1000, 10000};
+    const mp_hlimb_t SZ[] = {100, 1000, 10000};
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
-        uint n = SZ[i];
+        mp_hlimb_t n = SZ[i];
         char buf[64];
         snprintf(buf, sizeof(buf), "factorial(%u)", n);
         report(buf, bench_factorial(n, &bench_default), 0);

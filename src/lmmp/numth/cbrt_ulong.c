@@ -44,27 +44,27 @@ static const float coeff[16][3] = {{0.445434042, 0.864136635, -0.335205926},  /*
                                    {0.546715310, 0.573654340, -0.120376066},  /* [0.93750, 0.96875]  */
                                    {0.552627494, 0.561446514, -0.114074068}}; /* [0.96875, 1.00000]  */
 
-ulong lmmp_cbrt_chebyshev_(ulong n) {
+mp_limb_t lmmp_cbrt_chebyshev_(mp_limb_t n) {
     lmmp_param_assert(n > 0);
     typedef union {
-        ulong uword_val;
+        mp_limb_t uword_val;
         double double_val;
     } uni;
 
     int rem, mul;
     double factor, root, dec, dec2;
-    ulong ret, expo, table_index;
+    mp_limb_t ret, expo, table_index;
     uni alias;
 
     /* upper_limit is the max cube root possible for one word */
 
-    const ulong upper_limit = 2642245;              /* 2642245 < (2^64)^(1/3) */
-    const ulong expo_mask = 0x7FF0000000000000;     /* exponent bits in double */
-    const ulong mantissa_mask = 0x000FFFFFFFFFFFFF; /* mantissa bits in float */
-    const ulong table_mask = 0x000F000000000000;    /* first 4 bits of mantissa */
-    const uint mantissa_bits = 52;
-    const ulong bias_hex = 0x3FE0000000000000;
-    const uint bias = 1022;
+    const mp_limb_t upper_limit = 2642245;              /* 2642245 < (2^64)^(1/3) */
+    const mp_limb_t expo_mask = 0x7FF0000000000000;     /* exponent bits in double */
+    const mp_limb_t mantissa_mask = 0x000FFFFFFFFFFFFF; /* mantissa bits in float */
+    const mp_limb_t table_mask = 0x000F000000000000;    /* first 4 bits of mantissa */
+    const mp_hlimb_t mantissa_bits = 52;
+    const mp_limb_t bias_hex = 0x3FE0000000000000;
+    const mp_hlimb_t bias = 1022;
     alias.double_val = (double)n;
 
     expo = alias.uword_val & expo_mask; /* extracting exponent */
@@ -93,7 +93,7 @@ ulong lmmp_cbrt_chebyshev_(ulong n) {
     root = (coeff[table_index][0] + coeff[table_index][1] * dec);
     root += (coeff[table_index][2] * dec2);
 
-    mul = (ulong)1 << expo; /* mul = 2^expo */
+    mul = (mp_limb_t)1 << expo; /* mul = 2^expo */
     root *= mul;            /* dec^(1/3) * 2^(expo/3) */
     root *= factor;         /* root*= (expo%3)^(1/3) */
     ret = root;
@@ -117,15 +117,15 @@ ulong lmmp_cbrt_chebyshev_(ulong n) {
 
 static inline double lmmp_cbrt_estimate(double a) {
     typedef union {
-        slong uword_val;
+        mp_slimb_t uword_val;
         double double_val;
     } uni;
 
     uni alias;
-    ulong n;
+    mp_limb_t n;
 
-    const ulong mul_factor = (ulong)6148914691236517205;
-    slong s = (slong)4607182418800017408; /* ((1 << 10) - 1) << 52 */
+    const mp_limb_t mul_factor = (mp_limb_t)6148914691236517205;
+    mp_slimb_t s = (mp_slimb_t)4607182418800017408; /* ((1 << 10) - 1) << 52 */
 
     alias.double_val = a;
     n = alias.uword_val;
@@ -136,9 +136,9 @@ static inline double lmmp_cbrt_estimate(double a) {
     return alias.double_val;
 }
 
-ulong lmmp_cbrt_ulong_(ulong n) {
+mp_limb_t lmmp_cbrt_ulong_(mp_limb_t n) {
     double val, x, xcub, num, den;
-    ulong ret, upper_limit;
+    mp_limb_t ret, upper_limit;
 
     if (n < 125)
         return (n >= 1) + (n >= 8) + (n >= 27) + (n >= 64);

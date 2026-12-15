@@ -30,7 +30,7 @@
 #include "lmmp/numth.h"
 
 
-mp_size_t lmmp_arith_seqprod_size_(uint x, uint n, uint m) {
+mp_size_t lmmp_arith_seqprod_size_(mp_hlimb_t x, mp_hlimb_t n, mp_hlimb_t m) {
     lmmp_param_assert(x > 0);
     lmmp_param_assert(n > 0);
     lmmp_param_assert(m > 1);
@@ -50,22 +50,22 @@ mp_size_t lmmp_arith_seqprod_size_(uint x, uint n, uint m) {
     return LMMP_MIN(rn1, rn2);
 }
 
-static inline mp_size_t _odd_pow_(mp_ptr restrict dst, mp_size_t rn, uint base, ulong exp) {
+static inline mp_size_t _odd_pow_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t base, mp_limb_t exp) {
     if (base <= 0xf)
-        return lmmp_u4_pow_1_(dst, rn, base, exp);
-    else if (base <= MP_UCHAR_MAX)
-        return lmmp_u8_pow_1_(dst, rn, base, exp);
-    else if (base <= MP_USHORT_MAX)
-        return lmmp_u16_pow_1_(dst, rn, base, exp);
+        return lmmp_u4_pow_1_(dst, rn, (mp_byte_t)base, exp);
+    else if (base <= MP_BYTE_MAX)
+        return lmmp_u8_pow_1_(dst, rn, (mp_byte_t)base, exp);
+    else if (base <= MP_QLIMB_MAX)
+        return lmmp_u16_pow_1_(dst, rn, (mp_qlimb_t)base, exp);
     else
         return lmmp_u32_pow_1_(dst, rn, base, exp);
 }
 
-static inline mp_size_t _odd_nPr_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r) {
+static inline mp_size_t _odd_nPr_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t n, mp_limb_t r) {
     if (n <= NPR_SHORT_LIMIT) {
-        return lmmp_odd_nPr_ushort_(dst, rn, n, r);
+        return lmmp_odd_nPr_ushort_(dst, rn, (mp_qlimb_t)n, (mp_qlimb_t)r);
     } else {
-        return lmmp_odd_nPr_uint_(dst, rn, n, r);
+        return lmmp_odd_nPr_uint_(dst, rn, (mp_hlimb_t)n, (mp_hlimb_t)r);
     }
 }
 
@@ -75,9 +75,9 @@ x(x+m)...(x+n*m) = p*m * (p+1)*m * ... * (p+n)*m
                  = m^(n+1) * p(p+1)...(p+n)
 分别计算幂和组合数，然后相乘
 */
-static inline mp_size_t pow_nPr_(mp_ptr restrict dst, mp_size_t rn, uint x, uint n, uint m) {
+static inline mp_size_t pow_nPr_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t x, mp_hlimb_t n, mp_hlimb_t m) {
     TEMP_DECL;
-    uint p = x / m;
+    mp_hlimb_t p = x / m;
 
     mp_bitcnt_t bits;
     mp_size_t tn = lmmp_nPr_size_(p + n, n + 1, &bits);
@@ -114,7 +114,7 @@ static inline mp_size_t pow_nPr_(mp_ptr restrict dst, mp_size_t rn, uint x, uint
     return rn;
 }
 
-mp_size_t lmmp_arith_seqprod_(mp_ptr restrict dst, mp_size_t rn, uint x, uint n, uint m) {
+mp_size_t lmmp_arith_seqprod_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t x, mp_hlimb_t n, mp_hlimb_t m) {
     lmmp_param_assert(dst != NULL);
     lmmp_param_assert(rn >= 1);
     lmmp_param_assert(x >= 1);
@@ -134,16 +134,16 @@ mp_size_t lmmp_arith_seqprod_(mp_ptr restrict dst, mp_size_t rn, uint x, uint n,
     bits *= n + 1;
 
     TEMP_DECL;
-    ulongp restrict limbs = TALLOC_TYPE((n + 1) / 2 + 1, ulong);
+    mp_limb_t* restrict limbs = TALLOC_TYPE((n + 1) / 2 + 1, mp_limb_t);
     mp_size_t limbn = 0;
-    ulong t = 1, s, v;
+    mp_limb_t t = 1, s, v;
     mp_bitcnt_t cnt;
-    for (uint i = 0; i <= n; i++) {
+    for (mp_hlimb_t i = 0; i <= n; i++) {
         s = x + i * m;
         ctz_shr_u64(v, s, cnt);
         t *= v;
         bits += cnt;
-        if (t > MP_UINT_MAX) {
+        if (t > MP_HLIMB_MAX) {
             limbs[limbn++] = t;
             t = 1;
         }

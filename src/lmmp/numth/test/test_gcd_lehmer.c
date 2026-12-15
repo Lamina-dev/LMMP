@@ -78,12 +78,12 @@ TEST_CASE("numth/gcd", gcd_lehmer_identities) {
     // 斐波那契恒等式：gcd(fib(m), fib(n)) == fib(gcd(m,n))（大尺寸精确锚点）。
     // 长度一律取 fibonacci_ 返回的实际长度（size_ 含 2-4 limb 冗余，缓冲
     // 上方是未初始化内存，不得作为输入长度）；dst 容量取 min(rm,rn)。
-    const ulong m_values[] = {240ul, 601ul, 1500ul};
+    const mp_limb_t m_values[] = {240ul, 601ul, 1500ul};
     for (size_t m_index = 0; m_index < ARRAY_SIZE(m_values); ++m_index) {
-        ulong m = m_values[m_index];
-        const ulong n_values2[] = {90ul, 240ul, 977ul};
+        mp_limb_t m = m_values[m_index];
+        const mp_limb_t n_values2[] = {90ul, 240ul, 977ul};
         for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values2); ++n_index) {
-            ulong n = n_values2[n_index];
+            mp_limb_t n = n_values2[n_index];
             if (m == n) continue;
             mp_size_t rm = lmmp_fibonacci_size_(m), rn_ = lmmp_fibonacci_size_(n);
             mp_size_t rg = lmmp_fibonacci_size_(gcd_u64(m, n));

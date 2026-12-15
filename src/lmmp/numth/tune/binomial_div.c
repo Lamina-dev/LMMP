@@ -43,12 +43,12 @@ enum {
     MAX_R_CAP = 65536
 };
 
-static const uint n_grid[MAX_COLUMNS] = {65536,  98304,  131072,  196608,  262144,  393216,
+static const mp_hlimb_t n_grid[MAX_COLUMNS] = {65536,  98304,  131072,  196608,  262144,  393216,
                                          524288, 786432, 1048576, 1572864, 2097152, 4194304};
 static const double sym_k_offsets[] = {-12.0, -6.0, -4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 12.0};
 
 typedef struct {
-    uint r;
+    mp_hlimb_t r;
     mp_size_t npr_n;
     mp_size_t fac_n;
     double keff;
@@ -56,9 +56,9 @@ typedef struct {
 } binom_point;
 
 typedef struct {
-    uint n;
-    uint r_low;
-    uint r_high;
+    mp_hlimb_t n;
+    mp_hlimb_t r_low;
+    mp_hlimb_t r_high;
     binom_point pts[MAX_COL_POINTS];
     unsigned count;
     unsigned stable;
@@ -78,9 +78,9 @@ static double point_keff(mp_size_t npr_n, mp_size_t fac_n) {
     return 128.0 * (double)fac_n / (double)npr_n;
 }
 
-static uint r_for_keff(uint n, uint low, uint high, double target_k) {
+static mp_hlimb_t r_for_keff(mp_hlimb_t n, mp_hlimb_t low, mp_hlimb_t high, double target_k) {
     while (low < high) {
-        const uint mid = low + (high - low) / 2;
+        const mp_hlimb_t mid = low + (high - low) / 2;
         mp_size_t npr_n, fac_n;
         binomial_div_lengths(n, mid, &npr_n, &fac_n);
         if (128.0 * (double)fac_n < target_k * (double)npr_n)
@@ -103,7 +103,7 @@ static bool has_close_keff(const binom_col* col, double target_k, double tol) {
 
 static bool measure_at(tune_state* st,
                        binom_col* col,
-                       uint r,
+                       mp_hlimb_t r,
                        const lmmp_tune_options* options,
                        lmmp_tune_progress* progress,
                        unsigned* out_idx) {
@@ -193,14 +193,14 @@ static bool bracket_column(tune_state* st,
                            const lmmp_tune_options* options,
                            lmmp_tune_progress* progress) {
     unsigned idx;
-    uint cur_r = r_for_keff(col->n, col->r_low, col->r_high, seed_k);
+    mp_hlimb_t cur_r = r_for_keff(col->n, col->r_low, col->r_high, seed_k);
     if (!measure_at(st, col, cur_r, options, progress, &idx)) return false;
     if (idx == MAX_COL_POINTS || !col->pts[idx].times.stable) {
-        uint lo = cur_r, hi = cur_r;
-        const uint lower = r_for_keff(col->n, col->r_low, col->r_high, seed_k - 1.5);
-        const uint upper = r_for_keff(col->n, col->r_low, col->r_high, seed_k + 1.5);
-        const uint down = LMMP_MAX(1u, cur_r - lower);
-        const uint up = LMMP_MAX(1u, upper - cur_r);
+        mp_hlimb_t lo = cur_r, hi = cur_r;
+        const mp_hlimb_t lower = r_for_keff(col->n, col->r_low, col->r_high, seed_k - 1.5);
+        const mp_hlimb_t upper = r_for_keff(col->n, col->r_low, col->r_high, seed_k + 1.5);
+        const mp_hlimb_t down = LMMP_MAX(1u, cur_r - lower);
+        const mp_hlimb_t up = LMMP_MAX(1u, upper - cur_r);
         for (unsigned attempt = 0; attempt < MAX_SEED_RETRIES && (lo > col->r_low || hi < col->r_high); ++attempt) {
             if (hi < col->r_high && (lo == col->r_low || attempt % 2 == 0)) {
                 hi += LMMP_MIN(up, col->r_high - hi);
@@ -220,7 +220,7 @@ static bool bracket_column(tune_state* st,
         cur_k += go_up ? 10.0 : -10.0;
         if (cur_k < 4.0) cur_k = 4.0;
         if (cur_k > 126.0) cur_k = 126.0;
-        const uint next_r = r_for_keff(col->n, col->r_low, col->r_high, cur_k);
+        const mp_hlimb_t next_r = r_for_keff(col->n, col->r_low, col->r_high, cur_k);
         if (next_r == cur_r) break;
         cur_r = next_r;
         if (!measure_at(st, col, cur_r, options, progress, &idx)) return false;
@@ -242,7 +242,7 @@ static bool measure_column(tune_state* st,
         const binom_point* plo = &col->pts[lo_i];
         const binom_point* phi = &col->pts[hi_i];
         if (phi->r <= plo->r + 1 || phi->keff - plo->keff <= 1.0) break;
-        uint mid_r = r_for_keff(col->n, plo->r, phi->r, cross_k);
+        mp_hlimb_t mid_r = r_for_keff(col->n, plo->r, phi->r, cross_k);
         if (mid_r <= plo->r || mid_r >= phi->r) mid_r = plo->r + (phi->r - plo->r) / 2;
         if (!measure_at(st, col, mid_r, options, progress, NULL)) return false;
     }
@@ -252,7 +252,7 @@ static bool measure_column(tune_state* st,
         for (unsigned j = 0; j < ARRAY_SIZE(sym_k_offsets); ++j) {
             const double target_k = center_half + sym_k_offsets[j];
             if (target_k < 4.0 || target_k > 126.0 || has_close_keff(col, target_k, 0.42)) continue;
-            const uint r = r_for_keff(col->n, col->r_low, col->r_high, target_k);
+            const mp_hlimb_t r = r_for_keff(col->n, col->r_low, col->r_high, target_k);
             if (!measure_at(st, col, r, options, progress, NULL)) return false;
         }
         has_cross = pava_crossing_k(col, &lo_i, &hi_i, &cross_k);
@@ -352,9 +352,9 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     binom_col cols[MAX_COLUMNS] = {0};
     double prev_k = 0.0;
     for (unsigned i = 0; i < MAX_COLUMNS; ++i) {
-        const uint n = n_grid[i];
-        const uint high = n / 2 < MAX_R_CAP ? n / 2 : MAX_R_CAP;
-        const uint low = binomial_r_for_rn(n, 4, high, st->current.rn_threshold);
+        const mp_hlimb_t n = n_grid[i];
+        const mp_hlimb_t high = n / 2 < MAX_R_CAP ? n / 2 : MAX_R_CAP;
+        const mp_hlimb_t low = binomial_r_for_rn(n, 4, high, st->current.rn_threshold);
         cols[i].n = n;
         cols[i].r_low = low;
         cols[i].r_high = high;

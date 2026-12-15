@@ -32,16 +32,16 @@
 
 
 /* dinv = ceil(2^64/n)。t < 2^64，商至多高估 1，只有回绕时 r >= n。 */
-static inline ulong urem32_preinv(ulong t, ulong n, ulong dinv) {
-    ulong q = _umul64to64hi_(t, dinv);
-    ulong r = t - q * n;
+static inline mp_limb_t urem32_preinv(mp_limb_t t, mp_limb_t n, mp_limb_t dinv) {
+    mp_limb_t q = _umul64to64hi_(t, dinv);
+    mp_limb_t r = t - q * n;
     if (r >= n) r += n;
     return r;
 }
 
-static void powmod2b_u32(uint b, uint d, int ebits, uint n, ulong dinv, uint* py2, uint* pyb) {
+static void powmod2b_u32(mp_hlimb_t b, mp_hlimb_t d, int ebits, mp_hlimb_t n, mp_limb_t dinv, mp_hlimb_t* py2, mp_hlimb_t* pyb) {
     /* mr32 的最大值为 17，b^7 可以用 32 bit 精确表示。 */
-    uint w[8];
+    mp_hlimb_t w[8];
     w[0] = 1;
     w[1] = b;
     w[2] = b * b;
@@ -52,16 +52,16 @@ static void powmod2b_u32(uint b, uint d, int ebits, uint n, ulong dinv, uint* py
     w[7] = w[6] * b;
     /* 首窗至多 6 位，2^top 可直接表示。后续各窗并行推进两条幂链。 */
     int bit = ebits > 6 ? ebits - 6 : 0;
-    uint top = d >> bit;
-    ulong x2 = urem32_preinv((ulong)1 << top, n, dinv);
-    ulong xb = w[top >> 3];
+    mp_hlimb_t top = d >> bit;
+    mp_limb_t x2 = urem32_preinv((mp_limb_t)1 << top, n, dinv);
+    mp_limb_t xb = w[top >> 3];
     xb = urem32_preinv(xb * xb, n, dinv);
     xb = urem32_preinv(xb * xb, n, dinv);
     xb = urem32_preinv(xb * xb, n, dinv);
     xb = urem32_preinv(xb * w[top & 7], n, dinv);
     while (bit >= 3) {
         bit -= 3;
-        uint k = (d >> bit) & 7;
+        mp_hlimb_t k = (d >> bit) & 7;
         for (int j = 0; j < 3; ++j) {
             x2 = urem32_preinv(x2 * x2, n, dinv);
             xb = urem32_preinv(xb * xb, n, dinv);
@@ -72,22 +72,22 @@ static void powmod2b_u32(uint b, uint d, int ebits, uint n, ulong dinv, uint* py
     while (bit-- > 0) {
         x2 = urem32_preinv(x2 * x2, n, dinv);
         xb = urem32_preinv(xb * xb, n, dinv);
-        uint k = (d >> bit) & 1;
+        mp_hlimb_t k = (d >> bit) & 1;
         x2 <<= k;
         if (x2 >= n) x2 -= n;
         if (k) xb = urem32_preinv(xb * b, n, dinv);
     }
-    *py2 = (uint)x2;
-    *pyb = (uint)xb;
+    *py2 = (mp_hlimb_t)x2;
+    *pyb = (mp_hlimb_t)xb;
 }
 
-static int sprp_check_u32(uint y, ulong t, uint n, ulong dinv) {
+static int sprp_check_u32(mp_hlimb_t y, mp_limb_t t, mp_hlimb_t n, mp_limb_t dinv) {
     if (y == 1 || y == n - 1)
         return 1;
     for (t--; t > 0; t--) {
-        ulong v = y;
+        mp_limb_t v = y;
         v = urem32_preinv(v * v, n, dinv);
-        y = (uint)v;
+        y = (mp_hlimb_t)v;
         if (y == n - 1) return 1;
         if (y == 1) return 0;
     }
@@ -106,25 +106,25 @@ alignas(64) static const unsigned char mr32[] = {
 
 LMMP_STATIC_ASSERT(sizeof(mr32) == 64, "mr32 must match >> 26");
 
-LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(uint n) {
+LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(mp_hlimb_t n) {
     lmmp_param_assert(n > 2);
     lmmp_param_assert(n % 2 == 1);
 
-    uint base = mr32[(n * 0x7DF1E311u) >> 26];
-    ulong dinv = MP_ULONG_MAX / n + 1;
-    ulong d;
-    ulong t;
+    mp_hlimb_t base = mr32[(n * 0x7DF1E311u) >> 26];
+    mp_limb_t dinv = LIMB_MAX / n + 1;
+    mp_limb_t d;
+    mp_limb_t t;
     ctz_shr_u64(d, n - 1, t);
     int ebits = lmmp_limb_bits_(d);
 
-    uint y2, yb;
-    powmod2b_u32(base, (uint)d, ebits, n, dinv, &y2, &yb);
+    mp_hlimb_t y2, yb;
+    powmod2b_u32(base, (mp_hlimb_t)d, ebits, n, dinv, &y2, &yb);
     if (!sprp_check_u32(y2, t, n, dinv))
         return false;
     return sprp_check_u32(yb, t, n, dinv);
 }
 
-bool lmmp_is_prime_uint_(uint n) {
+bool lmmp_is_prime_uint_(mp_hlimb_t n) {
     if (n == 2)
         return true;
     if (n % 2 == 0 || n <= 1)

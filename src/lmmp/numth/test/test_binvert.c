@@ -46,7 +46,7 @@ TEST_CASE("numth/binvert", binvert_uint_ulong) {
     for (int i = 0; i < 500; ++i) {
         u32 a = (u32)(xorshift64(&seed) | 1);
         u32 inv = lmmp_binvert_uint_(a);
-        TEST_CHECK_MSG((uint)(a * inv) == 1u, "binvert_uint inverse");
+        TEST_CHECK_MSG((mp_hlimb_t)(a * inv) == 1u, "binvert_uint inverse");
 
         u64 b = xorshift64(&seed) | 1;
         u64 inv64 = lmmp_binvert_ulong_(b);

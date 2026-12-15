@@ -37,11 +37,11 @@ static inline void swap_huff_node(huff_node* a, huff_node* b) {
 /**
  * @brief 在闭区间 [low, high] 上进行插入排序
  */
-static void insertion_sort(huff_node arr[], sint low, sint high) {
-    for (sint i = low + 1; i <= high; ++i) {
+static void insertion_sort(huff_node arr[], mp_shlimb_t low, mp_shlimb_t high) {
+    for (mp_shlimb_t i = low + 1; i <= high; ++i) {
         mp_srcptr np = arr[i].np;
         mp_size_t nn = arr[i].nn;
-        sint j = i - 1;
+        mp_shlimb_t j = i - 1;
         while (j >= low && arr[j].nn > nn) {
             arr[j + 1].np = arr[j].np;
             arr[j + 1].nn = arr[j].nn;
@@ -55,7 +55,7 @@ static void insertion_sort(huff_node arr[], sint low, sint high) {
 /**
  * @brief 返回 arr[a]、arr[b]、arr[c] 三个索引中对应值的中位数的索引
  */
-static inline sint median_of_three(const huff_node arr[], sint a, sint b, sint c) {
+static inline mp_shlimb_t median_of_three(const huff_node arr[], mp_shlimb_t a, mp_shlimb_t b, mp_shlimb_t c) {
     mp_size_t va = arr[a].nn, vb = arr[b].nn, vc = arr[c].nn;
     if (va < vb) {
         if (vb < vc)
@@ -77,22 +77,22 @@ static inline sint median_of_three(const huff_node arr[], sint a, sint b, sint c
 /**
  * @brief 递归的三路快速排序，对闭区间 [low, high] 排序
  */
-static void quicksort_rec(huff_node arr[], sint low, sint high) {
+static void quicksort_rec(huff_node arr[], mp_shlimb_t low, mp_shlimb_t high) {
     if (high - low + 1 <= INSERTION_SORT_THRESHOLD) {
         insertion_sort(arr, low, high);
         return;
     }
 
-    sint mid = low + (high - low) / 2;
-    sint pivot_index = median_of_three(arr, low, mid, high);
+    mp_shlimb_t mid = low + (high - low) / 2;
+    mp_shlimb_t pivot_index = median_of_three(arr, low, mid, high);
     if (pivot_index != low) {
         swap_huff_node(&arr[low], &arr[pivot_index]);
     }
     mp_size_t pivot = arr[low].nn;
 
-    sint lt = low;  // 小于区域的右边界（开）
-    sint gt = high; // 大于区域的左边界（开）
-    sint i = low + 1;
+    mp_shlimb_t lt = low;  // 小于区域的右边界（开）
+    mp_shlimb_t gt = high; // 大于区域的左边界（开）
+    mp_shlimb_t i = low + 1;
 
     while (i <= gt) {
         if (arr[i].nn < pivot) {
@@ -111,10 +111,10 @@ static void quicksort_rec(huff_node arr[], sint low, sint high) {
     quicksort_rec(arr, gt + 1, high);
 }
 
-sint lmmp_huff_tree_build_(huff_tree* restrict ht) {
+mp_shlimb_t lmmp_huff_tree_build_(huff_tree* restrict ht) {
     lmmp_param_assert(ht != NULL);
     lmmp_param_assert(ht->root != NULL && ht->size > 0);
-    sint n = ht->size;
+    mp_shlimb_t n = ht->size;
     huff_node* arr = ht->root;
 
     if (n == 1) {
@@ -123,10 +123,10 @@ sint lmmp_huff_tree_build_(huff_tree* restrict ht) {
 
     quicksort_rec(arr, 0, n - 1);
 
-    sint i = 0, j = n, k = n;
+    mp_shlimb_t i = 0, j = n, k = n;
 
     while (k < (2 * n - 1)) {
-        sint idx1, idx2;
+        mp_shlimb_t idx1, idx2;
 
         if (i < n && (j >= k || arr[i].nn <= arr[j].nn)) {
             idx1 = i++;
@@ -150,12 +150,12 @@ sint lmmp_huff_tree_build_(huff_tree* restrict ht) {
     return 2 * n - 2;
 }
 
-mp_size_t lmmp_huff_tree_mul_(huff_tree* restrict ht, sint ridx, mp_ptr restrict dst, mp_ptr restrict tp) {
+mp_size_t lmmp_huff_tree_mul_(huff_tree* restrict ht, mp_shlimb_t ridx, mp_ptr restrict dst, mp_ptr restrict tp) {
     if (ht->root[ridx].left == -1) {
         lmmp_copy(dst, ht->root[ridx].np, ht->root[ridx].nn);
         return ht->root[ridx].nn;
     } else {
-        sint idx = ht->root[ridx].left;
+        mp_shlimb_t idx = ht->root[ridx].left;
         mp_size_t halfn = ht->root[idx].nn; // 左子树的limb缓冲区长度
         mp_size_t n1 = lmmp_huff_tree_mul_(ht, ht->root[ridx].left, tp, dst);
         mp_size_t n2 = lmmp_huff_tree_mul_(ht, ht->root[ridx].right, tp + halfn, dst + halfn);
@@ -169,7 +169,7 @@ mp_size_t lmmp_huff_tree_mul_(huff_tree* restrict ht, sint ridx, mp_ptr restrict
     }
 }
 
-mp_size_t lmmp_elem_mul_ulong_(mp_ptr restrict dst, const ulongp restrict limbs, mp_size_t n, mp_ptr restrict tp) {
+mp_size_t lmmp_elem_mul_ulong_(mp_ptr restrict dst, const mp_limb_t* restrict limbs, mp_size_t n, mp_ptr restrict tp) {
     if (n < ELEM_MUL_BASECASE_THRESHOLD) {
         lmmp_param_assert(n > 0);
         dst[0] = limbs[0];

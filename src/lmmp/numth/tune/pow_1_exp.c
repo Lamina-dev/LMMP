@@ -55,12 +55,12 @@ enum {
 
 static const mp_limb_t bases[BASE_COUNT] = {
     2, 3, 8, 15, 17, 255, 257, 65537, 0xFFFFFFFFul, 0x100000001ull, 0xFEDCBA9876543211ull, (3ull << 40)};
-static const ulong exp_tail[EXP_TAIL_COUNT] = {48, 64, 96, 128};
+static const mp_limb_t exp_tail[EXP_TAIL_COUNT] = {48, 64, 96, 128};
 
 typedef struct {
     mp_ptr dst;
     mp_limb_t base;
-    ulong exp;
+    mp_limb_t exp;
     mp_size_t cap;
     mp_size_t threshold;
 } path_context;
@@ -135,7 +135,7 @@ static void cleanup_tuning(void* opaque) {
 
 static int measure_point_at(tune_state* state,
                             mp_limb_t base,
-                            ulong exp,
+                            mp_limb_t exp,
                             const lmmp_tune_options* options,
                             double* low_us,
                             double* high_us,
@@ -174,10 +174,10 @@ static int measure_point_at(tune_state* state,
     return EXIT_SUCCESS;
 }
 
-static void score_point(tune_state* state, mp_limb_t base, ulong exp, double low_us, double high_us) {
+static void score_point(tune_state* state, mp_limb_t base, mp_limb_t exp, double low_us, double high_us) {
     const int non_pow2 = !is_pow2_base(base);
     for (int candidate = CAND_MIN; candidate <= CAND_MAX; ++candidate) {
-        const double chosen = exp <= (ulong)candidate ? low_us : high_us;
+        const double chosen = exp <= (mp_limb_t)candidate ? low_us : high_us;
         state->scores_all[candidate] += chosen;
         ++state->counts_all[candidate];
         if (non_pow2) {
@@ -239,8 +239,8 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
                 fprintf(stderr, "time budget exceeded (%d ms); grid/samples must be reduced\n", TIME_BUDGET_MS);
                 return EXIT_FAILURE;
             }
-            const ulong exp =
-                ei < (EXP_FINE_MAX - 3 + 1) ? (ulong)(3 + ei) : exp_tail[ei - (EXP_FINE_MAX - 3 + 1)];
+            const mp_limb_t exp =
+                ei < (EXP_FINE_MAX - 3 + 1) ? (mp_limb_t)(3 + ei) : exp_tail[ei - (EXP_FINE_MAX - 3 + 1)];
             double low_us, high_us;
             bool stable;
             if (measure_point_at(state, base, exp, options, &low_us, &high_us, &stable) != EXIT_SUCCESS)

@@ -26,7 +26,7 @@
 
 /* from https://arxiv.org/abs/2204.04342 */
 
-static const uchar binv_tab[128] = {
+static const mp_byte_t binv_tab[128] = {
     1,   171, 205, 183, 57,  163, 197, 239, 241, 27,  61,  167, 41,  19,  53,  223, 225, 139, 173, 151, 25,  131,
     165, 207, 209, 251, 29,  135, 9,   243, 21,  191, 193, 107, 141, 119, 249, 99,  133, 175, 177, 219, 253, 103,
     233, 211, 245, 159, 161, 75,  109, 87,  217, 67,  101, 143, 145, 187, 221, 71,  201, 179, 213, 127, 129, 43,
@@ -34,9 +34,9 @@ static const uchar binv_tab[128] = {
     81,  123, 157, 7,   137, 115, 149, 63,  65,  235, 13,  247, 121, 227, 5,   47,  49,  91,  125, 231, 105, 83,
     117, 31,  33,  203, 237, 215, 89,  195, 229, 15,  17,  59,  93,  199, 73,  51,  85,  255};
 
-uint lmmp_binvert_uint_(uint a) {
+mp_hlimb_t lmmp_binvert_uint_(mp_hlimb_t a) {
     lmmp_param_assert(a % 2 == 1);
-    uint r, y;
+    mp_hlimb_t r, y;
 
     r = binv_tab[(a / 2) & 0x7F]; /* 8 bits */
     y = 1 - a * r;
@@ -46,9 +46,9 @@ uint lmmp_binvert_uint_(uint a) {
     return r;
 }
 
-ulong lmmp_binvert_ulong_(ulong a) {
+mp_limb_t lmmp_binvert_ulong_(mp_limb_t a) {
     lmmp_param_assert(a % 2 == 1);
-    ulong r, y;
+    mp_limb_t r, y;
 
     r = binv_tab[(a / 2) & 0x7F]; /* 8 bits */
     y = 1 - a * r;
@@ -193,10 +193,10 @@ void lmmp_binvert_unbalance_1_(mp_ptr restrict dst, mp_limb_t a, mp_size_t n) {
     lmmp_param_assert(dst != NULL);
     lmmp_param_assert(a % 2 == 1);
     lmmp_param_assert(n > 1);
-    ulong a_binvert = lmmp_binvert_ulong_(a);
+    mp_limb_t a_binvert = lmmp_binvert_ulong_(a);
     dst[0] = a_binvert;
     mp_size_t i = 0;
-    ulong k, p, lo, hi, carry;
+    mp_limb_t k, p, lo, hi, carry;
     _umul64to128_(a_binvert, a, &lo, &k);
     a_binvert = -a_binvert;
     for (; i < n - 2; i++) {
@@ -239,7 +239,7 @@ void lmmp_binvert_unbalance_2_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_
             // t = a*p；k = (k + t) >> 128，结果存回 k[2..3]
             u128 klow = _u128load(k + 2);
             u128 s = _u128load(t) + klow;
-            uint c = (uint)(s < klow);
+            mp_hlimb_t c = (mp_hlimb_t)(s < klow);
             _u128store(k + 2, _u128load(t + 2) + c);
         }
         u128 p = _umul128to128_(a_binvert[1], a_binvert[0], k[3], k[2]);
@@ -254,7 +254,7 @@ void lmmp_binvert_unbalance_2_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_
             // t = a*p；k = (k + t) >> 128，结果存回 k[2..3]
             u128 klow = _u128load(k + 2);
             u128 s = _u128load(t) + klow;
-            uint c = (uint)(s < klow);
+            mp_hlimb_t c = (mp_hlimb_t)(s < klow);
             _u128store(k + 2, _u128load(t + 2) + c);
         }
         u128 p = _umul128to128_(a_binvert[1], a_binvert[0], k[3], k[2]);

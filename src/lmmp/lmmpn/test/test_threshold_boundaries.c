@@ -201,11 +201,11 @@ TEST_CASE("threshold/pow", pow_1_exp_boundary) {
     const mp_limb_t base = 3;
     mp_ptr b = alloc_limbs(1);
     b[0] = base;
-    const ulong exps[] = {POW_1_EXP_THRESHOLD > 1 ? (ulong)POW_1_EXP_THRESHOLD - 1 : 1,
-                        (ulong)POW_1_EXP_THRESHOLD,
-                          (ulong)POW_1_EXP_THRESHOLD + 1, 1ul};
+    const mp_limb_t exps[] = {POW_1_EXP_THRESHOLD > 1 ? (mp_limb_t)POW_1_EXP_THRESHOLD - 1 : 1,
+                        (mp_limb_t)POW_1_EXP_THRESHOLD,
+                          (mp_limb_t)POW_1_EXP_THRESHOLD + 1, 1ul};
     for (size_t e_index = 0; e_index < ARRAY_SIZE(exps); ++e_index) {
-        ulong e = exps[e_index];
+        mp_limb_t e = exps[e_index];
         const mp_size_t rn = lmmp_pow_size_(b, 1, e);
         mp_ptr dst = alloc_limbs(rn + 2), dst1 = alloc_limbs(rn + 2);
         // 多 limb 入口（单 limb 底）与 pow_1_ 精确一致

@@ -35,7 +35,7 @@
 
 TEST_CASE("numth/fib", small_exhaustive) {
     // 写死常数锚点（值均 < 2^64）
-    struct known_result { ulong n; u64 v; } known[] = {
+    struct known_result { mp_limb_t n; u64 v; } known[] = {
         {10, 55ull}, {50, 12586269025ull},
         {93, 12200160415121876738ull},  // FIB_TABLE_LIMIT 档（最后单 limb 表项）
     };
@@ -49,8 +49,8 @@ TEST_CASE("numth/fib", small_exhaustive) {
     }
 
     // 链式递推：F[n+1] == F[n] + F[n-1]，两档 fibonacci2_ 输出衔接
-    const ulong NLIM = 500;
-    for (ulong n = 1; n <= NLIM; n += 7) {
+    const mp_limb_t NLIM = 500;
+    for (mp_limb_t n = 1; n <= NLIM; n += 7) {
         mp_size_t rn = lmmp_fibonacci_size_(n + 1) + 1;
         mp_ptr fa = alloc_limbs((size_t)rn), fb = alloc_limbs((size_t)rn);
         mp_ptr fc = alloc_limbs((size_t)rn), fd = alloc_limbs((size_t)rn);
@@ -72,10 +72,10 @@ TEST_CASE("numth/fib", small_exhaustive) {
    均以库内加/乘法验证，覆盖奇偶、2 的幂、fibonacci_ 合并路径中 2F[k] 溢出的位组合 */
 
 TEST_CASE("numth/fib", large_recurrence_and_cassini) {
-    const ulong n_values[] = {94ul, 95ul, 187ul, 371ul, 373ul, 925ul, 1000ul, 4181ul, 65536ul, 65537ul,
+    const mp_limb_t n_values[] = {94ul, 95ul, 187ul, 371ul, 373ul, 925ul, 1000ul, 4181ul, 65536ul, 65537ul,
                     100001ul, 131072ul, 150000ul};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
-        ulong n = n_values[n_index];
+        mp_limb_t n = n_values[n_index];
         mp_size_t rn = lmmp_fibonacci_size_(n + 1);
         mp_ptr a = alloc_limbs((size_t)rn);        // F[n-1]
         mp_ptr b = alloc_limbs((size_t)rn);        // F[n]

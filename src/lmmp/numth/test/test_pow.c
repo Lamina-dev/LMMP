@@ -50,8 +50,21 @@ static u64 modpow32(u64 base, u64 exp, u32 p) {
 // 顶部 limb 有效位数
 static int top_bits(u64 x) { return 64 - __builtin_clzll(x); }
 
+static mp_size_t call_u4_pow_1(mp_ptr dst, mp_size_t rn, mp_limb_t base, mp_limb_t exp) {
+    return lmmp_u4_pow_1_(dst, rn, (mp_byte_t)base, exp);
+}
+static mp_size_t call_u8_pow_1(mp_ptr dst, mp_size_t rn, mp_limb_t base, mp_limb_t exp) {
+    return lmmp_u8_pow_1_(dst, rn, (mp_byte_t)base, exp);
+}
+static mp_size_t call_u16_pow_1(mp_ptr dst, mp_size_t rn, mp_limb_t base, mp_limb_t exp) {
+    return lmmp_u16_pow_1_(dst, rn, (mp_qlimb_t)base, exp);
+}
+static mp_size_t call_u32_pow_1(mp_ptr dst, mp_size_t rn, mp_limb_t base, mp_limb_t exp) {
+    return lmmp_u32_pow_1_(dst, rn, (mp_hlimb_t)base, exp);
+}
+
 // 标量幂全检：五入口与顶层 pow_1_ 精确一致 + 归一化长度 + 模幂参考
-static bool check_pow1_agree(ulong base, ulong exp, mp_size_t (*fn)(mp_ptr, mp_size_t, ulong, ulong)) {
+static bool check_pow1_agree(mp_limb_t base, mp_limb_t exp, mp_size_t (*fn)(mp_ptr, mp_size_t, mp_limb_t, mp_limb_t)) {
     mp_size_t cap = lmmp_pow_1_size_(base, exp) + 2;
     mp_ptr d1 = alloc_limbs(cap), d2 = alloc_limbs(cap);
     mp_size_t r1 = fn(d1, cap, base, exp);
@@ -67,7 +80,7 @@ static bool check_pow1_agree(ulong base, ulong exp, mp_size_t (*fn)(mp_ptr, mp_s
 }
 
 // 指数律重建：pow(b,e) == pow(b,e-1)*b 与 pow(b,2k) == sqr(pow(b,k))（库乘）
-static void check_pow1_laws(ulong base, ulong exp) {
+static void check_pow1_laws(mp_limb_t base, mp_limb_t exp) {
     mp_size_t need = lmmp_pow_1_size_(base, exp);
     mp_ptr pe = alloc_limbs(need + 2), pm = alloc_limbs(need + 2);
     mp_size_t re = lmmp_pow_1_(pe, need, base, exp);
@@ -90,11 +103,11 @@ static void check_pow1_laws(ulong base, ulong exp) {
 
 TEST_CASE("numth/pow", pow_1_variants_and_anchors) {
     // 写死锚点（精确 limb 比对）
-    struct power_case { ulong base, exp; u64 w[3]; int n; } anchors[] = {
+    struct power_case { mp_limb_t base, exp; u64 w[3]; int n; } anchors[] = {
         {2, 64, {0, 1, 0}, 2},                                          // 2^64
         {2, 127, {0, 0x8000000000000000ull, 0}, 2},                     // 2^127
         {2, 128, {0, 0, 1}, 3},                                         // 2^128
-        {(ulong)1 << 32, 2, {0, 1, 0}, 2},                              // (2^32)^2 = 2^64
+        {(mp_limb_t)1 << 32, 2, {0, 1, 0}, 2},                              // (2^32)^2 = 2^64
         {10, 19, {0x8ac7230489e80000ull, 0, 0}, 1},                     // 10^19 < 2^64
         {1, 1000, {1, 0, 0}, 1},
     };
@@ -121,25 +134,25 @@ TEST_CASE("numth/pow", pow_1_variants_and_anchors) {
     }
 
     // 域边界扫描（各族 2^k 边界 ±1、窗口进位形态、历史 bug 底数）
-    static const ulong exps[] = {
+    static const mp_limb_t exps[] = {
         25, 26, 31, 32, 33, 47, 48, 63, 64, 100, 127, 128, 255, 256, 341, 511, 1024, 2000
     };
     int checked = 0;
-    const ulong bases[] = {1,   2,        3,         6,          10,         15,
+    const mp_limb_t bases[] = {1,   2,        3,         6,          10,         15,
                            255, 256,      2760,      2761,       7386,       2642246,
                            50854530, 0x2bad99ul, 0xfffffffful, 0x100000000ul, 0xdeadbeefcafebul,
                            UINT64_MAX};
     for (size_t exp_index = 0; exp_index < ARRAY_SIZE(exps); ++exp_index) {
-        ulong exp = exps[exp_index];
+        mp_limb_t exp = exps[exp_index];
         for (size_t base_index = 0; base_index < ARRAY_SIZE(bases); ++base_index) {
-            ulong base = bases[base_index];
+            mp_limb_t base = bases[base_index];
             bool ok = check_pow1_agree(base, exp, lmmp_pow_1_);
-            if (base <= 15) ok = ok && check_pow1_agree(base, exp, lmmp_u4_pow_1_);
+            if (base <= 15) ok = ok && check_pow1_agree(base, exp, call_u4_pow_1);
             // u8/u16/u32 八进制梯子契约 base>=2（base=1 由 u4 档覆盖）
-            if (base >= 2 && base <= 255) ok = ok && check_pow1_agree(base, exp, lmmp_u8_pow_1_);
-            if (base >= 2 && base <= 0xffff) ok = ok && check_pow1_agree(base, exp, lmmp_u16_pow_1_);
+            if (base >= 2 && base <= 255) ok = ok && check_pow1_agree(base, exp, call_u8_pow_1);
+            if (base >= 2 && base <= 0xffff) ok = ok && check_pow1_agree(base, exp, call_u16_pow_1);
             if (base >= 2 && base <= 0xfffffffful)
-                ok = ok && check_pow1_agree(base, exp, lmmp_u32_pow_1_);
+                ok = ok && check_pow1_agree(base, exp, call_u32_pow_1);
             if (base > 0xfffffffful) ok = ok && check_pow1_agree(base, exp, lmmp_u64_pow_1_);
             TEST_CHECK_MSG(ok, "pow_1 family agree");
             ++checked;
@@ -147,12 +160,12 @@ TEST_CASE("numth/pow", pow_1_variants_and_anchors) {
     }
     TEST_CHECK_MSG(checked > 200, "sweep coverage");
     // 指数律抽样
-    const ulong law_bases[] = {3, 10, 0x2bad99, 0xffffffff, UINT64_MAX - 1};
+    const mp_limb_t law_bases[] = {3, 10, 0x2bad99, 0xffffffff, UINT64_MAX - 1};
     for (size_t base_index = 0; base_index < ARRAY_SIZE(law_bases); ++base_index) {
-        ulong base = law_bases[base_index];
-        const ulong exp_values[] = {2ul, 3ul, 17ul, 64ul, 255ul};
+        mp_limb_t base = law_bases[base_index];
+        const mp_limb_t exp_values[] = {2ul, 3ul, 17ul, 64ul, 255ul};
         for (size_t exp_index = 0; exp_index < ARRAY_SIZE(exp_values); ++exp_index) {
-            ulong exp = exp_values[exp_index];
+            mp_limb_t exp = exp_values[exp_index];
             check_pow1_laws(base, exp);
         }
     }
@@ -166,9 +179,9 @@ TEST_CASE("numth/pow", pow_multi_variants) {
         for (int iter = 0; iter < 3; ++iter) {
             mp_ptr base = alloc_limbs(n);
             random_limbs(base, n, &seed);
-            ulong exps[] = {1, 2, 3, 5, 7, 17, 31, 63};
+            mp_limb_t exps[] = {1, 2, 3, 5, 7, 17, 31, 63};
             for (size_t exp_index = 0; exp_index < ARRAY_SIZE(exps); ++exp_index) {
-                ulong exp = exps[exp_index];
+                mp_limb_t exp = exps[exp_index];
                 mp_size_t need = lmmp_pow_size_(base, n, exp);
                 mp_ptr dst = alloc_limbs(need + 2), dst2 = alloc_limbs(need + 2),
                        dst3 = alloc_limbs(need + 2);
@@ -195,7 +208,7 @@ TEST_CASE("numth/pow", pow_multi_variants) {
                     mp_ptr c1 = alloc_limbs(need + 2), c2 = alloc_limbs(need + 2);
                     lmmp_copy(c1, base, n);
                     mp_size_t cn = n;
-                    for (ulong k = 1; k < exp; ++k) {
+                    for (mp_limb_t k = 1; k < exp; ++k) {
                         lmmp_mul_(c2, c1, cn, base, n);  // cn >= n 恒成立
                         mp_ptr tswap = c1; c1 = c2; c2 = tswap;
                         cn += n;

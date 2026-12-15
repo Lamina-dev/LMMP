@@ -28,10 +28,10 @@
 #include "lmmp/numth.h"
 
 
-ulong lmmp_sqrt_ulong_(ulong a) {
-    ulong is;
+mp_limb_t lmmp_sqrt_ulong_(mp_limb_t a) {
+    mp_limb_t is;
 
-    is = (ulong)sqrt((double)a);
+    is = (mp_limb_t)sqrt((double)a);
 
     is -= (is * is > a);
     if (is == (1ULL << 32))

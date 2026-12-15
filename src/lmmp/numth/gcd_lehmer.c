@@ -179,7 +179,7 @@ mp_size_t lmmp_gcd_lehmer_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr vp,
     // u > v
 
     lmmp_gcd_lehmer_t M;
-    slong x = 0, y = 0;
+    mp_slimb_t x = 0, y = 0;
 
 #define an un
 #define bn vn

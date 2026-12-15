@@ -41,7 +41,7 @@ static inline double lmmp_cbrt_newton_threshold_(mp_size_t na, double exp_scale,
     const double x = (double)na * (1.4426950408889634 / exp_scale);
     if (x >= 64.0)
         return 1e300;
-    const uint k = (uint)x;
+    const mp_hlimb_t k = (mp_hlimb_t)x;
     const double f = x - (double)k;
     const double pow2_f = 1.0 + f - 0.34 * f * (1.0 - f);
     return min_root * (double)(1ULL << k) * pow2_f;

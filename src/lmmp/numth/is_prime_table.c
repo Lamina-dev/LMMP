@@ -23,7 +23,7 @@
 #include "numth/is_prime.h"
 
 
-const ulong lmmp_ip2_trial_primes_[32][4] = {
+const mp_limb_t lmmp_ip2_trial_primes_[32][4] = {
     { 0xaaaaaaaaaaaaaaab, 0xaaaaaaaaaaaaaaaa, 0x5555555555555555, 0x5555555555555555 },  // 3
     { 0xcccccccccccccccd, 0xcccccccccccccccc, 0x3333333333333333, 0x3333333333333333 },  // 5
     { 0x6db6db6db6db6db7, 0xb6db6db6db6db6db, 0x4924924924924924, 0x2492492492492492 },  // 7

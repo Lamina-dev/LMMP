@@ -51,7 +51,7 @@ typedef struct {
 } element_shape;
 
 typedef struct {
-    ulongp input;
+    mp_limb_t* input;
     mp_ptr dst;
     mp_ptr scratch;
     mp_size_t n;
@@ -59,7 +59,7 @@ typedef struct {
 } element_context;
 
 typedef struct {
-    ulong input[MAX_ELEMENTS];
+    mp_limb_t input[MAX_ELEMENTS];
     mp_limb_t expected[MAX_ELEMENTS], dst[MAX_ELEMENTS], scratch[MAX_ELEMENTS];
     element_context baseline;
     element_context candidate;
@@ -91,7 +91,7 @@ static mp_limb_t call_product(void* opaque) {
     return context->dst[0] ^ context->dst[rn - 1] ^ rn;
 }
 
-static void fill_elements(ulongp input, mp_size_t n, const element_shape* shape, mp_limb_t seed) {
+static void fill_elements(mp_limb_t* input, mp_size_t n, const element_shape* shape, mp_limb_t seed) {
     fill_random(input, n, seed);
     for (mp_size_t i = 0; i < n; ++i) {
         const unsigned bits = shape->min_bits + (unsigned)(input[i] % (shape->max_bits - shape->min_bits + 1));

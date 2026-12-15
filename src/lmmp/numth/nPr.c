@@ -41,7 +41,7 @@
     } while (0)
 
 
-static const ulong odd_factorial[25] = {1, 1, 3, 3, 15, 45, 315, 315,
+static const mp_limb_t odd_factorial[25] = {1, 1, 3, 3, 15, 45, 315, 315,
                                         2835, 14175, 155925,
                                         467775, 6081075, 42567525,
                                         638512875, 638512875, 10854718875, 97692469875,
@@ -49,7 +49,7 @@ static const ulong odd_factorial[25] = {1, 1, 3, 3, 15, 45, 315, 315,
                                         2143861251406875, 49308808782358125,
                                         147926426347074375ull, 3698160658676859375ull};
 
-mp_size_t lmmp_nPr_size_(ulong n, ulong r, mp_bitcnt_t* restrict bits) {
+mp_size_t lmmp_nPr_size_(mp_limb_t n, mp_limb_t r, mp_bitcnt_t* restrict bits) {
     lmmp_param_assert(n >= r);
     lmmp_param_assert(bits != NULL);
     mp_size_t shl = n - lmmp_limb_popcnt_(n);
@@ -57,7 +57,7 @@ mp_size_t lmmp_nPr_size_(ulong n, ulong r, mp_bitcnt_t* restrict bits) {
     *bits = shl;
     if (n < ODD_FACTORIAL_SIZE || r <= 2) {
         return 3;
-    } else if (n <= MP_UINT_MAX) {
+    } else if (n <= MP_HLIMB_MAX) {
         // nPr = n!/(n-r)!，分子ceil、分母floor保证不低估
         // log2(m!) = lgamma(m+1)/ln2
         const double ln2 = 0.69314718055994531;
@@ -71,7 +71,7 @@ mp_size_t lmmp_nPr_size_(ulong n, ulong r, mp_bitcnt_t* restrict bits) {
         return (rn + LIMB_BITS - 1) / LIMB_BITS + 2; // more 2 limb
     } else {
         // nPr < (n - r/2 + 1)^r
-        ulong mean = n - r / 2 + 1;
+        mp_limb_t mean = n - r / 2 + 1;
         return lmmp_pow_1_size_(mean, r);
     }
 }
@@ -79,19 +79,19 @@ mp_size_t lmmp_nPr_size_(ulong n, ulong r, mp_bitcnt_t* restrict bits) {
 /**
  * @brief 使用累乘函数计算nPr（奇数部分）
  */
-static mp_size_t lmmp_odd_nPr_product_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) {
+static mp_size_t lmmp_odd_nPr_product_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t r) {
     TEMP_DECL;
-    ulongp restrict limbs = TALLOC_TYPE(r / 2 + 1, ulong);
+    mp_limb_t* restrict limbs = TALLOC_TYPE(r / 2 + 1, mp_limb_t);
     mp_size_t limbn = 0;
-    ulong t = 1;
-    uint v;
+    mp_limb_t t = 1;
+    mp_hlimb_t v;
     mp_bitcnt_t cnt = 0;
     // 需注意 n==UINT_MAX 的情况
-    uint ibase = n - r + 1;
-    for (uint k = 0; k < r; ++k) {
+    mp_hlimb_t ibase = n - r + 1;
+    for (mp_hlimb_t k = 0; k < r; ++k) {
         ctz_shr_u32(v, ibase + k, cnt);
         t *= v;
-        if (t > MP_UINT_MAX) {
+        if (t > MP_HLIMB_MAX) {
             limbs[limbn++] = t;
             t = 1;
         }
@@ -112,9 +112,8 @@ static mp_size_t lmmp_odd_nPr_product_(mp_ptr restrict dst, mp_size_t rn, uint n
 }
 
 
-mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r) {
+mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, mp_qlimb_t n, mp_qlimb_t r) {
     lmmp_param_assert(n >= r);
-    lmmp_param_assert(n <= NPR_SHORT_LIMIT);
     if (n < ODD_FACTORIAL_SIZE) {
         if (n == 0) {
             dst[0] = 1;
@@ -127,11 +126,11 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
     } else if (r <= 10) {
         dst[0] = 1;
         rn = 1;
-        ulong t = 1, v;
-        ulong i = n - r + 1;
+        mp_limb_t t = 1, v;
+        mp_limb_t i = n - r + 1;
         mp_bitcnt_t cnt = 0;
         lmmp_debug_assert(n >= 3);
-        for (; i <= n - 3; i += 3) {
+        for (; i <= (mp_limb_t)n - 3; i += 3) {
             t = i * (i + 1) * (i + 2);
             ctz_shr_u64(v, t, cnt);
             mul_1(dst, rn, v);
@@ -145,15 +144,15 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
             mul_1(dst, rn, v);
         }
         return rn;
-    } else if (n <= MP_UCHAR_MAX) {
+    } else if (n <= MP_BYTE_MAX) {
         lmmp_debug_assert(n >= 7);
         lmmp_debug_assert(r >= 2);
         dst[0] = 1;
         rn = 1;
-        ulong t = 0, v;
-        ulong i = n - r + 1;
+        mp_limb_t t = 0, v;
+        mp_limb_t i = n - r + 1;
         mp_bitcnt_t cnt;
-        for (; i <= n - 7; i += 7) {
+        for (; i <= (mp_limb_t)n - 7; i += 7) {
             t = i * (i + 1) * (i + 2) * (i + 3) * (i + 4) * (i + 5) * (i + 6);
             ctz_shr_u64(v, t, cnt);
             mul_1(dst, rn, v);
@@ -169,13 +168,13 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
         return rn;
     } else if (n <= 0xfff) {
         TEMP_DECL;
-        ulongp restrict limbs = TALLOC_TYPE(r / 5 + 1, ulong);
+        mp_limb_t* restrict limbs = TALLOC_TYPE(r / 5 + 1, mp_limb_t);
         mp_size_t limbn = 0;
-        ulong t, v;
-        ulong i = n - r + 1;
+        mp_limb_t t, v;
+        mp_limb_t i = n - r + 1;
         mp_bitcnt_t cnt;
         lmmp_debug_assert(n >= 5);
-        for (; i <= (ulong)n - 5; i += 5) {
+        for (; i <= (mp_limb_t)n - 5; i += 5) {
             t = i * (i + 1) * (i + 2) * (i + 3) * (i + 4);
             ctz_shr_u64(v, t, cnt);
             limbs[limbn++] = v;
@@ -193,7 +192,7 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
         lmmp_copy(dst, tp, rn);
         TEMP_FREE;
         return rn;
-    } else if (n + PERMUTATION_USHORT_B_THRESHOLD > r * PERMUTATION_USHORT_K_THRESHOLD) {
+    } else if ((mp_limb_t)n + PERMUTATION_USHORT_B_THRESHOLD > (mp_limb_t)r * PERMUTATION_USHORT_K_THRESHOLD) {
 #if defined(LMMP_TUNE)
         ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_PRODUCT];
 #endif
@@ -203,9 +202,9 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
         ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_FACTOR];
 #endif
         TEMP_DECL;
-        ushort primen = lmmp_prime_cnt16_(n);
+        mp_qlimb_t primen = lmmp_prime_cnt16_(n);
         fac_ptr restrict fac = TALLOC_TYPE(primen, fac_t);
-        ushort nfactors = lmmp_factors_ratio_ushort_(fac, primen, (ushort)n, (ushort)(n - r), 0);
+        mp_qlimb_t nfactors = lmmp_factors_ratio_ushort_(fac, primen, (mp_qlimb_t)n, (mp_qlimb_t)(n - r), 0);
 
         rn = lmmp_factors_mul_ushort_(dst, rn, fac, nfactors);
 
@@ -214,21 +213,20 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong
     }
 }
 
-mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r) {
+mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t r) {
     lmmp_param_assert(n >= r);
-    lmmp_param_assert(n > MP_USHORT_MAX);
-    lmmp_param_assert(n <= NPR_INT_LIMIT);
+    lmmp_param_assert(n > MP_QLIMB_MAX);
     if (r <= 10) {
         dst[0] = 1;
         rn = 1;
-        ulong v;
+        mp_limb_t v;
         mp_bitcnt_t cnt;
-        for (ulong i = n - r + 1; i <= n; ++i) {
+        for (mp_limb_t i = (mp_limb_t)n - r + 1; i <= n; ++i) {
             ctz_shr_u64(v, i, cnt);
             mul_1(dst, rn, v);
         }
         return rn;
-    } else if (n + PERMUTATION_UINT_B_THRESHOLD > r * PERMUTATION_UINT_K_THRESHOLD) {
+    } else if ((mp_limb_t)n + PERMUTATION_UINT_B_THRESHOLD > (mp_limb_t)r * PERMUTATION_UINT_K_THRESHOLD) {
 #if defined(LMMP_TUNE)
         ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_PRODUCT];
 #endif
@@ -239,7 +237,7 @@ mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r
 #endif
         TEMP_DECL;
         fac_ptr restrict fac = TALLOC_TYPE(lmmp_prime_size_(n), fac_t);
-        uint nfactors = lmmp_factors_ratio_(fac, n, n - r, 0);
+        mp_hlimb_t nfactors = lmmp_factors_ratio_(fac, n, n - r, 0);
 
         rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
@@ -248,16 +246,16 @@ mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r
     }
 }
 
-mp_size_t lmmp_odd_nPr_ulong_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong r) {
+mp_size_t lmmp_odd_nPr_ulong_(mp_ptr restrict dst, mp_size_t rn, mp_limb_t n, mp_limb_t r) {
     lmmp_param_assert(n >= r);
     if (r < 10) {
         dst[0] = 1;
         rn = 1;
-        ulong v;
+        mp_limb_t v;
         mp_bitcnt_t cnt;
         // 需注意 n==UINT_MAX 的情况
-        ulong ibase = n - r + 1;
-        for (ulong k = 0; k < r; ++k) {
+        mp_limb_t ibase = n - r + 1;
+        for (mp_limb_t k = 0; k < r; ++k) {
             ctz_shr_u64(v, ibase + k, cnt);
             if (v != 1) {
                 mul_1(dst, rn, v);
@@ -266,12 +264,12 @@ mp_size_t lmmp_odd_nPr_ulong_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong 
         return rn;
     }
     TEMP_DECL;
-    ulongp restrict limbs = TALLOC_TYPE(r, ulong);
+    mp_limb_t* restrict limbs = TALLOC_TYPE(r, mp_limb_t);
     mp_size_t limbn = 0;
-    ulong v;
+    mp_limb_t v;
     mp_bitcnt_t cnt;
-    ulong ibase = n - r + 1;
-    for (ulong k = 0; k < r; ++k) {
+    mp_limb_t ibase = n - r + 1;
+    for (mp_limb_t k = 0; k < r; ++k) {
         ctz_shr_u64(v, ibase + k, cnt);
         if (v != 1)
             limbs[limbn++] = v;
@@ -289,7 +287,7 @@ mp_size_t lmmp_odd_nPr_ulong_(mp_ptr restrict dst, mp_size_t rn, ulong n, ulong 
     return rn;
 }
 
-mp_size_t lmmp_nPr_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, ulong n, ulong r) {
+mp_size_t lmmp_nPr_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, mp_limb_t n, mp_limb_t r) {
     lmmp_debug_assert(n >= r);
     lmmp_param_assert(dst != NULL);
     mp_size_t shw = bits / LIMB_BITS;
@@ -299,9 +297,9 @@ mp_size_t lmmp_nPr_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, ulong n
     lmmp_zero(dst, shw);
 
     if (n <= NPR_SHORT_LIMIT)
-        rn = lmmp_odd_nPr_ushort_(dst + shw, rn - shw, n, r);
+        rn = lmmp_odd_nPr_ushort_(dst + shw, rn - shw, (mp_qlimb_t)n, (mp_qlimb_t)r);
     else if (n <= NPR_INT_LIMIT)
-        rn = lmmp_odd_nPr_uint_(dst + shw, rn - shw, n, r);
+        rn = lmmp_odd_nPr_uint_(dst + shw, rn - shw, (mp_hlimb_t)n, (mp_hlimb_t)r);
     else
         rn = lmmp_odd_nPr_ulong_(dst + shw, rn - shw, n, r);
 

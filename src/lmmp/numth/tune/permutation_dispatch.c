@@ -50,7 +50,7 @@ enum {
     MAX_CAP_LIMBS = 500000
 };
 
-static const uint short_n_grid[] = {4096, 5377, 7060, 9269, 12169, 15976, 20975, 27538, 36154, 47466, 65535};
+static const mp_hlimb_t short_n_grid[] = {4096, 5377, 7060, 9269, 12169, 15976, 20975, 27538, 36154, 47466, 65535};
 static const double eval_scales[] = {0.50, 0.72, 0.90, 1.12, 1.38, 2.00};
 
 typedef struct {
@@ -60,13 +60,13 @@ typedef struct {
     mp_size_t default_k;
     mp_size_t default_b;
     combin_tune_entry entry;
-    uint n_list[MAX_COLUMNS];
+    mp_hlimb_t n_list[MAX_COLUMNS];
     unsigned col_count;
 } perm_group;
 
 typedef struct {
-    uint n;
-    uint r;
+    mp_hlimb_t n;
+    mp_hlimb_t r;
     combin_tune_times times;
 } perm_point;
 
@@ -97,7 +97,7 @@ typedef struct {
 
 typedef struct {
     int group_mode;
-    uint uint_max_n;
+    mp_hlimb_t uint_max_n;
     lmmp_tune_run_spec* spec;
     lmmp_tune_param_value params[4];
     unsigned param_count;
@@ -108,25 +108,25 @@ typedef struct {
 } tune_state;
 
 /* 确定性轻度抖动（[-6%, +6%]），仅用于评分补点打散周期相位。 */
-static double point_jitter(uint n, unsigned idx, unsigned long long seed) {
-    ulong x = ((ulong)seed ^ (ulong)n) + 0x9e3779b97f4a7c15ULL * (idx + 1);
+static double point_jitter(mp_hlimb_t n, unsigned idx, unsigned long long seed) {
+    mp_limb_t x = ((mp_limb_t)seed ^ (mp_limb_t)n) + 0x9e3779b97f4a7c15ULL * (idx + 1);
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
     return ((int)((x ^ (x >> 31)) % 121) - 60) / 1000.0;
 }
 
-static uint clamp_r(uint n, double v) {
+static mp_hlimb_t clamp_r(mp_hlimb_t n, double v) {
     if (v <= (double)MIN_R) return MIN_R;
     if (v >= (double)n) return n;
-    return (uint)(v + 0.5);
+    return (mp_hlimb_t)(v + 0.5);
 }
 
-static uint max_safe_r(uint n) {
-    uint lo = MIN_R;
-    uint hi = n;
+static mp_hlimb_t max_safe_r(mp_hlimb_t n) {
+    mp_hlimb_t lo = MIN_R;
+    mp_hlimb_t hi = n;
     if (combin_input(false, n, hi).capacity <= MAX_CAP_LIMBS) return hi;
     while (lo < hi) {
-        const uint mid = lo + (hi - lo + 1) / 2;
+        const mp_hlimb_t mid = lo + (hi - lo + 1) / 2;
         if (combin_input(false, n, mid).capacity <= MAX_CAP_LIMBS)
             lo = mid;
         else
@@ -139,7 +139,7 @@ static double log_ratio(const perm_point* p) {
     return log(p->times.low_us / p->times.high_us);
 }
 
-static bool has_nearby_stable(const perm_column* col, uint r) {
+static bool has_nearby_stable(const perm_column* col, mp_hlimb_t r) {
     for (unsigned i = 0; i < col->count; ++i) {
         if (!col->points[i].times.stable) continue;
         const double ratio = (double)r / (double)col->points[i].r;
@@ -149,8 +149,8 @@ static bool has_nearby_stable(const perm_column* col, uint r) {
 }
 
 static bool measure_at(const perm_group* g,
-                       uint n,
-                       uint r,
+                       mp_hlimb_t n,
+                       mp_hlimb_t r,
                        const lmmp_tune_options* options,
                        lmmp_tune_progress* progress,
                        perm_column* col,
@@ -177,8 +177,8 @@ static bool measure_at(const perm_group* g,
 }
 
 /* 对列内稳定点的对数比值做保序回归（PAVA），并在零点处插值交叉位置。 */
-static bool pava_crossing(const perm_column* col, uint* lo_r, uint* hi_r, double* cross_r) {
-    uint rs[MAX_COLUMN_POINTS];
+static bool pava_crossing(const perm_column* col, mp_hlimb_t* lo_r, mp_hlimb_t* hi_r, double* cross_r) {
+    mp_hlimb_t rs[MAX_COLUMN_POINTS];
     double y[MAX_COLUMN_POINTS];
     unsigned m = 0;
     for (unsigned i = 0; i < col->count; ++i) {
@@ -219,23 +219,23 @@ static bool pava_crossing(const perm_column* col, uint* lo_r, uint* hi_r, double
 }
 
 static bool bracket_column(const perm_group* g,
-                           uint n,
-                           uint r_cap,
-                           uint r0,
+                           mp_hlimb_t n,
+                           mp_hlimb_t r_cap,
+                           mp_hlimb_t r0,
                            const lmmp_tune_options* options,
                            lmmp_tune_progress* progress,
                            perm_column* col) {
     unsigned idx = 0;
-    uint cur = r0 > r_cap ? r_cap : r0;
+    mp_hlimb_t cur = r0 > r_cap ? r_cap : r0;
     if (!measure_at(g, n, cur, options, progress, col, &idx)) return false;
     if (!col->points[idx].times.stable && cur < r_cap) {
-        const uint alt = clamp_r(r_cap, (double)cur * 1.1);
+        const mp_hlimb_t alt = clamp_r(r_cap, (double)cur * 1.1);
         if (!measure_at(g, n, alt, options, progress, col, &idx)) return false;
     }
     if (!col->points[idx].times.stable) return true;
     const bool go_up = log_ratio(&col->points[idx]) < 0.0;
     for (unsigned step = 0; step < 10; ++step) {
-        const uint next = go_up ? clamp_r(r_cap, (double)cur * 2.0) : clamp_r(r_cap, (double)cur * 0.5);
+        const mp_hlimb_t next = go_up ? clamp_r(r_cap, (double)cur * 2.0) : clamp_r(r_cap, (double)cur * 0.5);
         if (next == cur) break;
         cur = next;
         if (!measure_at(g, n, cur, options, progress, col, &idx)) return false;
@@ -245,21 +245,21 @@ static bool bracket_column(const perm_group* g,
 }
 
 static bool measure_column(const perm_group* g,
-                           uint n,
-                           uint prev_n,
+                           mp_hlimb_t n,
+                           mp_hlimb_t prev_n,
                            double prev_cross,
                            const lmmp_tune_options* options,
                            lmmp_tune_progress* progress,
                            perm_column* col) {
-    const uint r_cap = max_safe_r(n);
+    const mp_hlimb_t r_cap = max_safe_r(n);
     const double seed_r = prev_cross > 0.0 ? prev_cross * ((double)n / (double)prev_n) : sqrt((double)MIN_R * (double)n);
-    const uint r0 = clamp_r(r_cap, seed_r);
+    const mp_hlimb_t r0 = clamp_r(r_cap, seed_r);
     if (!bracket_column(g, n, r_cap, r0, options, progress, col)) return false;
-    uint lo = 0, hi = 0;
+    mp_hlimb_t lo = 0, hi = 0;
     double cross = 0.0;
     for (unsigned iter = 0; iter < 2 && pava_crossing(col, &lo, &hi, &cross); ++iter) {
         if (hi <= lo + 1 || (double)hi / (double)lo <= 1.28) break;
-        uint mid = clamp_r(r_cap, cross);
+        mp_hlimb_t mid = clamp_r(r_cap, cross);
         if (mid <= lo || mid >= hi) mid = lo + (hi - lo) / 2;
         if (!measure_at(g, n, mid, options, progress, col, NULL)) return false;
     }
@@ -267,7 +267,7 @@ static bool measure_column(const perm_group* g,
     if (has_crossing) {
         for (unsigned j = 0; j < ARRAY_SIZE(eval_scales); ++j) {
             const double scaled = cross * eval_scales[j] * (1.0 + point_jitter(n, j, options->seed));
-            const uint r = clamp_r(r_cap, scaled);
+            const mp_hlimb_t r = clamp_r(r_cap, scaled);
             if (!has_nearby_stable(col, r) && !measure_at(g, n, r, options, progress, col, NULL)) return false;
         }
         has_crossing = pava_crossing(col, &lo, &hi, &cross);
@@ -483,13 +483,13 @@ static void log_column_comparison(const perm_group* g,
     }
 }
 
-static void build_uint_grid(perm_group* g, uint max_n) {
+static void build_uint_grid(perm_group* g, mp_hlimb_t max_n) {
     const double lo = 65536.0;
     const double ratio = (double)max_n / lo;
     unsigned count = 0;
     for (unsigned i = 0; i < MAX_COLUMNS; ++i) {
-        const uint n = i == 0 ? 65536u
-                              : (i + 1 == MAX_COLUMNS ? max_n : (uint)(lo * pow(ratio, (double)i / (MAX_COLUMNS - 1)) + 0.5));
+        const mp_hlimb_t n = i == 0 ? 65536u
+                              : (i + 1 == MAX_COLUMNS ? max_n : (mp_hlimb_t)(lo * pow(ratio, (double)i / (MAX_COLUMNS - 1)) + 0.5));
         if (count == 0 || n > g->n_list[count - 1]) g->n_list[count++] = n;
     }
     g->col_count = count;
@@ -534,7 +534,7 @@ static bool parse_option(void* opaque, const char* option, const char* value) {
                     (unsigned)LIMIT_UINT_MAX_N);
             return false;
         }
-        st->uint_max_n = (uint)v;
+        st->uint_max_n = (mp_hlimb_t)v;
         return true;
     }
     fprintf(stderr, "unknown option '%s'\n", option);
@@ -654,7 +654,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     for (unsigned gi = 0; gi < st->group_count; ++gi) {
         const perm_group* g = &st->groups[gi];
         perm_column cols[MAX_COLUMNS] = {0};
-        uint prev_n = 0;
+        mp_hlimb_t prev_n = 0;
         double prev_cross = 0.0;
         for (unsigned i = 0; i < g->col_count; ++i) {
             if (!measure_column(g, g->n_list[i], prev_n, prev_cross, options, progress, &cols[i]))

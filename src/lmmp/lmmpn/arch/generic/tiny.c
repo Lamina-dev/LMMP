@@ -119,12 +119,12 @@ void lmmp_mullh_(mp_limb_t a, mp_limb_t b, mp_ptr restrict dst) {
 #endif
 }
 
-ulong lmmp_mulmod_ulong_(ulong a, ulong b, ulong mod, ulongp restrict q) {
+mp_limb_t lmmp_mulmod_ulong_(mp_limb_t a, mp_limb_t b, mp_limb_t mod, mp_limb_t* restrict q) {
     int shl = lmmp_leading_zeros_(mod);
     mod <<= shl;
-    ulong inv = lmmp_inv_1_(mod);
+    mp_limb_t inv = lmmp_inv_1_(mod);
     u128 ab = (u128)a * b;
-    ulong r;
+    mp_limb_t r;
     if (shl > 0)
         ab <<= shl;
     _udiv_qrnnd_preinv(*q, r, _u128high(ab), _u128low(ab), mod, inv);

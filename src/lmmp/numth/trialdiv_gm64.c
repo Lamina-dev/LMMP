@@ -30,7 +30,7 @@
 
 typedef struct {
     lmmp_hardware_buffer_t storage;  // 仅锁内写（与 prime_short_table 同下标）
-    _Atomic ushort ready_cnt;        // 已初始化素数计数（>=cnt 即可无锁直读）
+    _Atomic mp_qlimb_t ready_cnt;        // 已初始化素数计数（>=cnt 即可无锁直读）
 } trialdiv_gm64_table;
 
 static trialdiv_gm64_table G_gm64 = {
@@ -42,8 +42,8 @@ LMMP_MUTEX_DEFINE(trialdiv_gm64_lock);
  * @brief 将 64 位 Granlund-Montgomery 试除表扩容至至少覆盖前 cnt 个素数
  * @param cnt 目标素数个数（<= PRIME_SHORT_TABLE_SIZE）
  */
-static void trialdiv_gm64_extend_(ushort cnt) {
-    const ushort old_cnt = lmmp_load_acquire(&G_gm64.ready_cnt);
+static void trialdiv_gm64_extend_(mp_qlimb_t cnt) {
+    const mp_qlimb_t old_cnt = lmmp_load_acquire(&G_gm64.ready_cnt);
     if (cnt <= old_cnt) return;
     lmmp_debug_assert(cnt <= PRIME_SHORT_TABLE_SIZE);
     trialdiv_gm64* gm = lmmp_grow_hardware_buffer(
@@ -51,15 +51,15 @@ static void trialdiv_gm64_extend_(ushort cnt) {
         (size_t)cnt * sizeof(trialdiv_gm64),
         PRIME_SHORT_TABLE_SIZE * sizeof(trialdiv_gm64)
     );
-    for (ushort j = old_cnt; j < cnt; ++j) {
-        ulong p = prime_short_table[j];
+    for (mp_qlimb_t j = old_cnt; j < cnt; ++j) {
+        mp_limb_t p = prime_short_table[j];
         gm[j].inv = lmmp_binvert_ulong_(p);
-        gm[j].bound = MP_ULONG_MAX / p;
+        gm[j].bound = LIMB_MAX / p;
     }
     lmmp_store_release(&G_gm64.ready_cnt, cnt);
 }
 
-const trialdiv_gm64* lmmp_trialdiv_gm64_get_(ushort cnt) {
+const trialdiv_gm64* lmmp_trialdiv_gm64_get_(mp_qlimb_t cnt) {
     lmmp_param_assert(cnt <= PRIME_SHORT_TABLE_SIZE);
     if (lmmp_load_acquire(&G_gm64.ready_cnt) < cnt) {
         lmmp_mutex_lock(&trialdiv_gm64_lock);

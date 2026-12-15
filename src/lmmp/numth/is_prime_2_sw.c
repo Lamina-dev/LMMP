@@ -69,12 +69,12 @@ LMMP_STATIC_ASSERT(
 static inline u128 ll_small_preinv(u128 n) {
     int s = lmmp_leading_zeros_(_u128high(n));
     u128 D = n << s;
-    ulong d1 = _u128high(D), d0 = _u128low(D);
-    ulong di = lmmp_inv_2_1_(d1, d0);
+    mp_limb_t d1 = _u128high(D), d0 = _u128low(D);
+    mp_limb_t di = lmmp_inv_2_1_(d1, d0);
     u128 J = ((u128)1 << 64) + di;
-    ulong minv1 = (ulong)(J >> (64 - s));
+    mp_limb_t minv1 = (mp_limb_t)(J >> (64 - s));
     u128 rn = (-((u128)minv1 * n)) << s;
-    ulong minv0, rem1, rem0;
+    mp_limb_t minv0, rem1, rem0;
 
     _udiv_qr_3by2(minv0, rem1, rem0, _u128high(rn), _u128low(rn), 0, d1, d0, di);
     (void)rem1;
@@ -92,14 +92,14 @@ static inline u128 ll_small_preinv(u128 n) {
  * @note 单链延迟优先路径使用此 9 乘核。
  */
 static inline u128 ll_small_sqrmod_sloppy(u128 a, u128 n, u128 minv) {
-    ulong a1 = _u128high(a), a0 = _u128low(a);
-    ulong n1 = _u128high(n), n0 = _u128low(n);
-    ulong minv1 = _u128high(minv), minv0 = _u128low(minv);
+    mp_limb_t a1 = _u128high(a), a0 = _u128low(a);
+    mp_limb_t n1 = _u128high(n), n0 = _u128low(n);
+    mp_limb_t minv1 = _u128high(minv), minv0 = _u128low(minv);
 
     /* a < 2^96，故 2*a1 与 a1^2 均装入单 limb。两处交叉积只取高位，
        x64 的 mulx 两输出同寄存器时保留高位。 */
 #if defined(LMMP_ASM_X64) && !defined(LMMP_SLOPPY_NO_FUSED)
-    ulong l, h, t, u;
+    mp_limb_t l, h, t, u;
     __asm__(
         /* 平方，先倍增高 limb */
         "lea  (%[b], %[b]), %[t]         \n\t"
@@ -133,7 +133,7 @@ static inline u128 ll_small_sqrmod_sloppy(u128 a, u128 n, u128 minv) {
         : "cc");
     return ((u128)h << 64) | l;
 #elif defined(LMMP_ASM_ARM64) && !defined(LMMP_SLOPPY_NO_FUSED)
-    ulong l, h, t, u;
+    mp_limb_t l, h, t, u;
     __asm__(
         /* 平方，先倍增高 limb */
         "lsl   %[t], %[b], #1            \n\t"
@@ -166,7 +166,7 @@ static inline u128 ll_small_sqrmod_sloppy(u128 a, u128 n, u128 minv) {
         : "cc");
     return ((u128)h << 64) | l;
 #else
-    ulong s[3], q[2];
+    mp_limb_t s[3], q[2];
     u128 t;
 
     _usqr128to192_(a1, a0, s);
@@ -186,13 +186,13 @@ static inline u128 ll_small_sqrmod_sloppy(u128 a, u128 n, u128 minv) {
  * @warning 须满足 a < 2^96 且 6*n < 2^96，使余数高 64 位 r1 < 2^32。
  * @note 2/3 链交错吞吐路径使用此 8 乘核。
  */
-static inline u128 ll_small_sqrmod_sloppy_8(u128 a, ulong np, ulong n0, u128 minv) {
-    ulong a1 = _u128high(a), a0 = _u128low(a);
-    ulong minv1 = _u128high(minv), minv0 = _u128low(minv);
+static inline u128 ll_small_sqrmod_sloppy_8(u128 a, mp_limb_t np, mp_limb_t n0, u128 minv) {
+    mp_limb_t a1 = _u128high(a), a0 = _u128low(a);
+    mp_limb_t minv1 = _u128high(minv), minv0 = _u128low(minv);
 
     /* 利用 6n < 2^96 => r1 < 2^32，以 qp*np - lo(q0*n0) 一次乘法提取 (q0*n1 + q1*n0) mod 2^32，总乘法 9 -> 8。 */
 #if defined(LMMP_ASM_X64) && !defined(LMMP_SLOPPY_NO_FUSED)
-    ulong l, h, t, u;
+    mp_limb_t l, h, t, u;
     __asm__(
         /* 平方，先倍增高 limb */
         "lea  (%[b], %[b]), %[t]         \n\t"
@@ -228,7 +228,7 @@ static inline u128 ll_small_sqrmod_sloppy_8(u128 a, ulong np, ulong n0, u128 min
         : "cc");
     return ((u128)h << 64) | l;
 #elif defined(LMMP_ASM_ARM64) && !defined(LMMP_SLOPPY_NO_FUSED)
-    ulong l, h, t, u;
+    mp_limb_t l, h, t, u;
     __asm__(
         /* 平方，先倍增高 limb */
         "lsl   %[t], %[b], #1            \n\t"
@@ -264,8 +264,8 @@ static inline u128 ll_small_sqrmod_sloppy_8(u128 a, ulong np, ulong n0, u128 min
         : "cc");
     return ((u128)h << 64) | l;
 #else
-    ulong s[3], q[2];
-    ulong pl, ph, qp, cross, r0, r1;
+    mp_limb_t s[3], q[2];
+    mp_limb_t pl, ph, qp, cross, r0, r1;
     u128 p;
 
     _usqr128to192_(a1, a0, s);
@@ -276,7 +276,7 @@ static inline u128 ll_small_sqrmod_sloppy_8(u128 a, ulong np, ulong n0, u128 min
     qp = q[0] + (q[1] << 32);
     cross = (qp * np - pl) >> 32;
     r0 = s[0] - pl;
-    r1 = (ulong)(uint)(s[1] - ph - (s[0] < pl) - cross);
+    r1 = (mp_limb_t)(mp_hlimb_t)(s[1] - ph - (s[0] < pl) - cross);
     return ((u128)r1 << 64) | r0;
 #endif
 }
@@ -305,8 +305,8 @@ static inline u128 ll_small_sqrmod(u128 a, u128 n, u128 minv) {
  * @warning 须满足 x < 2^96 且模数为 2-limb 奇数。
  * @note 先按 x1 * minv1 高位估商扣减，再经至多两次条件减法规范化到 [0, n)。
  */
-static inline u128 ll_small_reduce2_precise(u128 x, u128 n, ulong minv1) {
-    ulong q = _umul64to64hi_(_u128high(x), minv1);
+static inline u128 ll_small_reduce2_precise(u128 x, u128 n, mp_limb_t minv1) {
+    mp_limb_t q = _umul64to64hi_(_u128high(x), minv1);
 
     x -= (u128)q * n;
     while (x >= n) x -= n;
@@ -325,7 +325,7 @@ static inline u128 ll_small_reduce2_precise(u128 x, u128 n, ulong minv1) {
  */
 static u128 ll_small_2_powmod(u128 d, int ebits, u128 n, u128 minv) {
     int k = ebits > 6 ? 6 : ebits;
-    u128 xr = (u128)1 << (ulong)(d >> (ebits - k));
+    u128 xr = (u128)1 << (mp_limb_t)(d >> (ebits - k));
 
     for (int bit = ebits - k - 1; bit >= 0; bit--) {
         xr = ll_small_sqrmod_sloppy(xr, n, minv);
@@ -343,7 +343,7 @@ static u128 ll_small_2_powmod(u128 d, int ebits, u128 n, u128 minv) {
  * @param m1_out 可选输出指针，非空且命中 a^((n-1)/2) == -1 (mod n) 时置 1
  * @return 通过该基底强伪素数检测返回 1，否则返回 0
  */
-static inline int ll_small_sprp_stage2(u128 y, slong t, u128 n, u128 minv, int* m1_out) {
+static inline int ll_small_sprp_stage2(u128 y, mp_slimb_t t, u128 n, u128 minv, int* m1_out) {
     u128 nm1 = n - 1;
 
     if (y == 1) return 1;
@@ -351,7 +351,7 @@ static inline int ll_small_sprp_stage2(u128 y, slong t, u128 n, u128 minv, int* 
         if (m1_out != NULL && t == 1) *m1_out = 1;
         return 1;
     }
-    for (slong rem = t - 1; rem > 0; rem--) {
+    for (mp_slimb_t rem = t - 1; rem > 0; rem--) {
         y = ll_small_sqrmod(y, n, minv);
         if (y == nm1) {
             if (m1_out != NULL && rem == 1) *m1_out = 1;
@@ -378,14 +378,14 @@ static inline int ll_small_sprp_stage2(u128 y, slong t, u128 n, u128 minv, int* 
  */
 static void ll_small_powmod_3(
     u128* y1, u128* y2, u128* y3,
-    ulong b1, ulong b2, ulong b3, u128 d, int ebits, u128 n, u128 minv
+    mp_limb_t b1, mp_limb_t b2, mp_limb_t b3, u128 d, int ebits, u128 n, u128 minv
 ) {
     u128 xr, yr, zr;
     int bit;
 
     if (ebits >= 3) {
-        ulong bit1 = (ulong)(d >> (ebits - 2)) & 1;
-        ulong bit2 = (ulong)(d >> (ebits - 3)) & 1;
+        mp_limb_t bit1 = (mp_limb_t)(d >> (ebits - 2)) & 1;
+        mp_limb_t bit2 = (mp_limb_t)(d >> (ebits - 3)) & 1;
 
         xr = b1 * b1;
         yr = b2 * b2;
@@ -411,8 +411,8 @@ static void ll_small_powmod_3(
         bit = ebits - 2;
     }
 
-    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
-    ulong minv1 = _u128high(minv);
+    mp_limb_t n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    mp_limb_t minv1 = _u128high(minv);
 
     for (; bit >= 0; bit--) {
         xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
@@ -443,14 +443,14 @@ static void ll_small_powmod_3(
  * @note 专供 SW 11 基底档处理末尾 {31, 37} 双基底。
  */
 static void ll_small_powmod_2ch(
-    u128* y1, u128* y2, ulong b1, ulong b2, u128 d, int ebits, u128 n, u128 minv
+    u128* y1, u128* y2, mp_limb_t b1, mp_limb_t b2, u128 d, int ebits, u128 n, u128 minv
 ) {
     u128 xr, yr;
     int bit;
 
     if (ebits >= 3) {
-        ulong bit1 = (ulong)(d >> (ebits - 2)) & 1;
-        ulong bit2 = (ulong)(d >> (ebits - 3)) & 1;
+        mp_limb_t bit1 = (mp_limb_t)(d >> (ebits - 2)) & 1;
+        mp_limb_t bit2 = (mp_limb_t)(d >> (ebits - 3)) & 1;
 
         xr = b1 * b1;
         yr = b2 * b2;
@@ -471,8 +471,8 @@ static void ll_small_powmod_2ch(
         bit = ebits - 2;
     }
 
-    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
-    ulong minv1 = _u128high(minv);
+    mp_limb_t n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    mp_limb_t minv1 = _u128high(minv);
 
     for (; bit >= 0; bit--) {
         xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
@@ -497,8 +497,8 @@ static void ll_small_powmod_2ch(
  * @warning nb 仅支持 11 或 12，且 n 须小于 LMMP_IP2_SWBOUND。
  * @return 全部受测奇基底通过返回 1，检出合数返回 0
  */
-static int ll_small_is_prime_mr(u128 n, u128 minv, u128 d, int ebits, slong t, int nb) {
-    static const uchar bases[12] = {3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41};
+static int ll_small_is_prime_mr(u128 n, u128 minv, u128 d, int ebits, mp_slimb_t t, int nb) {
+    static const mp_byte_t bases[12] = {3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41};
     u128 y1, y2, y3;
     int j;
 
@@ -520,7 +520,7 @@ bool lmmp_ip2_ll_sprp2_(mp_limb_t lo, mp_limb_t hi, int* m1_out) {
     lmmp_param_assert(hi > 0 && (lo & 1) == 1 && hi < LMMP_IP2_LL_SPRP2_HI_BOUND);
 
     u128 n = ((u128)hi << 64) | lo;
-    slong t;
+    mp_slimb_t t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
     int ebits = ip2_bitlen_(d);
     u128 minv = ll_small_preinv(n);
@@ -530,7 +530,7 @@ bool lmmp_ip2_ll_sprp2_(mp_limb_t lo, mp_limb_t hi, int* m1_out) {
     return ll_small_sprp_stage2(y, t, n, minv, m1_out) != 0;
 }
 
-bool lmmp_ip2_ll_pow2_not_one_(mp_limb_t lo, mp_limb_t hi, ulong exp) {
+bool lmmp_ip2_ll_pow2_not_one_(mp_limb_t lo, mp_limb_t hi, mp_limb_t exp) {
     lmmp_param_assert(hi > 0 && (lo & 1) == 1 && hi < LMMP_IP2_LL_SPRP2_HI_BOUND && exp >= 1);
     u128 n = ((u128)hi << 64) | lo;
     u128 minv = ll_small_preinv(n);
@@ -547,9 +547,9 @@ bool lmmp_ip2_ll_pow2_not_one_(mp_limb_t lo, mp_limb_t hi, ulong exp) {
  * @return 非规范剩余（范围 [0, 3*n)）
  * @warning 须满足中间积 x = a * mult < 2^128 且 x1 * minv1 < B^2。
  */
-static inline u128 ll_small_mul_r3n(u128 a, ulong mult, u128 n, ulong minv1) {
+static inline u128 ll_small_mul_r3n(u128 a, mp_limb_t mult, u128 n, mp_limb_t minv1) {
     u128 x = a * mult;
-    ulong q = _umul64to64hi_(_u128high(x), minv1);
+    mp_limb_t q = _umul64to64hi_(_u128high(x), minv1);
 
     return x - (u128)q * n;
 }
@@ -565,7 +565,7 @@ static inline u128 ll_small_mul_r3n(u128 a, ulong mult, u128 n, ulong minv1) {
  * @note 供伪平方测试在 [2^92.42, 2^93.41) 区间做基底 2 SPRP 使用。
  */
 static u128 ll_small_2_powmod_2bit_r3n(u128 d, int ebits, u128 n, u128 minv) {
-    ulong minv1 = _u128high(minv);
+    mp_limb_t minv1 = _u128high(minv);
     u128 r;
     int pos;
 
@@ -573,16 +573,16 @@ static u128 ll_small_2_powmod_2bit_r3n(u128 d, int ebits, u128 n, u128 minv) {
         r = 2;
         pos = ebits - 3;
     } else {
-        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        mp_limb_t w = (mp_limb_t)(d >> (ebits - 2)) & 3;
         r = (u128)1 << w;
         pos = ebits - 4;
     }
     for (; pos >= 0; pos -= 2) {
-        ulong w;
+        mp_limb_t w;
         r = ll_small_sqrmod_sloppy(r, n, minv);
         r = ll_small_sqrmod_sloppy(r, n, minv);
-        w = (ulong)(d >> pos) & 3;
-        if (w) r = ll_small_mul_r3n(r, (ulong)1 << w, n, minv1);
+        w = (mp_limb_t)(d >> pos) & 3;
+        if (w) r = ll_small_mul_r3n(r, (mp_limb_t)1 << w, n, minv1);
     }
     return ll_small_reduce2_precise(r, n, minv1);
 }
@@ -597,7 +597,7 @@ static u128 ll_small_2_powmod_2bit_r3n(u128 d, int ebits, u128 n, u128 minv) {
  * @return 规范剩余 b^d mod n
  * @warning 须满足 hi < LMMP_IP2_LL_UNRED227_HI_BOUND 且 b <= 227。
  */
-static u128 ll_small_powmod_1_unred(ulong b, u128 d, int ebits, u128 n, u128 minv) {
+static u128 ll_small_powmod_1_unred(mp_limb_t b, u128 d, int ebits, u128 n, u128 minv) {
     u128 r = b;
 
     for (int bit = ebits - 2; bit >= 0; bit--) {
@@ -624,13 +624,13 @@ static u128 ll_small_powmod_1_unred(ulong b, u128 d, int ebits, u128 n, u128 min
  */
 static void ll_small_powmod_3_2bit_r3n(
     u128* y1, u128* y2, u128* y3,
-    ulong b1, ulong b2, ulong b3, u128 d, int ebits, u128 n, u128 minv
+    mp_limb_t b1, mp_limb_t b2, mp_limb_t b3, u128 d, int ebits, u128 n, u128 minv
 ) {
-    ulong t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
-    ulong t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
-    ulong t3[4] = {1, b3, b3 * b3, b3 * b3 * b3};
-    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
-    ulong minv1 = _u128high(minv);
+    mp_limb_t t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
+    mp_limb_t t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
+    mp_limb_t t3[4] = {1, b3, b3 * b3, b3 * b3 * b3};
+    mp_limb_t n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    mp_limb_t minv1 = _u128high(minv);
     u128 xr, yr, zr;
     int pos;
 
@@ -638,19 +638,19 @@ static void ll_small_powmod_3_2bit_r3n(
         xr = b1; yr = b2; zr = b3;
         pos = ebits - 3;
     } else {
-        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        mp_limb_t w = (mp_limb_t)(d >> (ebits - 2)) & 3;
         xr = t1[w]; yr = t2[w]; zr = t3[w];
         pos = ebits - 4;
     }
     for (; pos >= 0; pos -= 2) {
-        ulong w;
+        mp_limb_t w;
         xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
         yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
         zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
         xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
         yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
         zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
-        w = (ulong)(d >> pos) & 3;
+        w = (mp_limb_t)(d >> pos) & 3;
         if (w) {
             xr = ll_small_mul_r3n(xr, t1[w], n, minv1);
             yr = ll_small_mul_r3n(yr, t2[w], n, minv1);
@@ -673,9 +673,9 @@ static void ll_small_powmod_3_2bit_r3n(
  * @warning 须满足 6*n < 2^96 且 b <= 1625。
  * @note 供伪平方测试处理 3 链分组余下的单条奇素数基底。
  */
-static u128 ll_small_powmod_1_2bit_r3n(ulong b, u128 d, int ebits, u128 n, u128 minv) {
-    ulong tbl[4] = {1, b, b * b, b * b * b};
-    ulong minv1 = _u128high(minv);
+static u128 ll_small_powmod_1_2bit_r3n(mp_limb_t b, u128 d, int ebits, u128 n, u128 minv) {
+    mp_limb_t tbl[4] = {1, b, b * b, b * b * b};
+    mp_limb_t minv1 = _u128high(minv);
     u128 xr;
     int pos;
 
@@ -683,15 +683,15 @@ static u128 ll_small_powmod_1_2bit_r3n(ulong b, u128 d, int ebits, u128 n, u128 
         xr = b;
         pos = ebits - 3;
     } else {
-        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        mp_limb_t w = (mp_limb_t)(d >> (ebits - 2)) & 3;
         xr = tbl[w];
         pos = ebits - 4;
     }
     for (; pos >= 0; pos -= 2) {
-        ulong w;
+        mp_limb_t w;
         xr = ll_small_sqrmod_sloppy(xr, n, minv);
         xr = ll_small_sqrmod_sloppy(xr, n, minv);
-        w = (ulong)(d >> pos) & 3;
+        w = (mp_limb_t)(d >> pos) & 3;
         if (w) xr = ll_small_mul_r3n(xr, tbl[w], n, minv1);
     }
     return ll_small_reduce2_precise(xr, n, minv1);
@@ -708,8 +708,8 @@ static u128 ll_small_powmod_1_2bit_r3n(ulong b, u128 d, int ebits, u128 n, u128 
  * @warning 须满足 6*n < 2^96 且 b < 2^32。
  * @note 供伪平方测试在 n == 1 (mod 8) 额外搜索 -1 见证时使用。
  */
-static u128 ll_small_powmod_1_1bit_r3n(ulong b, u128 d, int ebits, u128 n, u128 minv) {
-    ulong minv1 = _u128high(minv);
+static u128 ll_small_powmod_1_1bit_r3n(mp_limb_t b, u128 d, int ebits, u128 n, u128 minv) {
+    mp_limb_t minv1 = _u128high(minv);
     u128 xr = b;
 
     for (int bit = ebits - 2; bit >= 0; bit--) {
@@ -724,7 +724,7 @@ int lmmp_ip2_ll_small_psquare_mr_(mp_limb_t lo, mp_limb_t hi, int cnt) {
     lmmp_debug_assert(cnt > 0 && cnt <= 54);
 
     u128 n = ((u128)hi << 64) | lo;
-    slong t;
+    mp_slimb_t t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
     int ebits = ip2_bitlen_(d);
     u128 minv = ll_small_preinv(n);
@@ -776,7 +776,7 @@ int lmmp_ip2_ll_small_psquare_mr_(mp_limb_t lo, mp_limb_t hi, int cnt) {
 }
 
 /* [2^64, 2^70) 8 基底 {2,3,5,7,11,13,17,19} 强伪素数分桶例外表（按 hi in [1..63] 分桶升序） */
-static const uchar mr8_exc53_ofs[65] = {
+static const mp_byte_t mr8_exc53_ofs[65] = {
      0,  0,  1,  6, 10, 11, 13, 13, 14, 14, 15, 17, 19, 21, 22, 22,
     23, 23, 23, 23, 23, 23, 24, 25, 25, 25, 25, 25, 25, 25, 25, 27,
     29, 29, 30, 31, 32, 32, 33, 34, 35, 37, 37, 37, 37, 37, 39, 40,
@@ -784,7 +784,7 @@ static const uchar mr8_exc53_ofs[65] = {
     53,
 };
 
-static const ulong mr8_exc53_lo[53] = {
+static const mp_limb_t mr8_exc53_lo[53] = {
     0x8f89e609e434355dULL, 0x04bf2b63eb267165ULL, 0x124911d90018381dULL,
     0x3c3db80e80e53bd1ULL, 0x5e507fa4e4fcd565ULL, 0xee9ba63cf38b11b5ULL,
     0x1d263df78e57d245ULL, 0x600dbc66988f04f5ULL, 0xa1ae3f2b57f7d875ULL,
@@ -811,11 +811,11 @@ static const ulong mr8_exc53_lo[53] = {
  * @return 命中例外强伪素数返回 1，否则返回 0
  */
 static inline int ip2_mr8_is_exception(u128 n) {
-    ulong hi = _u128high(n), lo = _u128low(n);
+    mp_limb_t hi = _u128high(n), lo = _u128low(n);
     lmmp_debug_assert(hi < LMMP_IP2_MR8_HI_BOUND);
-    uint end = mr8_exc53_ofs[hi + 1];
+    mp_hlimb_t end = mr8_exc53_ofs[hi + 1];
 
-    for (uint i = mr8_exc53_ofs[hi]; i < end; i++) {
+    for (mp_hlimb_t i = mr8_exc53_ofs[hi]; i < end; i++) {
         if (mr8_exc53_lo[i] >= lo) return mr8_exc53_lo[i] == lo;
     }
     return 0;
@@ -837,13 +837,13 @@ static inline int ip2_mr8_is_exception(u128 n) {
  */
 static void ll_small_powmod_3_2bit(
     u128* y1, u128* y2, u128* y3,
-    ulong b1, ulong b2, ulong b3, u128 d, int ebits, u128 n, u128 minv
+    mp_limb_t b1, mp_limb_t b2, mp_limb_t b3, u128 d, int ebits, u128 n, u128 minv
 ) {
-    ulong t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
-    ulong t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
-    ulong t3[4] = {1, b3, b3 * b3, b3 * b3 * b3};
-    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
-    ulong minv1 = _u128high(minv);
+    mp_limb_t t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
+    mp_limb_t t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
+    mp_limb_t t3[4] = {1, b3, b3 * b3, b3 * b3 * b3};
+    mp_limb_t n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    mp_limb_t minv1 = _u128high(minv);
     u128 xr, yr, zr;
     int pos;
 
@@ -851,19 +851,19 @@ static void ll_small_powmod_3_2bit(
         xr = b1; yr = b2; zr = b3;
         pos = ebits - 3;
     } else {
-        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        mp_limb_t w = (mp_limb_t)(d >> (ebits - 2)) & 3;
         xr = t1[w]; yr = t2[w]; zr = t3[w];
         pos = ebits - 4;
     }
     for (; pos >= 0; pos -= 2) {
-        ulong w;
+        mp_limb_t w;
         xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
         yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
         zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
         xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
         yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
         zr = ll_small_sqrmod_sloppy_8(zr, np, n0, minv);
-        w = (ulong)(d >> pos) & 3;
+        w = (mp_limb_t)(d >> pos) & 3;
         if (w) {
             xr *= t1[w];
             yr *= t2[w];
@@ -888,12 +888,12 @@ static void ll_small_powmod_3_2bit(
  * @warning 仅适用于 hi < LMMP_IP2_MR8_HI_BOUND 且 max(b) <= 19，保证 6*n*19^3 < 2^96。
  */
 static void ll_small_powmod_2ch_2bit(
-    u128* y1, u128* y2, ulong b1, ulong b2, u128 d, int ebits, u128 n, u128 minv
+    u128* y1, u128* y2, mp_limb_t b1, mp_limb_t b2, u128 d, int ebits, u128 n, u128 minv
 ) {
-    ulong t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
-    ulong t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
-    ulong n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
-    ulong minv1 = _u128high(minv);
+    mp_limb_t t1[4] = {1, b1, b1 * b1, b1 * b1 * b1};
+    mp_limb_t t2[4] = {1, b2, b2 * b2, b2 * b2 * b2};
+    mp_limb_t n0 = _u128low(n), np = n0 + (_u128high(n) << 32);
+    mp_limb_t minv1 = _u128high(minv);
     u128 xr, yr;
     int pos;
 
@@ -901,17 +901,17 @@ static void ll_small_powmod_2ch_2bit(
         xr = b1; yr = b2;
         pos = ebits - 3;
     } else {
-        ulong w = (ulong)(d >> (ebits - 2)) & 3;
+        mp_limb_t w = (mp_limb_t)(d >> (ebits - 2)) & 3;
         xr = t1[w]; yr = t2[w];
         pos = ebits - 4;
     }
     for (; pos >= 0; pos -= 2) {
-        ulong w;
+        mp_limb_t w;
         xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
         yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
         xr = ll_small_sqrmod_sloppy_8(xr, np, n0, minv);
         yr = ll_small_sqrmod_sloppy_8(yr, np, n0, minv);
-        w = (ulong)(d >> pos) & 3;
+        w = (mp_limb_t)(d >> pos) & 3;
         if (w) {
             xr *= t1[w];
             yr *= t2[w];
@@ -930,7 +930,7 @@ static void ll_small_powmod_2ch_2bit(
  * @param t 二次幂指标 t = v_2(n - 1)
  * @return 通过 {3..19} 检验且未命中 53 项例外表返回 1，否则返回 0
  */
-static int ll_small_is_prime_mr8(u128 n, u128 minv, u128 d, int ebits, slong t) {
+static int ll_small_is_prime_mr8(u128 n, u128 minv, u128 d, int ebits, mp_slimb_t t) {
     u128 y1, y2, y3;
 
     ll_small_powmod_3_2bit(&y1, &y2, &y3, 3, 5, 7, d, ebits, n, minv);
@@ -953,7 +953,7 @@ bool lmmp_ip2_sw_(mp_limb_t lo, mp_limb_t hi) {
     u128 n = ((u128)hi << 64) | lo;
     lmmp_param_assert(hi > 0 && (lo & 1) == 1 && n < LMMP_IP2_SWBOUND);
 
-    slong t;
+    mp_slimb_t t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
     int ebits = ip2_bitlen_(d);
     u128 minv = ll_small_preinv(n);

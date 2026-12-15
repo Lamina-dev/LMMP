@@ -20,20 +20,16 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-// 线程局部栈与内存池的大小，单位为字节。
-#define MP_UCHAR_MAX (0xff)
-#define MP_USHORT_MAX (0xffff)
-#define MP_UINT_MAX (0xffffffff)
-#define MP_ULONG_MAX (0xffffffffffffffffull)
+#define MP_BYTE_MAX (0xff)
+#define MP_QLIMB_MAX (0xffff)
+#define MP_HLIMB_MAX (0xffffffff)
 #define MP_SIZE_MAX ((mp_size_t)0xffffffffffffffffULL)
-#define MP_CHAR_BITS (8)
-#define MP_SHORT_BITS (16)
-#define MP_INT_BITS (32)
-#define MP_LONG_BITS (64)
-#define MP_CHAR_BYTES (1)
-#define MP_SHORT_BYTES (2)
-#define MP_INT_BYTES (4)
-#define MP_LONG_BYTES (8)
+#define MP_BYTE_BITS (8)
+#define MP_QLIMB_BITS (16)
+#define MP_HLIMB_BITS (32)
+#define MP_BYTE_BYTES (1)
+#define MP_QLIMB_BYTES (2)
+#define MP_HLIMB_BYTES (4)
 // B / 2
 #define LIMB_B_2 (0x8000000000000000ull)
 // B / 4

@@ -31,8 +31,8 @@ LMMP_VECT_CONSERVATIVE
 
 /* 合并段 acc 与一个 <d 的项相加，和可达 2d-2，d 接近 B 时溢出 64 位。
    s<acc 捕获第 129 位，此时真和 >=B>d，与 s>=d 一样减 d（回绕即真值）。 */
-static inline ulong add_mod(ulong acc, ulong x, ulong d) {
-    ulong s = acc + x;
+static inline mp_limb_t add_mod(mp_limb_t acc, mp_limb_t x, mp_limb_t d) {
+    mp_limb_t s = acc + x;
     return (s < acc || s >= d) ? s - d : s;
 }
 
@@ -45,19 +45,19 @@ mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
     lmmp_param_assert(r2 < d);
 
     mp_size_t L = na >> 2, t = na & 3;
-    ulong bw = r2, wm = base;
+    mp_limb_t bw = r2, wm = base;
     for (mp_size_t ee = L; ee; ee >>= 1) {
         if (ee & 1) wm = mont1_mul(wm, bw, d, dinv);
         bw = mont1_mul(bw, bw, d, dinv);
     }
-    ulong bt = r2;
+    mp_limb_t bt = r2;
     for (mp_size_t k = 1; k < t; ++k) bt = mont1_mul(bt, r2, d, dinv);
 
     const mp_limb_t *p0 = numa + t,         *p1 = numa + t + L, *p2 = numa + t + 2 * L,
                     *p3 = numa + t + 3 * L,  *e = numa + t + L;
-    ulong c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+    mp_limb_t c0 = 0, c1 = 0, c2 = 0, c3 = 0;
     while (p0 < e) {
-        ulong s, l, q;
+        mp_limb_t s, l, q;
         s = *p0++;
         l = s - c0;
         q = l * dinv;
@@ -75,13 +75,13 @@ mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
         q = l * dinv;
         c3 = _u128high((u128)q * d) + (s < c3);
     }
-    ulong cb = 0;
+    mp_limb_t cb = 0;
     for (mp_size_t i = 0; i < t; ++i) {
-        ulong s = numa[i], l = s - cb;
-        ulong q = l * dinv;
+        mp_limb_t s = numa[i], l = s - cb;
+        mp_limb_t q = l * dinv;
         cb = _u128high((u128)q * d) + (s < cb);
     }
-    ulong cj[4] = {c0, c1, c2, c3}, wT = wm, acc = 0;
+    mp_limb_t cj[4] = {c0, c1, c2, c3}, wT = wm, acc = 0;
     for (int j = 0; j < 3; ++j) {
         acc = add_mod(acc, mont1_mul(cj[j], wm, d, dinv), d);
         wm = mont1_mul(wm, wT, d, dinv);
@@ -101,20 +101,20 @@ mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
     lmmp_param_assert(r2 < d);
 
     mp_size_t L = na >> 3, t = na & 7;
-    ulong bw = r2, wm = base;
+    mp_limb_t bw = r2, wm = base;
     for (mp_size_t ee = L; ee; ee >>= 1) {
         if (ee & 1) wm = mont1_mul(wm, bw, d, dinv);
         bw = mont1_mul(bw, bw, d, dinv);
     }
-    ulong bt = r2;
+    mp_limb_t bt = r2;
     for (mp_size_t k = 1; k < t; ++k) bt = mont1_mul(bt, r2, d, dinv);
 
     const mp_limb_t *p0 = numa + t,         *p1 = numa + t + L,     *p2 = numa + t + 2 * L,
                     *p3 = numa + t + 3 * L, *p4 = numa + t + 4 * L, *p5 = numa + t + 5 * L,
                     *p6 = numa + t + 6 * L, *p7 = numa + t + 7 * L,  *e = numa + t + L;
-    ulong c0 = 0, c1 = 0, c2 = 0, c3 = 0, c4 = 0, c5 = 0, c6 = 0, c7 = 0;
+    mp_limb_t c0 = 0, c1 = 0, c2 = 0, c3 = 0, c4 = 0, c5 = 0, c6 = 0, c7 = 0;
     while (p0 < e) {
-        ulong s, l, q;
+        mp_limb_t s, l, q;
         s = *p0++;
         l = s - c0;
         q = l * dinv;
@@ -148,13 +148,13 @@ mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
         q = l * dinv;
         c7 = _u128high((u128)q * d) + (s < c7);
     }
-    ulong cb = 0;
+    mp_limb_t cb = 0;
     for (mp_size_t i = 0; i < t; ++i) {
-        ulong s = numa[i], l = s - cb;
-        ulong q = l * dinv;
+        mp_limb_t s = numa[i], l = s - cb;
+        mp_limb_t q = l * dinv;
         cb = _u128high((u128)q * d) + (s < cb);
     }
-    ulong cj[8] = {c0, c1, c2, c3, c4, c5, c6, c7}, wT = wm, acc = 0;
+    mp_limb_t cj[8] = {c0, c1, c2, c3, c4, c5, c6, c7}, wT = wm, acc = 0;
     for (int j = 0; j < 7; ++j) {
         acc = add_mod(acc, mont1_mul(cj[j], wm, d, dinv), d);
         wm = mont1_mul(wm, wT, d, dinv);

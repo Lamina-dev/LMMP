@@ -29,7 +29,7 @@
 #include "impl/prime_table.h"
 
 
-static inline mp_size_t fac_size_lower(uint n) {
+static inline mp_size_t fac_size_lower(mp_hlimb_t n) {
     if (n < 20) {
         return 0;
     } else {
@@ -39,7 +39,7 @@ static inline mp_size_t fac_size_lower(uint n) {
     }
 }
 
-static inline mp_size_t fac_size_bigger(uint n) {
+static inline mp_size_t fac_size_bigger(mp_hlimb_t n) {
     if (n < 20) {
         return 64;
     } else {
@@ -49,12 +49,12 @@ static inline mp_size_t fac_size_bigger(uint n) {
     }
 }
 
-mp_size_t lmmp_multinomial_size_(const uintp r, uint m, ulong* restrict n) {
-    ulong n_ret = 0;
-    uint i = 0;
+mp_size_t lmmp_multinomial_size_(const mp_hlimb_t* r, mp_hlimb_t m, mp_limb_t* restrict n) {
+    mp_limb_t n_ret = 0;
+    mp_hlimb_t i = 0;
     for (; i < m; ++i) n_ret += r[i];
 
-    lmmp_param_assert(n_ret <= MP_UINT_MAX);
+    lmmp_param_assert(n_ret <= MP_HLIMB_MAX);
     lmmp_param_assert(n_ret > 0);
     *n = n_ret;
     mp_size_t rn = fac_size_bigger(n_ret);
@@ -66,15 +66,15 @@ mp_size_t lmmp_multinomial_size_(const uintp r, uint m, ulong* restrict n) {
     return rn + 2;
 }
 
-static inline uint count_factors(fac_ptr fac, uint nfactors, uint n, const uintp r, uint m, uint p) {
-    uint pn = n;
-    uint e = 0;
-    ulong inv = MP_ULONG_MAX / p + 1;
+static inline mp_hlimb_t count_factors(fac_ptr fac, mp_hlimb_t nfactors, mp_hlimb_t n, const mp_hlimb_t* r, mp_hlimb_t m, mp_hlimb_t p) {
+    mp_hlimb_t pn = n;
+    mp_hlimb_t e = 0;
+    mp_limb_t inv = LIMB_MAX / p + 1;
     while (pn > 0) {
         _udiv32by32_q_preinv(pn, pn, inv);
         e += pn;
     }
-    for (uint i = 0; i < m; ++i) {
+    for (mp_hlimb_t i = 0; i < m; ++i) {
         pn = r[i];
         while (pn > 0) {
             _udiv32by32_q_preinv(pn, pn, inv);
@@ -88,46 +88,46 @@ static inline uint count_factors(fac_ptr fac, uint nfactors, uint n, const uintp
     return nfactors;
 }
 
-static inline uint factor_size_int(mp_size_t rn, uint n) {
+static inline mp_hlimb_t factor_size_int(mp_size_t rn, mp_hlimb_t n) {
     /*
      使用类似组合数的思路来估计缓冲区大小。
     */
-    ulong approx1 = rn * 8;
-    lmmp_debug_assert(rn * 8 <= MP_UINT_MAX);
-    ulong approx2 = lmmp_prime_size_(n);
+    mp_limb_t approx1 = rn * 8;
+    lmmp_debug_assert(rn * 8 <= MP_HLIMB_MAX);
+    mp_limb_t approx2 = lmmp_prime_size_(n);
     return approx1 < approx2 ? approx1 : approx2;
 }
 
-static inline ushort factor_size_short(mp_size_t rn) {
-    ushort approx1 = rn * 8;
-    lmmp_debug_assert(rn * 8 <= MP_USHORT_MAX);
+static inline mp_qlimb_t factor_size_short(mp_size_t rn) {
+    mp_qlimb_t approx1 = rn * 8;
+    lmmp_debug_assert(rn * 8 <= MP_QLIMB_MAX);
     return approx1;
 }
 
 static mp_size_t lmmp_odd_multinomial_ushort_(
           mp_ptr    restrict dst,
           mp_size_t           rn,
-          uint                 n,
-    const uintp     restrict   r,
-          uint                 m
+          mp_hlimb_t                 n,
+    const mp_hlimb_t*     restrict   r,
+          mp_hlimb_t                 m
 ) {
     if (n < ODD_FACTORIAL_SIZE) {
-        lmmp_odd_nPr_ushort_(dst, rn, n, n);
+        lmmp_odd_nPr_ushort_(dst, rn, (mp_qlimb_t)n, (mp_qlimb_t)n);
         mp_limb_t t = 0;
-        for (uint i = 0; i < m; ++i) {
-            lmmp_odd_nPr_ushort_(&t, 1, r[i], r[i]);
+        for (mp_hlimb_t i = 0; i < m; ++i) {
+            lmmp_odd_nPr_ushort_(&t, 1, (mp_qlimb_t)r[i], (mp_qlimb_t)r[i]);
             dst[0] /= t;
         }
         return 1;
     } else {
         TEMP_DECL;
-        ushort primen = lmmp_prime_cnt16_(n);
-        ushort nfactors = factor_size_short(rn);
+        mp_qlimb_t primen = lmmp_prime_cnt16_(n);
+        mp_qlimb_t nfactors = factor_size_short(rn);
         nfactors = primen < nfactors ? primen : nfactors;
         fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
         nfactors = 0;
-        for (ushort i = 1; i < primen; ++i) {
-            ushort p = prime_short_table[i];
+        for (mp_qlimb_t i = 1; i < primen; ++i) {
+            mp_qlimb_t p = prime_short_table[i];
             nfactors = count_factors(fac, nfactors, n, r, m, p);
         }
 
@@ -138,10 +138,10 @@ static mp_size_t lmmp_odd_multinomial_ushort_(
     }
 }
 
-static mp_size_t lmmp_odd_multinomial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, const uintp restrict r, uint m) {
+static mp_size_t lmmp_odd_multinomial_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, const mp_hlimb_t* restrict r, mp_hlimb_t m) {
     lmmp_prime_int_table_init_(n);
     TEMP_DECL;
-    uint nfactors = factor_size_int(rn, n);
+    mp_hlimb_t nfactors = factor_size_int(rn, n);
     fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
 
     nfactors = 0;
@@ -149,7 +149,7 @@ static mp_size_t lmmp_odd_multinomial_uint_(mp_ptr restrict dst, mp_size_t rn, u
     lmmp_prime_cache_init_(&cache, n);
     while (cache.is_end == 0) {
         lmmp_prime_cache_next_(&cache);
-        for (uint i = 0; i < cache.size; ++i) {
+        for (mp_hlimb_t i = 0; i < cache.size; ++i) {
             nfactors = count_factors(fac, nfactors, n, r, m, cache.pp[i]);
         }
     }
@@ -164,9 +164,9 @@ static mp_size_t lmmp_odd_multinomial_uint_(mp_ptr restrict dst, mp_size_t rn, u
 #define MULTINOMIAL_SHORT_LIMIT (0xffff)
 #define MULTINOMIAL_INT_LIMIT (0xffffffff)
 
-mp_size_t lmmp_multinomial_(mp_ptr restrict dst, mp_size_t rn, uint n, const uintp restrict r, uint m) {
+mp_size_t lmmp_multinomial_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, const mp_hlimb_t* restrict r, mp_hlimb_t m) {
     mp_size_t shl = n - lmmp_limb_popcnt_(n);
-    for (uint j = 0; j < m; ++j) {
+    for (mp_hlimb_t j = 0; j < m; ++j) {
         shl += lmmp_limb_popcnt_(r[j]);
         shl -= r[j];
     }

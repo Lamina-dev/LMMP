@@ -45,7 +45,7 @@
         rsq = true;                                    \
     }
 
-mp_size_t lmmp_pow_win2_(mp_ptr restrict dst, mp_size_t rn, mp_srcptr restrict base, mp_size_t n, ulong exp) {
+mp_size_t lmmp_pow_win2_(mp_ptr restrict dst, mp_size_t rn, mp_srcptr restrict base, mp_size_t n, mp_limb_t exp) {
     lmmp_param_assert(exp > 0);
     lmmp_param_assert(n > 0);
     lmmp_param_assert(dst != NULL);

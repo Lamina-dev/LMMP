@@ -35,12 +35,12 @@
 */
 
 TEST_CASE("numth/combin", nPr_nCr_degenerate_boundaries) {
-    const ulong npr_ns[] = {0ull, 1ull, 2ull, 3ull, 5ull, 10ull, 12ull};
+    const mp_limb_t npr_ns[] = {0ull, 1ull, 2ull, 3ull, 5ull, 10ull, 12ull};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(npr_ns); ++n_index) {
-        ulong n = npr_ns[n_index];
-        const ulong npr_rs[] = {0ull, 1ull, n};
+        mp_limb_t n = npr_ns[n_index];
+        const mp_limb_t npr_rs[] = {0ull, 1ull, n};
         for (size_t r_index = 0; r_index < ARRAY_SIZE(npr_rs); ++r_index) {
-            ulong r = npr_rs[r_index];
+            mp_limb_t r = npr_rs[r_index];
             if (r > n) continue;
             mp_bitcnt_t bits = 0;
             mp_size_t need = lmmp_nPr_size_(n, r, &bits);
@@ -57,9 +57,9 @@ TEST_CASE("numth/combin", nPr_nCr_degenerate_boundaries) {
                 // nPr(n, n) == n!：库 factorial 交叉（长度一律取返回值，
                 // size_ 含冗余、缓冲高位为未初始化内存）
                 mp_bitcnt_t fb = 0;
-                mp_size_t fn = lmmp_factorial_size_((uint)n, &fb);
+                mp_size_t fn = lmmp_factorial_size_((mp_hlimb_t)n, &fb);
                 mp_ptr f = alloc_limbs(fn + 2);
-                mp_size_t fl = lmmp_factorial_(f, fb, fn, (uint)n);
+                mp_size_t fl = lmmp_factorial_(f, fb, fn, (mp_hlimb_t)n);
                 TEST_CHECK(mpn_eq(dst, need + 2, f, fl));  // dst 已零化，容量域比较安全
                 TEST_CHECK_EQ(rn, fl);  // 同值规范化长度必等，防高位零掩盖
                 lmmp_free(f);
@@ -68,13 +68,13 @@ TEST_CASE("numth/combin", nPr_nCr_degenerate_boundaries) {
         }
     }
 
-    const uint ncr_ns[] = {0u, 1u, 2u, 5u, 10u, 20u};
+    const mp_hlimb_t ncr_ns[] = {0u, 1u, 2u, 5u, 10u, 20u};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(ncr_ns); ++n_index) {
-        uint n = ncr_ns[n_index];
-        uint half = n / 2;
-        const uint ncr_rs[] = {0u, 1u, half};
+        mp_hlimb_t n = ncr_ns[n_index];
+        mp_hlimb_t half = n / 2;
+        const mp_hlimb_t ncr_rs[] = {0u, 1u, half};
         for (size_t r_index = 0; r_index < ARRAY_SIZE(ncr_rs); ++r_index) {
-            uint r = ncr_rs[r_index];
+            mp_hlimb_t r = ncr_rs[r_index];
             if (r > half) continue; /* nCr 要求 r <= n/2 */
             mp_bitcnt_t bits = 0;
             mp_size_t need = lmmp_nCr_size_(n, r, &bits);
@@ -110,7 +110,7 @@ TEST_CASE("numth/combin", nPr_nCr_degenerate_boundaries) {
     }
 
     {
-        ulong n = 0xffff;
+        mp_limb_t n = 0xffff;
         mp_bitcnt_t bits = 0;
         mp_size_t need = lmmp_nPr_size_(n, 1, &bits);
         mp_ptr dst = alloc_limbs(need + 2);

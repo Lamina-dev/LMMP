@@ -97,7 +97,7 @@ static bool coeff_bound_l(const mp_limb_t* v, mp_size_t vn, const mp_limb_t* g, 
 }
 
 // 标量贝祖：模同余检查（s*u + t*v ≡ g (mod p)，32 位素数集）
-static bool scalar_bezout(u64 u, u64 v, u64 g, slong s, slong t) {
+static bool scalar_bezout(u64 u, u64 v, u64 g, mp_slimb_t s, mp_slimb_t t) {
     u64 sa = s < 0 ? (u64)-s : (u64)s;
     u64 ta = t < 0 ? (u64)-t : (u64)t;
     for (int i = 0; i < MOD_P_CNT; ++i) {
@@ -127,8 +127,8 @@ TEST_CASE("numth/gcdext", gcdext_11) {
     // 穷举小值：恒等式 + 界 + 标量参考
     for (u64 u = 1; u <= 300; ++u) {
         for (u64 v = 1; v <= 300; ++v) {
-            slong s, t;
-            ulong g = lmmp_gcdext_11_(u, v, &s, &t);
+            mp_slimb_t s, t;
+            mp_limb_t g = lmmp_gcdext_11_(u, v, &s, &t);
             if (g != gcd_u64(u, v)) TEST_CHECK_MSG(false, "gcd mismatch");
             TEST_CHECK_MSG(scalar_bezout(u, v, g, s, t), "bezout identity");
             u64 sa = s < 0 ? (u64)-s : (u64)s;
@@ -143,15 +143,15 @@ TEST_CASE("numth/gcdext", gcdext_11) {
         u64 u = xorshift64(&seed), v = xorshift64(&seed);
         if (u == 0) u = 1;
         if (v == 0) v = 1;
-        slong s, t;
-        ulong g = lmmp_gcdext_11_(u, v, &s, &t);
+        mp_slimb_t s, t;
+        mp_limb_t g = lmmp_gcdext_11_(u, v, &s, &t);
         TEST_CHECK_MSG(scalar_bezout(u, v, g, s, t), "bezout identity random");
         TEST_CHECK_MSG(g == gcd_u64(u, v), "gcd random");
         u64 sa = s < 0 ? (u64)-s : (u64)s;
         TEST_CHECK_MSG(sa <= v / g / 2, "s bound random");  // 2*sa*g<=v 的无溢出形式
     }
     // 确定性边界：相等、整除、极值、t=NULL
-    slong s, t;
+    mp_slimb_t s, t;
     TEST_CHECK_EQ(lmmp_gcdext_11_(7, 7, &s, &t), 7u);
     TEST_CHECK(s == 0 && t == 1);
     TEST_CHECK_EQ(lmmp_gcdext_11_(UINT64_MAX, UINT64_MAX, &s, &t), UINT64_MAX);
@@ -348,7 +348,7 @@ TEST_CASE("numth/gcdext", gcdext_fibonacci) {
     const mp_size_t n_values[] = {3, 8, 20, 50, 90};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
         mp_size_t n = n_values[n_index];
-        ulong k = 3;
+        mp_limb_t k = 3;
         for (;; ++k) {
             if (lmmp_fibonacci_size_(k) >= n) break;
         }

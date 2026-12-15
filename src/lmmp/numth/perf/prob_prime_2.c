@@ -23,10 +23,10 @@
 #include "prime_pool.h"
 
 /* [lo,hi] 对池（65..128bit），hi 顶位起始；按 kind 过滤 */
-static mp_ptr pool_2(uint bits, mp_limb_t seed, PrimePool kind) {
+static mp_ptr pool_2(mp_hlimb_t bits, mp_limb_t seed, PrimePool kind) {
     if (bits < 65) bits = 65;
     if (bits > 128) bits = 128;
-    uint hb = bits - 64;
+    mp_hlimb_t hb = bits - 64;
     mp_ptr a = alloc_limbs(2 * POOL);
     for (int i = 0; i < POOL; i++) {
         lmmp_seed_random_(a + 2 * i, 2, seed + i, 1);
@@ -43,7 +43,7 @@ static mp_ptr pool_2(uint bits, mp_limb_t seed, PrimePool kind) {
     return a;
 }
 
-static double bench_prob_prime_2(uint bits, PrimePool kind, const bench_options *o) {
+static double bench_prob_prime_2(mp_hlimb_t bits, PrimePool kind, const bench_options *o) {
     if (bits < 65) bits = 65;
     if (bits > 128) bits = 128;
     mp_ptr a = pool_2(bits, 0xdeadbeefca01ull + bits, kind);
@@ -58,7 +58,7 @@ static double bench_prob_prime_2(uint bits, PrimePool kind, const bench_options 
     return us;
 }
 
-static double bench_prob_prime_2_notrial(uint bits, PrimePool kind, const bench_options *o) {
+static double bench_prob_prime_2_notrial(mp_hlimb_t bits, PrimePool kind, const bench_options *o) {
     if (bits < 65) bits = 65;
     if (bits > 128) bits = 128;
     mp_ptr a = pool_2(bits, 0xdeadbeefca02ull + bits, kind);
@@ -80,18 +80,18 @@ static double bench_prob_prime_2_notrial(uint bits, PrimePool kind, const bench_
 */
 
 static void run_prob_prime_2(void) {
-    const uint BITS[] = {65, 82, 96, 128};
+    const mp_hlimb_t BITS[] = {65, 82, 96, 128};
     for (size_t i = 0; i < ARRAY_SIZE(BITS); ++i) {
-        uint bits = BITS[i];
+        mp_hlimb_t bits = BITS[i];
         report_bits("prob_prime_2 odd", bits, bench_prob_prime_2(bits, PRIME_POOL_ODD, &bench_default));
     }
     report_bits("prob_prime_2 prime", 128, bench_prob_prime_2(128, PRIME_POOL_PRIME, &bench_default));
 }
 
 static void run_prob_prime_2_notrial(void) {
-    const uint BITS[] = {65, 128};
+    const mp_hlimb_t BITS[] = {65, 128};
     for (size_t i = 0; i < ARRAY_SIZE(BITS); ++i) {
-        uint bits = BITS[i];
+        mp_hlimb_t bits = BITS[i];
         report_bits("prob_prime_2_notrial odd", bits, bench_prob_prime_2_notrial(bits, PRIME_POOL_ODD, &bench_default));
     }
     report_bits("prob_prime_2_notrial coprime", 128, bench_prob_prime_2_notrial(128, PRIME_POOL_COPRIME, &bench_default));

@@ -115,27 +115,27 @@ mp_limb_t lmmp_mod_2p48sub1_(mp_srcptr p, mp_size_t n) {
     在模256下，完全平方数可能的结果仅占到大约 17.2%
 */
 
-static inline bool is_perfsqr_p9(uchar r) {
+static inline bool is_perfsqr_p9(mp_byte_t r) {
     return r == 0 || r == 1 || r == 4 || r == 7;
 }
 
-static inline bool is_perfsqr_p5(uchar r) {
+static inline bool is_perfsqr_p5(mp_byte_t r) {
     return r == 0 || r == 1 || r == 4;
 }
 
-static inline bool is_perfsqr_p7(uchar r) {
+static inline bool is_perfsqr_p7(mp_byte_t r) {
     return r == 0 || r == 1 || r == 2 || r == 4;
 }
 
-static inline bool is_perfsqr_p13(uchar r) {
+static inline bool is_perfsqr_p13(mp_byte_t r) {
     return r == 0 || r == 1 || r == 3 || r == 4 || r == 9 || r == 10 || r == 12;
 }
 
-static inline bool is_perfsqr_p17(uchar r) {
+static inline bool is_perfsqr_p17(mp_byte_t r) {
     return r == 0 || r == 1 || r == 2 || r == 4 || r == 8 || r == 9 || r == 13 || r == 15 || r == 16;
 }
 
-static inline bool is_perfsqr_p97(uchar r) {
+static inline bool is_perfsqr_p97(mp_byte_t r) {
     return r ==  0 || r ==  1 || r ==  2 || r ==  3 || r ==  4 || r ==  6 || r ==  8 || r ==  9 || r == 11 || r == 12 ||
            r == 16 || r == 18 || r == 22 || r == 24 || r == 25 || r == 27 || r == 31 || r == 32 || r == 33 || r == 35 ||
            r == 36 || r == 43 || r == 44 || r == 47 || r == 48 || r == 49 || r == 50 || r == 53 || r == 54 || r == 61 ||
@@ -143,38 +143,38 @@ static inline bool is_perfsqr_p97(uchar r) {
            r == 85 || r == 86 || r == 88 || r == 89 || r == 91 || r == 93 || r == 94 || r == 95 || r == 96;
 }
 
-static inline bool is_perfsqr_p241(ushort r) {
+static inline bool is_perfsqr_p241(mp_qlimb_t r) {
     static const uint64_t p241[] = {0x3C67A3116B15977F, 0x2FD21C174C8FA909, 0x98F24257C4CBA0E1, 0x0001FBA6A35A2317};
-    ushort elem = r / 64;
+    mp_qlimb_t elem = r / 64;
     lmmp_param_assert(elem < 4);
-    ushort bit = r % 64;
+    mp_qlimb_t bit = r % 64;
     return (p241[elem] >> bit) & 1ULL;
 }
 
-static inline bool is_perfsqr_p257(ushort r) {
+static inline bool is_perfsqr_p257(mp_qlimb_t r) {
     static const uint64_t p257[] = {0x7E16541DE6E7AB17, 0x1F76811C93128359, 0x6B052324E205BBE3, 0xA3579D9EE0A9A1FA,
                                      0x0000000000000001};
-    ushort elem = r / 64;
+    mp_qlimb_t elem = r / 64;
     lmmp_param_assert(elem < 5);
-    ushort bit = r % 64;
+    mp_qlimb_t bit = r % 64;
     return (p257[elem] >> bit) & 1ULL;
 }
 
-static inline bool is_perfsqr_p673(ushort r) {
+static inline bool is_perfsqr_p673(mp_qlimb_t r) {
     static const uint64_t p673[] = {0x85F744B13FA573DF, 0xC231D5979ABA4F21, 0xE944C76E98DD0C01, 0xD20E0F2BD993E915,
                                      0x616259FB225208AB, 0x7E691A18F8B7B47C, 0x53C1C12F54412913, 0xDB8C8A5EA25F266F,
                                      0xA6AE310E00C2EC65, 0x348BBE8613C97567, 0x00000001EF3A97F2};
-    ushort elem = r / 64;
+    mp_qlimb_t elem = r / 64;
     lmmp_param_assert(elem < 11);
-    ushort bit = r % 64;
+    mp_qlimb_t bit = r % 64;
     return (p673[elem] >> bit) & 1ULL;
 }
 
-static inline bool is_perfsqr_p256(uchar r) {
+static inline bool is_perfsqr_p256(mp_byte_t r) {
     static const uint64_t p256[] = {0x0202021202030213, 0x0202021202020213, 0x0202021202030212, 0x0202021202020212};
-    ushort elem = r / 64;
+    mp_qlimb_t elem = r / 64;
     lmmp_param_assert(elem < 4);
-    ushort bit = r % 64;
+    mp_qlimb_t bit = r % 64;
     return (p256[elem] >> bit) & 1ULL;
 }
 

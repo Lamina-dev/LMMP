@@ -25,10 +25,10 @@
 
 /* ---- Proth 形状：N = k*2^t + 1（k<=2^32） ---- */
 
-static mp_size_t proth_limbs(mp_ptr dst, uint k, uint t) {
+static mp_size_t proth_limbs(mp_ptr dst, mp_hlimb_t k, mp_hlimb_t t) {
     mp_size_t n = (mp_size_t)t / 64 + 2;
     lmmp_zero(dst, n + 1);
-    uint sh = t % 64;
+    mp_hlimb_t sh = t % 64;
     dst[t / 64] |= (mp_limb_t)k << sh;
     if (sh != 0) dst[t / 64 + 1] |= (mp_limb_t)k >> (64 - sh);
     dst[0] |= 1;
@@ -38,19 +38,19 @@ static mp_size_t proth_limbs(mp_ptr dst, uint k, uint t) {
 
 typedef struct {
     mp_ptr a;         /* cnt * stride，元素为 k*2^t+1 */
-    uint ks[8];       /* 各元素的 k */
+    mp_hlimb_t ks[8];       /* 各元素的 k */
     mp_size_t nn[8];  /* 各元素规范化 limb 数 */
     mp_size_t stride;
     int cnt;
 } ProthPool;
 
 /* want_prime：Proth 素数池（被测函数搜索）；否则试除幸存合数池 */
-static ProthPool pool_proth(uint t, int cnt, bool want_prime) {
+static ProthPool pool_proth(mp_hlimb_t t, int cnt, bool want_prime) {
     ProthPool p;
     p.stride = (mp_size_t)t / 64 + 3;
     p.cnt = cnt;
     p.a = alloc_limbs((size_t)p.stride * cnt);
-    uint k = 3;
+    mp_hlimb_t k = 3;
     for (int i = 0; i < cnt; i++) {
         for (;;) {
             mp_size_t nn = proth_limbs(p.a + p.stride * i, k, t);
@@ -67,7 +67,7 @@ static ProthPool pool_proth(uint t, int cnt, bool want_prime) {
     return p;
 }
 
-static double bench_is_proth_prime(uint t, bool prime_pool, const bench_options *o) {
+static double bench_is_proth_prime(mp_hlimb_t t, bool prime_pool, const bench_options *o) {
     if (t < 1) t = 1;  /* is_proth_prime_ 契约 n>0 */
     ProthPool p = pool_proth(t, 8, prime_pool);
     size_t idx = 0;
@@ -77,7 +77,7 @@ static double bench_is_proth_prime(uint t, bool prime_pool, const bench_options 
     return us;
 }
 
-static double bench_prob_prime_n_proth(uint t, int strength, bool prime_pool, const bench_options *o) {
+static double bench_prob_prime_n_proth(mp_hlimb_t t, int strength, bool prime_pool, const bench_options *o) {
     if (t < 1) t = 1;  /* 同 bench_is_proth_prime：契约 n>0 */
     ProthPool p = pool_proth(t, 8, prime_pool);
     size_t idx = 0;
@@ -98,18 +98,18 @@ static double bench_prob_prime_n_proth(uint t, int strength, bool prime_pool, co
     用于确认 Proth 路径在合数侧无回归。素数池构造昂贵，仅取 <=16 limb。
 */
 static void run_proth(void) {
-    const uint TS[] = {480, 992};
+    const mp_hlimb_t TS[] = {480, 992};
     for (size_t i = 0; i < ARRAY_SIZE(TS); ++i) {
-        uint t = TS[i];
+        mp_hlimb_t t = TS[i];
         char buf[64];
         snprintf(buf, sizeof(buf), "is_proth_prime prime(t=%u)", t);
         report(buf, bench_is_proth_prime(t, true, &bench_default), 0);
         snprintf(buf, sizeof(buf), "prob_prime_n s4 proth-prime(t=%u)", t);
         report(buf, bench_prob_prime_n_proth(t, 4, true, &bench_default), 0);
     }
-    const uint TC[] = {2016, 4032};
+    const mp_hlimb_t TC[] = {2016, 4032};
     for (size_t i = 0; i < ARRAY_SIZE(TC); ++i) {
-        uint t = TC[i];
+        mp_hlimb_t t = TC[i];
         char buf[64];
         snprintf(buf, sizeof(buf), "is_proth_prime composite(t=%u)", t);
         report(buf, bench_is_proth_prime(t, false, &bench_default), 0);

@@ -45,9 +45,9 @@
         rn += _c_ > 0;                                \
     } while (0)
 
-mp_size_t lmmp_2factorial_size_(uint n, mp_bitcnt_t* restrict bits) {
+mp_size_t lmmp_2factorial_size_(mp_hlimb_t n, mp_bitcnt_t* restrict bits) {
     mp_size_t rn;
-    uint k;
+    mp_hlimb_t k;
     if (n < 30) {
         rn = 64;
         k = n / 2;
@@ -85,7 +85,7 @@ mp_size_t lmmp_2factorial_size_(uint n, mp_bitcnt_t* restrict bits) {
     i=0                    i=0                              i=0
 */
 
-mp_size_t lmmp_factors_mul_ushort_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict fac, ushort nfactors) {
+mp_size_t lmmp_factors_mul_ushort_(mp_ptr restrict dst, mp_size_t rn, fac_ptr restrict fac, mp_qlimb_t nfactors) {
     lmmp_param_assert(dst != NULL && fac != NULL);
     lmmp_param_assert(rn > 0 && nfactors > 0);
     if (nfactors <= FACTORS_MUL_N_THRESHOLD && rn < 20) {
@@ -94,12 +94,12 @@ mp_size_t lmmp_factors_mul_ushort_(mp_ptr restrict dst, mp_size_t rn, fac_ptr re
         dst[0] = 1;
         rn = 1;
         mp_limb_t t = 1;
-        for (ushort i = 0; i < nfactors; i++) {
-            ushort f = fac[i].f;
-            uint j = fac[i].j;
+        for (mp_qlimb_t i = 0; i < nfactors; i++) {
+            mp_qlimb_t f = fac[i].f;
+            mp_hlimb_t j = fac[i].j;
             lmmp_debug_assert(j != 0);
 #define MAX_T 0xffffffffffff
-            for (uint e = 0; e < j; e++) {
+            for (mp_hlimb_t e = 0; e < j; e++) {
                 t *= f;
                 if (t > MAX_T) {
                     mul_1(dst, rn, t);
@@ -114,13 +114,13 @@ mp_size_t lmmp_factors_mul_ushort_(mp_ptr restrict dst, mp_size_t rn, fac_ptr re
         return rn;
     } else {
         TEMP_DECL;
-        ushort new_nfactors = 0;
-        ulongp restrict limbs = TALLOC_TYPE(nfactors / 4 + 1, ulong);
-        ulong t = 1;
+        mp_qlimb_t new_nfactors = 0;
+        mp_limb_t* restrict limbs = TALLOC_TYPE(nfactors / 4 + 1, mp_limb_t);
+        mp_limb_t t = 1;
         mp_size_t limbn = 0;
-        for (ushort i = 0; i < nfactors; ++i) {
-            ushort f = fac[i].f;
-            uint j = fac[i].j;
+        for (mp_qlimb_t i = 0; i < nfactors; ++i) {
+            mp_qlimb_t f = fac[i].f;
+            mp_hlimb_t j = fac[i].j;
             if (j > 1) {
                 fac[new_nfactors].f = f;
                 fac[new_nfactors++].j = j >> 1;
@@ -189,11 +189,11 @@ mp_size_t lmmp_factors_mul_ushort_(mp_ptr restrict dst, mp_size_t rn, fac_ptr re
  * @param k 双阶乘的参数
  * @return 输出数组的长度
  */
-static mp_size_t lmmp_odd_2factorial_ushort_(mp_ptr restrict dst, mp_size_t rn, ushort n, ushort k) {
+static mp_size_t lmmp_odd_2factorial_ushort_(mp_ptr restrict dst, mp_size_t rn, mp_qlimb_t n, mp_qlimb_t k) {
     TEMP_DECL;
-    ushort primen = lmmp_prime_cnt16_(n);
+    mp_qlimb_t primen = lmmp_prime_cnt16_(n);
     fac_ptr restrict fac = TALLOC_TYPE(primen, fac_t);
-    ushort nfactors = lmmp_factors_ratio_ushort_(fac, primen, n, k, 0);
+    mp_qlimb_t nfactors = lmmp_factors_ratio_ushort_(fac, primen, n, k, 0);
 
     rn = lmmp_factors_mul_ushort_(dst, rn, fac, nfactors);
 
@@ -209,10 +209,10 @@ static mp_size_t lmmp_odd_2factorial_ushort_(mp_ptr restrict dst, mp_size_t rn, 
  * @param k 双阶乘的参数
  * @return 输出数组的长度
  */
-static mp_size_t lmmp_odd_2factorial_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint k) {
+static mp_size_t lmmp_odd_2factorial_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t k) {
     TEMP_DECL;
     fac_ptr restrict fac = TALLOC_TYPE(lmmp_prime_size_(n), fac_t);
-    uint nfactors = lmmp_factors_ratio_(fac, n, k, 0);
+    mp_hlimb_t nfactors = lmmp_factors_ratio_(fac, n, k, 0);
 
     rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
@@ -220,7 +220,7 @@ static mp_size_t lmmp_odd_2factorial_uint_(mp_ptr restrict dst, mp_size_t rn, ui
     return rn;
 }
 
-mp_size_t lmmp_2factorial_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, uint n) {
+mp_size_t lmmp_2factorial_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, mp_hlimb_t n) {
     static const mp_limb_t odd_2factorial_table[17] = {1, 3, 15, 105, 945, 10395, 135135,
                                                        2027025, 34459425, 654729075,
                                                        13749310575, 316234143225,
@@ -234,17 +234,17 @@ mp_size_t lmmp_2factorial_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, 
     bits %= LIMB_BITS;
     lmmp_zero(dst, shw);
 
-    uint k = n / 2;
+    mp_hlimb_t k = n / 2;
     if (n % 2 == 0) {
-        if (k <= MP_USHORT_MAX)
-            rn = lmmp_odd_nPr_ushort_(dst + shw, rn - shw, k, k);
+        if (k <= MP_QLIMB_MAX)
+            rn = lmmp_odd_nPr_ushort_(dst + shw, rn - shw, (mp_qlimb_t)k, (mp_qlimb_t)k);
         else
             rn = lmmp_odd_factorial_uint_(dst + shw, rn - shw, k);
     } else {
         if (k < 17) {
             dst[shw] = odd_2factorial_table[k];
             rn = 1;
-        } else if (n <= MP_USHORT_MAX)
+        } else if (n <= MP_QLIMB_MAX)
             rn = lmmp_odd_2factorial_ushort_(dst + shw, rn - shw, n, k);
         else
             rn = lmmp_odd_2factorial_uint_(dst + shw, rn - shw, n, k);
@@ -260,10 +260,10 @@ mp_size_t lmmp_2factorial_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, 
     return rn;
 }
 
-static inline uint count_hyperfac_factors(ushort n, ushort p) {
-    uint v = 0;
-    uint npi = n / p;
-    uint pi = p;
+static inline mp_hlimb_t count_hyperfac_factors(mp_qlimb_t n, mp_qlimb_t p) {
+    mp_hlimb_t v = 0;
+    mp_hlimb_t npi = n / p;
+    mp_hlimb_t pi = p;
     while (npi > 0) {
         v += pi * npi * (npi + 1) / 2;
         npi /= p;
@@ -272,11 +272,11 @@ static inline uint count_hyperfac_factors(ushort n, ushort p) {
     return v;
 }
 
-static inline uint count_superfac_factors(ushort n, ushort p) {
-    uint v = 0;
-    uint pi = p;
-    uint N = (uint)n + 1;
-    uint npi = n / pi;
+static inline mp_hlimb_t count_superfac_factors(mp_qlimb_t n, mp_qlimb_t p) {
+    mp_hlimb_t v = 0;
+    mp_hlimb_t pi = p;
+    mp_hlimb_t N = (mp_hlimb_t)n + 1;
+    mp_hlimb_t npi = n / pi;
     while (npi > 0) {
         v += npi * N - pi * npi * (npi + 1) / 2;
         pi *= p;
@@ -285,7 +285,7 @@ static inline uint count_superfac_factors(ushort n, ushort p) {
     return v;
 }
 
-mp_size_t lmmp_hyperfac_size_(ushort n, mp_bitcnt_t* restrict bits) {
+mp_size_t lmmp_hyperfac_size_(mp_qlimb_t n, mp_bitcnt_t* restrict bits) {
     if (n == 0 || n == 1) {
         *bits = 0;
         return 1;
@@ -293,7 +293,7 @@ mp_size_t lmmp_hyperfac_size_(ushort n, mp_bitcnt_t* restrict bits) {
     // A = 1.2824271291006226369   Glaisher–Kinkelin constant
     const double logA = 0.24875447703378426;
     const double log2 = 0.69314718055994531;  // log(2)
-    double n_sqr = (uint)n * n;
+    double n_sqr = (mp_hlimb_t)n * n;
     double log_n = log(n);
     double r = 0.5 * n_sqr * log_n - 0.25 * n_sqr + 0.5 * log_n * (double)n + 1.0 / 12.0 * log_n + logA;
     mp_size_t rn = (mp_size_t)ceil(r / log2);
@@ -302,7 +302,7 @@ mp_size_t lmmp_hyperfac_size_(ushort n, mp_bitcnt_t* restrict bits) {
     return rn;
 }
 
-mp_size_t lmmp_superfac_size_(ushort n, mp_bitcnt_t* restrict bits) {
+mp_size_t lmmp_superfac_size_(mp_qlimb_t n, mp_bitcnt_t* restrict bits) {
     if (n == 0 || n == 1) {
         *bits = 0;
         return 1;
@@ -322,7 +322,7 @@ mp_size_t lmmp_superfac_size_(ushort n, mp_bitcnt_t* restrict bits) {
     return rn;
 }
 
-mp_size_t lmmp_hyperfac_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, ushort n) {
+mp_size_t lmmp_hyperfac_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, mp_qlimb_t n) {
     lmmp_param_assert(dst != NULL);
     mp_size_t shw = bits / LIMB_BITS;
     bits %= LIMB_BITS;
@@ -338,13 +338,13 @@ mp_size_t lmmp_hyperfac_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, us
     } else {
         lmmp_zero(dst, shw);
         TEMP_DECL;
-        ushort primen = lmmp_prime_cnt16_(n);
-        ushort nfactors = primen;
+        mp_qlimb_t primen = lmmp_prime_cnt16_(n);
+        mp_qlimb_t nfactors = primen;
         fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
         nfactors = 0;
-        for (ushort i = 1; i < primen; ++i) {
-            ushort p = prime_short_table[i];
-            uint j = count_hyperfac_factors(n, p);
+        for (mp_qlimb_t i = 1; i < primen; ++i) {
+            mp_qlimb_t p = prime_short_table[i];
+            mp_hlimb_t j = count_hyperfac_factors(n, p);
             fac[nfactors].f = p;
             fac[nfactors++].j = j;
         }
@@ -363,7 +363,7 @@ mp_size_t lmmp_hyperfac_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, us
     return rn;
 }
 
-mp_size_t lmmp_superfac_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, ushort n) {
+mp_size_t lmmp_superfac_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, mp_qlimb_t n) {
     lmmp_param_assert(dst != NULL);
     mp_size_t shw = bits / LIMB_BITS;
     bits %= LIMB_BITS;
@@ -379,13 +379,13 @@ mp_size_t lmmp_superfac_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, us
     } else {
         lmmp_zero(dst, shw);
         TEMP_DECL;
-        ushort primen = lmmp_prime_cnt16_(n);
-        ushort nfactors = primen;
+        mp_qlimb_t primen = lmmp_prime_cnt16_(n);
+        mp_qlimb_t nfactors = primen;
         fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
         nfactors = 0;
-        for (ushort i = 1; i < primen; ++i) {
-            ushort p = prime_short_table[i];
-            uint j = count_superfac_factors(n, p);
+        for (mp_qlimb_t i = 1; i < primen; ++i) {
+            mp_qlimb_t p = prime_short_table[i];
+            mp_hlimb_t j = count_superfac_factors(n, p);
             fac[nfactors].f = p;
             fac[nfactors++].j = j;
         }
@@ -404,7 +404,7 @@ mp_size_t lmmp_superfac_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, us
     return rn;
 }
 
-mp_size_t lmmp_primefac_size_(uint n) {
+mp_size_t lmmp_primefac_size_(mp_hlimb_t n) {
     // Chebyshev's estimate
     // pn# < exp(1.000028*n)
     const double log2 = 0.69314718055994531;  // log(2)
@@ -415,18 +415,18 @@ mp_size_t lmmp_primefac_size_(uint n) {
     return rn;
 }
 
-mp_size_t lmmp_primefac_(mp_ptr restrict dst, mp_size_t rn, uint n) {
+mp_size_t lmmp_primefac_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n) {
     if (n < 2) {
         dst[0] = 1;
         return 1;
-    } else if (n <= MP_USHORT_MAX) {
-        ushort primen = lmmp_prime_cnt16_(n);
+    } else if (n <= MP_QLIMB_MAX) {
+        mp_qlimb_t primen = lmmp_prime_cnt16_(n);
         TEMP_DECL;
         /* 至少4个质数的乘积才可能填满一个limb */
-        ulongp restrict pp = TALLOC_TYPE(primen / 4 + 1, ulong);
-        ulong t = 1;
+        mp_limb_t* restrict pp = TALLOC_TYPE(primen / 4 + 1, mp_limb_t);
+        mp_limb_t t = 1;
         mp_size_t pn = 0;
-        for (ushort i = 0; i < primen; i++) {
+        for (mp_qlimb_t i = 0; i < primen; i++) {
             t *= prime_short_table[i];
 #define MAX_T 0xffffffffffff
             if (t > MAX_T) {
@@ -453,19 +453,19 @@ mp_size_t lmmp_primefac_(mp_ptr restrict dst, mp_size_t rn, uint n) {
     } else {
         TEMP_DECL;
         lmmp_prime_int_table_init_(n);
-        uint pn = lmmp_prime_size_(n);
+        mp_hlimb_t pn = lmmp_prime_size_(n);
         /* 至少2个质数的乘积才可能填满一个limb */
-        ulongp restrict pp = TALLOC_TYPE(pn / 2 + 1, ulong);
+        mp_limb_t* restrict pp = TALLOC_TYPE(pn / 2 + 1, mp_limb_t);
         pn = 0;
-        ulong t = 2;  // 2 is the smallest prime number
+        mp_limb_t t = 2;  // 2 is the smallest prime number
 
         prime_cache_t cache;
         lmmp_prime_cache_init_(&cache, n);
         while (cache.is_end == 0) {
             lmmp_prime_cache_next_(&cache);
-            for (uint i = 0; i < cache.size; i++) {
+            for (mp_hlimb_t i = 0; i < cache.size; i++) {
                 t *= cache.pp[i];
-                if (t > MP_UINT_MAX) {
+                if (t > MP_HLIMB_MAX) {
                     pp[pn++] = t;
                     t = 1;
                 }

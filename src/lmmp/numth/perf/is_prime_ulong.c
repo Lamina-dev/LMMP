@@ -24,7 +24,7 @@
 
 /* 顶位起始的随机奇数池（<=64bit），元素个数 POOL；kind 过滤同 pool_n：
    PRIME 素数（next_prime 构造，全基底执行）/ COPRIME 试除幸存者 */
-static mp_ptr pool_bits(uint bits, mp_limb_t seed, PrimePool kind) {
+static mp_ptr pool_bits(mp_hlimb_t bits, mp_limb_t seed, PrimePool kind) {
     if (bits < 2) bits = 2;  /* 1-bit 奇数仅有值 1：退化且与标注位宽不符 */
     if (bits > 64) bits = 64;
     mp_ptr a = alloc_limbs(POOL);
@@ -37,7 +37,7 @@ static mp_ptr pool_bits(uint bits, mp_limb_t seed, PrimePool kind) {
             /* 步进不得越出指定位宽：将越界时重采样候选而非沿用更宽的值
                （bits>=10 域内幸存者密度 ~1/7，重采样几乎不触发；bits<=9
                域内无 >1000 素因子的幸存者，由入口拒绝） */
-            uint tries = 0;
+            mp_hlimb_t tries = 0;
             while (small_factor_q(a + i, 1)) {
                 if (bits < 64 && ((a[i] + 2) >> bits) != 0) {
                     lmmp_seed_random_(a + i, 1, seed + i + 0x9e37ull * ++tries, 1);
@@ -55,7 +55,7 @@ static mp_ptr pool_bits(uint bits, mp_limb_t seed, PrimePool kind) {
     return a;
 }
 
-static double bench_is_prime_ulong_notrial(uint bits, PrimePool kind, const bench_options *o) {
+static double bench_is_prime_ulong_notrial(mp_hlimb_t bits, PrimePool kind, const bench_options *o) {
     /* COPRIME 域内须存在试除幸存者（最小 1009 需 10 位）：更窄位宽
        拒绝测量，不得以更宽的值冒充请求位宽 */
     if (kind == PRIME_POOL_COPRIME && bits < 10) return 0.0;
@@ -67,7 +67,7 @@ static double bench_is_prime_ulong_notrial(uint bits, PrimePool kind, const benc
     return us;
 }
 
-static double bench_is_prime_ulong(uint bits, PrimePool kind, const bench_options *o) {
+static double bench_is_prime_ulong(mp_hlimb_t bits, PrimePool kind, const bench_options *o) {
     if (kind == PRIME_POOL_COPRIME && bits < 10) return 0.0;  /* 同 notrial：域宽下界 */
     mp_ptr a = pool_bits(bits, 0x13579bdf0246ull + bits, kind);
     size_t idx = 0;
@@ -83,18 +83,18 @@ static double bench_is_prime_ulong(uint bits, PrimePool kind, const bench_option
 */
 
 static void run_notrial(void) {
-    const uint BITS[] = {40, 56, 64};
+    const mp_hlimb_t BITS[] = {40, 56, 64};
     for (size_t i = 0; i < ARRAY_SIZE(BITS); ++i) {
-        uint bits = BITS[i];
+        mp_hlimb_t bits = BITS[i];
         report_bits("notrial odd", bits, bench_is_prime_ulong_notrial(bits, PRIME_POOL_ODD, &bench_default));
         report_bits("notrial prime", bits, bench_is_prime_ulong_notrial(bits, PRIME_POOL_PRIME, &bench_default));
     }
 }
 
 static void run_is_prime_ulong(void) {
-    const uint BITS[] = {40, 56, 64};
+    const mp_hlimb_t BITS[] = {40, 56, 64};
     for (size_t i = 0; i < ARRAY_SIZE(BITS); ++i) {
-        uint bits = BITS[i];
+        mp_hlimb_t bits = BITS[i];
         report_bits("is_prime_ulong odd", bits, bench_is_prime_ulong(bits, PRIME_POOL_ODD, &bench_default));
         report_bits("is_prime_ulong prime", bits, bench_is_prime_ulong(bits, PRIME_POOL_PRIME, &bench_default));
     }

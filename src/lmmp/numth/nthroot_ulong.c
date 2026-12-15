@@ -25,9 +25,9 @@
 #include "lmmp/numth.h"
 
 
-static inline ulong pow_n(ulong x, ulong n) {
-    ulong ret = 1;
-    for (ulong i = 0; i < n; ++i) {
+static inline mp_limb_t pow_n(mp_limb_t x, mp_limb_t n) {
+    mp_limb_t ret = 1;
+    for (mp_limb_t i = 0; i < n; ++i) {
         ret *= x;
     }
     return ret;
@@ -48,8 +48,8 @@ static const uint16_t max_base[] = {
     65535, 7131, 1625, 565, 255, 138, 84, 56, 40, 30, 23, 19, 15, 13, 11, 10, 9, 8, 7, 6, 6, 5, 5, 5, 4, 4, 4, 4, 3, 3,
     3,     3,    3,    3,   3,   3,   3,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
 
-ulong lmmp_nthroot_ulong_(ulong n, ulong root) {
-    ulong x, currval, base, upper_limit;
+mp_limb_t lmmp_nthroot_ulong_(mp_limb_t n, mp_limb_t root) {
+    mp_limb_t x, currval, base, upper_limit;
 
     if (n == 0 || root == 0)
         return 0;

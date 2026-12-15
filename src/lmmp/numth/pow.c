@@ -37,7 +37,7 @@
  *       pow的位数估计中，exp可达2^64，超出双精度有效数字，
  *       提取高位既保留全部有效数字，又保证转换不会引入低估。
  */
-static inline double ulong_upper_d(ulong x) {
+static inline double ulong_upper_d(mp_limb_t x) {
     int bits = lmmp_limb_bits_(x);
     if (bits <= 53) {
         return (double)x;  // 本身可精确表示
@@ -62,7 +62,7 @@ static inline mp_size_t floor1_u64(double r) {
     return (mp_size_t)floor(r) + 1;
 }
 
-mp_size_t lmmp_pow_1_size_(mp_limb_t base, ulong exp) {
+mp_size_t lmmp_pow_1_size_(mp_limb_t base, mp_limb_t exp) {
     lmmp_param_assert(base >= 1);
     lmmp_param_assert(exp > 0);
     if (base == 1) {
@@ -100,7 +100,7 @@ mp_size_t lmmp_pow_1_size_(mp_limb_t base, ulong exp) {
     }
 }
 
-mp_size_t lmmp_pow_size_(mp_srcptr base, mp_size_t n, ulong exp) {
+mp_size_t lmmp_pow_size_(mp_srcptr base, mp_size_t n, mp_limb_t exp) {
     lmmp_param_assert(n > 0);
     lmmp_param_assert(base[n - 1] != 0);
     if (n == 1) {
@@ -144,7 +144,7 @@ mp_size_t lmmp_pow_size_(mp_srcptr base, mp_size_t n, ulong exp) {
     }
 }
 
-mp_size_t lmmp_pow_(mp_ptr restrict dst, mp_size_t rn, mp_srcptr restrict base, mp_size_t n, ulong exp) {
+mp_size_t lmmp_pow_(mp_ptr restrict dst, mp_size_t rn, mp_srcptr restrict base, mp_size_t n, mp_limb_t exp) {
     lmmp_param_assert(n > 0);
     lmmp_param_assert(exp > 0);
     lmmp_param_assert(base[n - 1] != 0);
@@ -170,7 +170,7 @@ mp_size_t lmmp_pow_(mp_ptr restrict dst, mp_size_t rn, mp_srcptr restrict base, 
             if (exp <= POW_1_EXP_THRESHOLD) {
                 dst[0] = base[0];
                 rn = 1;
-                for (ulong i = 1; i < exp; ++i) {
+                for (mp_limb_t i = 1; i < exp; ++i) {
                     dst[rn] = lmmp_mul_1_(dst, dst, rn, base[0]);
                     ++rn;
                     rn -= (dst[rn - 1] == 0);

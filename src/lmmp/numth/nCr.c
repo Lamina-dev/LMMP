@@ -33,7 +33,7 @@
 #include "tune/kernels.h"
 #endif
 
-mp_size_t lmmp_nCr_size_(uint n, uint r, mp_bitcnt_t* restrict bits) {
+mp_size_t lmmp_nCr_size_(mp_hlimb_t n, mp_hlimb_t r, mp_bitcnt_t* restrict bits) {
     lmmp_param_assert(r <= n / 2);
     lmmp_param_assert(bits != NULL);
     // nCr = n!/(r!*(n-r)!)，分子ceil、分母floor保证不低估
@@ -42,8 +42,8 @@ mp_size_t lmmp_nCr_size_(uint n, uint r, mp_bitcnt_t* restrict bits) {
     mp_size_t rn;
     if (r < 4 || n < ODD_FACTORIAL_SIZE) {
         rn = 3;
-    } else if (n == MP_UINT_MAX) {
-        uint mean = n - r / 2 + 1;
+    } else if (n == MP_HLIMB_MAX) {
+        mp_hlimb_t mean = n - r / 2 + 1;
         mp_size_t l1, l2;
         l1 = lmmp_pow_1_size_(mean, r);
         l2 = (mp_size_t)floor(lgamma((double)r + 1) / ln2);
@@ -81,7 +81,7 @@ mp_size_t lmmp_nCr_size_(uint n, uint r, mp_bitcnt_t* restrict bits) {
         rn -= dst[rn - 1] == 0;                    \
     } while (0)
 
-static inline uint factor_size_int(mp_size_t rn, uint n) {
+static inline mp_hlimb_t factor_size_int(mp_size_t rn, mp_hlimb_t n) {
     /*
      我们可以知道，nCr的大小一定不会超过B^rn，因此，B^rn的可以含有的质因数数量即为nCr可以含有的质因数数量的上限。
      同时，我们这里只计算的是奇数部分，比如我们可以用B^rn可以含有的3的质因数个数来估计nCr的质因数种类数，
@@ -92,38 +92,38 @@ static inline uint factor_size_int(mp_size_t rn, uint n) {
      为了同时处理不平衡与不平衡的情况，我们这里对两个估计进行比较，取较小的一个作为最终结果。不平衡时，approx1要更紧一些。
     */
     // 此处假定了LIMB_BITS为64
-    ulong approx1 = rn * 8;
-    lmmp_debug_assert(rn * 8 <= MP_UINT_MAX);
-    ulong approx2 = lmmp_prime_size_(n);
+    mp_limb_t approx1 = rn * 8;
+    lmmp_debug_assert(rn * 8 <= MP_HLIMB_MAX);
+    mp_limb_t approx2 = lmmp_prime_size_(n);
     return approx1 < approx2 ? approx1 : approx2;
 }
 
-static inline ushort factor_size_short(mp_size_t rn) {
+static inline mp_qlimb_t factor_size_short(mp_size_t rn) {
     /*
      经过大量的校验，*8即使是在ushort输入下，也未见低估，但是为了留有冗余，我们还是选择*10，大致相当于质数83。
     */
     // 此处假定了LIMB_BITS为64
-    uint approx1 = rn * 10;
-    lmmp_debug_assert(rn * 10 <= MP_USHORT_MAX);
-    return (ushort)approx1;
+    mp_hlimb_t approx1 = rn * 10;
+    lmmp_debug_assert(rn * 10 <= MP_QLIMB_MAX);
+    return (mp_qlimb_t)approx1;
 }
 
 /**
  * @brief 使用累乘函数计算nPr（奇数部分）
  */
-static mp_size_t lmmp_odd_nPr_product_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) {
+static mp_size_t lmmp_odd_nPr_product_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t r) {
     TEMP_DECL;
-    ulongp restrict limbs = TALLOC_TYPE(r / 2 + 1, ulong);
+    mp_limb_t* restrict limbs = TALLOC_TYPE(r / 2 + 1, mp_limb_t);
     mp_size_t limbn = 0;
-    ulong t = 1;
-    uint v;
+    mp_limb_t t = 1;
+    mp_hlimb_t v;
     mp_bitcnt_t cnt = 0;
     // 需注意 n==UINT_MAX 的情况
-    uint ibase = n - r + 1;
-    for (uint k = 0; k < r; ++k) {
+    mp_hlimb_t ibase = n - r + 1;
+    for (mp_hlimb_t k = 0; k < r; ++k) {
         ctz_shr_u32(v, ibase + k, cnt);
         t *= v;
-        if (t > MP_UINT_MAX) {
+        if (t > MP_HLIMB_MAX) {
             limbs[limbn++] = t;
             t = 1;
         }
@@ -143,9 +143,9 @@ static mp_size_t lmmp_odd_nPr_product_(mp_ptr restrict dst, mp_size_t rn, uint n
     return rn;
 }
 
-static inline mp_size_t lmmp_odd_factorial_(mp_ptr restrict dst, mp_size_t rn, uint n) {
+static inline mp_size_t lmmp_odd_factorial_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n) {
     if (n <= NPR_SHORT_LIMIT)
-        return lmmp_odd_nPr_ushort_(dst, rn, n, n);
+        return lmmp_odd_nPr_ushort_(dst, rn, (mp_qlimb_t)n, (mp_qlimb_t)n);
     else
         return lmmp_odd_factorial_uint_(dst, rn, n);
 }
@@ -155,8 +155,8 @@ typedef struct {
     mp_size_t fac_n;      // r! 的limb数量
     mp_bitcnt_t nPr_bits; // nPr的bit数量
     mp_bitcnt_t fac_bits; // r! 的bit数量
-    uint n;
-    uint r;
+    mp_hlimb_t n;
+    mp_hlimb_t r;
 } bino_choose_t;
 
 static mp_size_t lmmp_odd_nCr_div_(mp_ptr restrict dst, mp_size_t rn, bino_choose_t* restrict ctx) {
@@ -179,8 +179,7 @@ static mp_size_t lmmp_odd_nCr_div_(mp_ptr restrict dst, mp_size_t rn, bino_choos
     return rn;
 }
 
-mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) {
-    lmmp_param_assert(n <= MP_USHORT_MAX);
+mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, mp_qlimb_t n, mp_qlimb_t r) {
     lmmp_param_assert(rn > 0 && dst != NULL);
     lmmp_param_assert(r <= n / 2);
     if (r < ODD_FACTORIAL_SIZE) {
@@ -196,9 +195,9 @@ mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r
         if (r <= 4 || n > 0xfff) {
             dst[0] = 1;
             rn = 1;
-            ulong t, v;
+            mp_limb_t t, v;
             mp_bitcnt_t cnt;
-            for (ulong i = 1; i <= r; ++i) {
+            for (mp_limb_t i = 1; i <= r; ++i) {
                 t = n - i + 1;
                 ctz_shr_u64(v, t, cnt);
                 mul_1(dst, rn, v);
@@ -209,10 +208,10 @@ mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r
         } else {
             dst[0] = 1;
             rn = 1;
-            ulong i = 1;
-            ulong t = 1, d = 1, v;
+            mp_limb_t i = 1;
+            mp_limb_t t = 1, d = 1, v;
             mp_bitcnt_t cnt;
-            for (; i <= (ulong)r - 4; i += 4) {
+            for (; i <= (mp_limb_t)r - 4; i += 4) {
                 // 相邻四个数必含有3这个公共因子
                 d = i * (i + 1) * (i + 2) * (i + 3);
                 d /= 3;
@@ -237,11 +236,11 @@ mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r
         ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_FACTOR];
 #endif
         TEMP_DECL;
-        ushort primen = lmmp_prime_cnt16_(n);
-        ushort nfactors = factor_size_short(rn);
+        mp_qlimb_t primen = lmmp_prime_cnt16_(n);
+        mp_qlimb_t nfactors = factor_size_short(rn);
         nfactors = primen < nfactors ? primen : nfactors;
         fac_ptr restrict fac = TALLOC_TYPE(nfactors, fac_t);
-        nfactors = lmmp_factors_ratio_ushort_(fac, primen, (ushort)n, (ushort)(n - r), (ushort)r);
+        nfactors = lmmp_factors_ratio_ushort_(fac, primen, (mp_qlimb_t)n, (mp_qlimb_t)(n - r), (mp_qlimb_t)r);
 
         rn = lmmp_factors_mul_ushort_(dst, rn, fac, nfactors);
 
@@ -250,7 +249,7 @@ mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r
     }
 }
 
-mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) {
+mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t r) {
     lmmp_param_assert(r <= (n / 2));
     lmmp_param_assert(rn > 0 && dst != NULL);
     if (r <= 3 || (n > 0xfffffff && rn < BINOMIAL_RN_BASECASE_THRESHOLD)) {
@@ -259,9 +258,9 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) 
 #endif
         dst[0] = 1;
         rn = 1;
-        ulong t, v;
+        mp_limb_t t, v;
         mp_bitcnt_t cnt;
-        for (ulong i = 1; i <= r; ++i) {
+        for (mp_limb_t i = 1; i <= r; ++i) {
             t = n - i + 1;
             ctz_shr_u64(v, t, cnt);
             mul_1(dst, rn, v);
@@ -275,10 +274,10 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) 
 #endif
         dst[0] = 1;
         rn = 1;
-        ulong i = 1;
-        ulong t = 1, d = 1, v;
+        mp_limb_t i = 1;
+        mp_limb_t t = 1, d = 1, v;
         mp_bitcnt_t cnt;
-        for (; i <= (ulong)r - 2; i += 2) {
+        for (; i <= (mp_limb_t)r - 2; i += 2) {
             d = i * (i + 1);
             t = (n - i + 1) * (n - i);
             ctz_shr_u64(v, t, cnt);
@@ -311,7 +310,7 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) 
 #endif
             TEMP_DECL;
             fac_ptr restrict fac = TALLOC_TYPE(factor_size_int(rn, n), fac_t);
-            uint nfactors = lmmp_factors_ratio_(fac, n, n - r, r);
+            mp_hlimb_t nfactors = lmmp_factors_ratio_(fac, n, n - r, r);
 
             rn = lmmp_factors_mul_(dst, rn, fac, nfactors);
 
@@ -321,7 +320,7 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, uint n, uint r) 
     }
 }
 
-mp_size_t lmmp_nCr_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, uint n, uint r) {
+mp_size_t lmmp_nCr_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, mp_hlimb_t n, mp_hlimb_t r) {
     lmmp_param_assert(r <= (n / 2));
     lmmp_param_assert(dst != NULL);
     mp_size_t shw = bits / LIMB_BITS;
@@ -331,7 +330,7 @@ mp_size_t lmmp_nCr_(mp_ptr restrict dst, mp_bitcnt_t bits, mp_size_t rn, uint n,
     lmmp_zero(dst, shw);
 
     if (n <= NCR_SHORT_LIMIT)
-        rn = lmmp_odd_nCr_ushort_(dst + shw, rn - shw, n, r);
+        rn = lmmp_odd_nCr_ushort_(dst + shw, rn - shw, (mp_qlimb_t)n, (mp_qlimb_t)r);
     else
         rn = lmmp_odd_nCr_uint_(dst + shw, rn - shw, n, r);
 

@@ -47,7 +47,7 @@
 /* 见证搜索的隐式契约：P*P+4 与 S=P^2+2 按 A < 2^32 传入 k2n_mod_small/k2n_jacobi_small，
    且 P 以 uint 输出、试除上界以 ushort 饱和，故上界不得超出 ushort 域。 */
 LMMP_STATIC_ASSERT(K2N_RIESEL_WITNESS_MAX <= 0xffffu, "riesel witness bound must fit ushort");
-LMMP_STATIC_ASSERT((ulong)K2N_RIESEL_WITNESS_MAX * K2N_RIESEL_WITNESS_MAX + 4 <= 0xffffffffu,
+LMMP_STATIC_ASSERT((mp_limb_t)K2N_RIESEL_WITNESS_MAX * K2N_RIESEL_WITNESS_MAX + 4 <= 0xffffffffu,
                    "P*P+4 must stay below 2^32");
 /* proth_find_witness 以 ushort 下标遍历短素数表，表长不得超出其计数域。 */
 LMMP_STATIC_ASSERT(PRIME_SHORT_TABLE_SIZE <= 0x10000, "proth witness loop index is ushort");
@@ -60,10 +60,10 @@ LMMP_STATIC_ASSERT(PRIME_SHORT_TABLE_SIZE <= 0x10000, "proth witness loop index 
  *       以 20*nn^2 + 350 近似最优上界并饱和至 65535。
  * @return 传给 lmmp_trialdiv_k2n_pm1_ 的试除上界提示
  */
-static inline ushort k2n_trial_bound(mp_size_t nn) {
-    ulong u = (ulong)(nn > 65535 ? 65535 : nn);
-    ulong b = u * u * 20 + 350;
-    return (ushort)(b > 65535 ? 65535 : b);
+static inline mp_qlimb_t k2n_trial_bound(mp_size_t nn) {
+    mp_limb_t u = (mp_limb_t)(nn > 65535 ? 65535 : nn);
+    mp_limb_t b = u * u * 20 + 350;
+    return (mp_qlimb_t)(b > 65535 ? 65535 : b);
 }
 
 /**
@@ -73,7 +73,7 @@ static inline ushort k2n_trial_bound(mp_size_t nn) {
  * @warning A >= 3, A % 2 == 1, b < A
  * @return 返回 Jacobi 符号值：-1、0 或 1
  */
-static inline int k2n_jacobi_small(ulong b, ulong A) {
+static inline int k2n_jacobi_small(mp_limb_t b, mp_limb_t A) {
     int sign = 1;
     if (b == 0) return 0;
     for (;;) {
@@ -82,7 +82,7 @@ static inline int k2n_jacobi_small(ulong b, ulong A) {
         if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
         if (b == 1) return sign;
         if (b < A) {
-            ulong s = b;
+            mp_limb_t s = b;
             b = A;
             A = s;
             if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
@@ -101,9 +101,9 @@ static inline int k2n_jacobi_small(ulong b, ulong A) {
  * @warning A >= 3, A < 2^32, ne >= 1, sign == 1 || sign == -1
  * @return 返回模 A 的非负最小余数
  */
-static inline ulong k2n_mod_small(ulong kk, mp_bitcnt_t ne, int sign, ulong A) {
+static inline mp_limb_t k2n_mod_small(mp_limb_t kk, mp_bitcnt_t ne, int sign, mp_limb_t A) {
     int nbits = (int)lmmp_limb_bits_(ne);
-    ulong r = 2 % A;
+    mp_limb_t r = 2 % A;
     for (int bit = nbits - 2; bit >= 0; bit--) {
         r = (r * r) % A;
         if ((ne >> bit) & 1) {
@@ -111,8 +111,8 @@ static inline ulong k2n_mod_small(ulong kk, mp_bitcnt_t ne, int sign, ulong A) {
             if (r >= A) r -= A;
         }
     }
-    ulong km = kk % A;
-    ulong c = (sign > 0) ? 1ULL : (A - 1);
+    mp_limb_t km = kk % A;
+    mp_limb_t c = (sign > 0) ? 1ULL : (A - 1);
     return (km * r + c) % A;
 }
 
@@ -125,14 +125,14 @@ static inline ulong k2n_mod_small(ulong kk, mp_bitcnt_t ne, int sign, ulong A) {
  * @note 由于 N 模 4 余 1，由二次互反律直接用 (N mod p | p) 计算；只遍历奇素数表以跳过无意义的合数底。
  * @return 0 = 发现非平凡因子（合数）；1 = 找到见证写入 a_out；-1 = 搜遍表仍未找到
  */
-static int proth_find_witness(ulong kk, mp_bitcnt_t ne, uint* a_out) {
-    for (ushort i = 1; i < PRIME_SHORT_TABLE_SIZE; i++) {
-        ulong p = prime_short_table[i];
-        ulong b = k2n_mod_small(kk, ne, 1, p);
+static int proth_find_witness(mp_limb_t kk, mp_bitcnt_t ne, mp_hlimb_t* a_out) {
+    for (mp_qlimb_t i = 1; i < PRIME_SHORT_TABLE_SIZE; i++) {
+        mp_limb_t p = prime_short_table[i];
+        mp_limb_t b = k2n_mod_small(kk, ne, 1, p);
         int j = k2n_jacobi_small(b, p);
         if (j == 0) return 0;
         if (j == -1) {
-            *a_out = (uint)p;
+            *a_out = (mp_hlimb_t)p;
             return 1;
         }
     }
@@ -149,23 +149,23 @@ static int proth_find_witness(ulong kk, mp_bitcnt_t ne, uint* a_out) {
  *       仅在 tz 为奇且 N 模 8 余 3 或 5 时附加 (-1 | N) 以外的 2 因子符号。N >= 2^64 > P^2 + 4，故 gcd > 1 必判合数。
  * @return 0 = 发现非平凡因子（合数）；1 = 找到参数写入 p_out；-1 = 搜至上界仍未找到
  */
-static int riesel_find_witness(ulong kk, mp_bitcnt_t ne, uint* p_out) {
-    uint n_mod8 = (ne >= 3) ? 7u : (uint)(((kk * (1ULL << ne)) - 1) & 7u);
-    for (ulong P = 1; P <= K2N_RIESEL_WITNESS_MAX; P++) {
-        ulong A0 = P * P + 4;
+static int riesel_find_witness(mp_limb_t kk, mp_bitcnt_t ne, mp_hlimb_t* p_out) {
+    mp_hlimb_t n_mod8 = (ne >= 3) ? 7u : (mp_hlimb_t)(((kk * (1ULL << ne)) - 1) & 7u);
+    for (mp_limb_t P = 1; P <= K2N_RIESEL_WITNESS_MAX; P++) {
+        mp_limb_t A0 = P * P + 4;
         int tz = lmmp_tailing_zeros_(A0);
-        ulong A = A0 >> tz;
+        mp_limb_t A = A0 >> tz;
         int sign = ((tz & 1) && (n_mod8 == 3 || n_mod8 == 5)) ? -1 : 1;
         int j;
         if (A == 1) {
             j = sign;
         } else {
-            ulong b = k2n_mod_small(kk, ne, -1, A);
+            mp_limb_t b = k2n_mod_small(kk, ne, -1, A);
             j = sign * k2n_jacobi_small(b, A);
         }
         if (j == 0) return 0;
         if (j == -1) {
-            *p_out = (uint)P;
+            *p_out = (mp_hlimb_t)P;
             return 1;
         }
     }
@@ -235,8 +235,8 @@ static inline void k2n_mont_dbl(mp_ptr dst, mp_srcptr x, mp_srcptr m, mp_size_t 
  *          sign == -1 时已排除 kk == 1 且 ne % 64 == 0 的情形
  * @return 返回写入后的实际 limb 长度 nn（保证 np[nn-1] != 0）
  */
-static inline mp_size_t k2n_assemble(mp_ptr np, ulong kk, mp_bitcnt_t ne, int sign) {
-    uint bk = (uint)lmmp_limb_bits_(kk);
+static inline mp_size_t k2n_assemble(mp_ptr np, mp_limb_t kk, mp_bitcnt_t ne, int sign) {
+    mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
     mp_size_t nn = (mp_size_t)((ne + bk - 1) / LIMB_BITS) + 1;
     mp_size_t w = (mp_size_t)(ne / LIMB_BITS);
     mp_bitcnt_t s = ne % LIMB_BITS;
@@ -268,9 +268,9 @@ static inline mp_size_t k2n_assemble(mp_ptr np, ulong kk, mp_bitcnt_t ne, int si
 }
 
 /* 检查奇整数 kk < 2^32 是否为完全平方数，是则返回算术平方根 s，否则返回 0 */
-static inline ulong k2n_isqrt_exact(ulong kk) {
+static inline mp_limb_t k2n_isqrt_exact(mp_limb_t kk) {
     if ((kk & 7ULL) != 1ULL) return 0;
-    ulong s = lmmp_sqrt_ulong_(kk);
+    mp_limb_t s = lmmp_sqrt_ulong_(kk);
     return (s * s == kk) ? s : 0;
 }
 
@@ -283,14 +283,14 @@ static inline ulong k2n_isqrt_exact(ulong kk) {
  *       若 kk = s^2 且 ne 为偶，则 s*2^(ne/2) 为 -1 的平方根，少做 1 次模平方。
  * @return 0 = 合数；1 = 素数（确定性判据）；-1 = 未搜到有效见证
  */
-static int ip2_proth_i_(ulong kk, mp_bitcnt_t ne) {
+static int ip2_proth_i_(mp_limb_t kk, mp_bitcnt_t ne) {
     u128 N = ((u128)kk << ne) + 1;
     mp_limb_t lo = (mp_limb_t)N;
     mp_limb_t hi = (mp_limb_t)(N >> 64);
 
     if (!ip2_trial_3_137_(lo, hi)) return 0;
 
-    uint a = 0;
+    mp_hlimb_t a = 0;
     int wr = proth_find_witness(kk, ne, &a);
     if (wr <= 0) return wr;
 
@@ -304,10 +304,10 @@ static int ip2_proth_i_(ulong kk, mp_bitcnt_t ne) {
         if ((kk >> i) & 1) u = mont2_mul(u, abar, N, ninv);
     }
 
-    ulong s = ((ne & 1) == 0) ? k2n_isqrt_exact(kk) : 0;
+    mp_limb_t s = ((ne & 1) == 0) ? k2n_isqrt_exact(kk) : 0;
     if (s != 0) {
         /* N < 2^128 且 k = s^2，故 s*2^(ne/2) < 2^64，单字直转蒙域并省 1 次平方 */
-        ulong s2m = s << (ne >> 1);
+        mp_limb_t s2m = s << (ne >> 1);
         u128 root = ip2_mont_to_mont1_(s2m, R2, N, ninv);
         u128 m1 = N - root;
         for (mp_bitcnt_t i = ne - 2; i-- > 0;) {
@@ -332,21 +332,21 @@ static int ip2_proth_i_(ulong kk, mp_bitcnt_t ne) {
  *       统一在 2 limb 减法蒙域下跑 Q=1 的 Lucas V 阶梯与 ne - 2 步倍步链。
  * @return 0 = 合数；1 = 素数（确定性判据）；-1 = 未搜到有效见证
  */
-static int ip2_riesel_i_(ulong kk, mp_bitcnt_t ne) {
+static int ip2_riesel_i_(mp_limb_t kk, mp_bitcnt_t ne) {
     u128 N = ((u128)kk << ne) - 1;
     mp_limb_t lo = (mp_limb_t)N;
     mp_limb_t hi = (mp_limb_t)(N >> 64);
 
     if (!ip2_trial_3_137_(lo, hi)) return 0;
 
-    ulong S;
+    mp_limb_t S;
     if (kk % 3 != 0) {
         S = 4; /* ne >= 33 且已排除 3 | N，满足 N ≡ 7 (mod 24)，直接取 V_k(4, 1) */
     } else {
-        uint P = 0;
+        mp_hlimb_t P = 0;
         int wr = riesel_find_witness(kk, ne, &P);
         if (wr <= 0) return wr;
-        S = (ulong)P * P + 2; /* V_{2k}(P, -1) = V_k(P^2 + 2, 1) */
+        S = (mp_limb_t)P * P + 2; /* V_{2k}(P, -1) = V_k(P^2 + 2, 1) */
     }
 
     u128 ninv, R2;
@@ -387,7 +387,7 @@ static int ip2_riesel_i_(ulong kk, mp_bitcnt_t ne) {
 typedef struct {
     mp_size_t nn;
     mp_srcptr np;
-    ulong kk;
+    mp_limb_t kk;
     mp_size_t p;
     mp_bitcnt_t s;
     mp_bitcnt_t hbits;
@@ -395,7 +395,7 @@ typedef struct {
     u128 Hmask;
 } k2n_redc_ctx;
 
-static inline void k2n_redc_init(k2n_redc_ctx* ctx, mp_srcptr np, mp_size_t nn, ulong kk, mp_bitcnt_t ne) {
+static inline void k2n_redc_init(k2n_redc_ctx* ctx, mp_srcptr np, mp_size_t nn, mp_limb_t kk, mp_bitcnt_t ne) {
     ctx->nn = nn;
     ctx->np = np;
     ctx->kk = kk;
@@ -415,7 +415,7 @@ static inline void k2n_sp_redc_block(
     mp_size_t p = ctx->p;
     mp_bitcnt_t s = ctx->s;
     mp_bitcnt_t hbits = ctx->hbits;
-    ulong kk = ctx->kk;
+    mp_limb_t kk = ctx->kk;
     u128 Hmask = ctx->Hmask;
 
     u128 dH, a;
@@ -494,13 +494,13 @@ static inline void k2n_sp_redc_block(
  *       算 a^kk 阶段用 mul_1 加单字除法直接算 (u * a) mod N，若 kk = s^2 且 ne 为偶则少做 1 次平方。
  * @return 0 = 合数；1 = 素数（确定性判据）；-1 = 未搜到有效见证
  */
-static int ipn_proth_i(ulong kk, mp_bitcnt_t ne) {
-    uint bk = (uint)lmmp_limb_bits_(kk);
+static int ipn_proth_i(mp_limb_t kk, mp_bitcnt_t ne) {
+    mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
     mp_size_t nn = (mp_size_t)((ne + bk - 1) / LIMB_BITS) + 1;
 
     if (lmmp_trialdiv_k2n_pm1_(kk, ne, 1, k2n_trial_bound(nn))) return 0;
 
-    uint a = 0;
+    mp_hlimb_t a = 0;
     int wr = proth_find_witness(kk, ne, &a);
     if (wr <= 0) return wr;
 
@@ -518,7 +518,7 @@ static int ipn_proth_i(ulong kk, mp_bitcnt_t ne) {
     mp_ptr restrict root = u + nn;
     mp_ptr restrict ap = root + nn;
 
-    ulong s = ((ne & 1) == 0) ? k2n_isqrt_exact(kk) : 0;
+    mp_limb_t s = ((ne & 1) == 0) ? k2n_isqrt_exact(kk) : 0;
     lmmp_zero(m1, nn);
     if (s != 0) {
         /* k = s^2 且 ne 偶：s*2^(ne/2) < sqrt(N) < N，与 ±root 比较可省末尾 1 次平方 */
@@ -550,9 +550,9 @@ static int ipn_proth_i(ulong kk, mp_bitcnt_t ne) {
             if ((kk >> i) & 1) {
                 /* 算 (u * a) mod N：T = v*2^ne + t0，v <= a*kk < 2^48；v = q*kk + rho => rho*2^ne + t0 - q */
                 prod[nn] = lmmp_mul_1_(prod, u, nn, (mp_limb_t)a);
-                ulong v = (ks == 0) ? prod[kw] : ((prod[kw] >> ks) | (prod[kw + 1] << (LIMB_BITS - ks)));
-                ulong q = v / kk;
-                ulong rho = v - q * kk;
+                mp_limb_t v = (ks == 0) ? prod[kw] : ((prod[kw] >> ks) | (prod[kw + 1] << (LIMB_BITS - ks)));
+                mp_limb_t q = v / kk;
+                mp_limb_t rho = v - q * kk;
                 if (ks == 0) {
                     prod[kw] = rho;
                 } else {
@@ -584,22 +584,22 @@ static int ipn_proth_i(ulong kk, mp_bitcnt_t ne) {
  *       否则免装配搜 P 并令 S=P^2+2，最后走 -1 形稀疏蒙域的 Q=1 Lucas V 阶梯与 ne - 2 步倍步链。
  * @return 0 = 合数；1 = 素数（确定性判据）；-1 = 未搜到有效见证
  */
-static int ipn_riesel_i(ulong kk, mp_bitcnt_t ne) {
+static int ipn_riesel_i(mp_limb_t kk, mp_bitcnt_t ne) {
     if (kk == 1 && (ne & 1) == 0) return 0; /* 2^(2m) - 1 必被 3 整除（亦避开纯 B^w-1 非稀疏契约） */
 
-    uint bk = (uint)lmmp_limb_bits_(kk);
+    mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
     mp_size_t nn = (mp_size_t)((ne + bk - 1) / LIMB_BITS) + 1;
 
     if (lmmp_trialdiv_k2n_pm1_(kk, ne, -1, k2n_trial_bound(nn))) return 0;
 
-    ulong S;
+    mp_limb_t S;
     if (kk % 3 != 0) {
         S = 4; /* ne >= 64 且已排除 3 | N，满足 N ≡ 7 (mod 24)，直接取 V_k(4, 1) */
     } else {
-        uint P = 0;
+        mp_hlimb_t P = 0;
         int wr = riesel_find_witness(kk, ne, &P);
         if (wr <= 0) return wr;
-        S = (ulong)P * P + 2; /* V_{2k}(P, -1) = V_k(P^2 + 2, 1) */
+        S = (mp_limb_t)P * P + 2; /* V_{2k}(P, -1) = V_k(P^2 + 2, 1) */
     }
 
     TEMP_DECL;
@@ -670,24 +670,24 @@ static int ipn_riesel_i(ulong kk, mp_bitcnt_t ne) {
     return ret;
 }
 
-int lmmp_is_proth_prime_(uint k, mp_bitcnt_t n) {
+int lmmp_is_proth_prime_(mp_hlimb_t k, mp_bitcnt_t n) {
     lmmp_param_assert(k > 0 && n > 0);
     lmmp_param_assert((k & 1) == 1);
-    ulong kk = k;
-    uint bk = (uint)lmmp_limb_bits_(kk);
+    mp_limb_t kk = k;
+    mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
 
     if (n <= 64 - bk) return lmmp_is_prime_ulong_((kk << n) + 1) ? 1 : 0;
     if (n <= 128 - bk) return ip2_proth_i_(kk, n);
     return ipn_proth_i(kk, n);
 }
 
-int lmmp_is_riesel_prime_(uint k, mp_bitcnt_t n) {
+int lmmp_is_riesel_prime_(mp_hlimb_t k, mp_bitcnt_t n) {
     lmmp_param_assert(k > 0 && n > 0);
     lmmp_param_assert((k & 1) == 1);
-    ulong kk = k;
+    mp_limb_t kk = k;
     if (kk == 1 && (n == 64 || n == 128))
         return 0;
-    uint bk = (uint)lmmp_limb_bits_(kk);
+    mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
 
     if (n <= 64 - bk)
         return lmmp_is_prime_ulong_((kk << n) - 1) ? 1 : 0;

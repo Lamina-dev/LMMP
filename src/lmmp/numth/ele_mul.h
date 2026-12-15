@@ -31,14 +31,14 @@
 typedef struct {
     mp_srcptr np;
     mp_size_t nn;
-    sint left;    // 左节点索引
-    sint right;   // 右节点索引
+    mp_shlimb_t left;    // 左节点索引
+    mp_shlimb_t right;   // 右节点索引
 } huff_node;
 
 typedef struct {
     huff_node* root;
-    sint cap;
-    sint size;
+    mp_shlimb_t cap;
+    mp_shlimb_t size;
 } huff_tree;
 
 
@@ -48,7 +48,7 @@ typedef struct {
  * @param cap 需要插入的元素的最大数量
  * @warning 0<cap<2^30, ht!=NULL
  */
-static inline void lmmp_huff_tree_init_(huff_tree* ht, sint cap) {
+static inline void lmmp_huff_tree_init_(huff_tree* ht, mp_shlimb_t cap) {
     lmmp_param_assert(cap > 0);
     lmmp_param_assert(cap < (1 << 30));
     lmmp_param_assert(ht != NULL);
@@ -96,7 +96,7 @@ static inline void lmmp_huff_tree_push_(huff_tree* ht, mp_srcptr np, mp_size_t n
  * @warning ht!=NULL
  * @return 构建后的根节点索引
  */
-sint lmmp_huff_tree_build_(huff_tree* ht);
+mp_shlimb_t lmmp_huff_tree_build_(huff_tree* ht);
 
 /**
  * @brief 将哈夫曼树中所有元素相乘
@@ -107,7 +107,7 @@ sint lmmp_huff_tree_build_(huff_tree* ht);
  * @warning pq!=NULL, dst!=NULL, tp!=NULL, sep(dst,tp)
  * @return 结果指针的 limb 长度
  */
-mp_size_t lmmp_huff_tree_mul_(huff_tree* ht, sint ridx, mp_ptr dst, mp_ptr tp);
+mp_size_t lmmp_huff_tree_mul_(huff_tree* ht, mp_shlimb_t ridx, mp_ptr dst, mp_ptr tp);
 
 /**
  * @brief 计算limbs数组的累乘积
@@ -119,11 +119,11 @@ mp_size_t lmmp_huff_tree_mul_(huff_tree* ht, sint ridx, mp_ptr dst, mp_ptr tp);
  * @return 结果指针的 limb 长度
  * @note 建议将limbs数组的元素累计至较大，可以减少空间占用和乘法次数
  */
-mp_size_t lmmp_elem_mul_ulong_(mp_ptr dst, const ulongp limbs, mp_size_t n, mp_ptr tp);
+mp_size_t lmmp_elem_mul_ulong_(mp_ptr dst, const mp_limb_t* limbs, mp_size_t n, mp_ptr tp);
 
 typedef struct fac_t {
-    uint f; // factor
-    uint j; // exp
+    mp_hlimb_t f; // factor
+    mp_hlimb_t j; // exp
 } fac_t;
 
 typedef fac_t* fac_ptr;
@@ -137,7 +137,7 @@ typedef fac_t* fac_ptr;
  * @warning fac!=NULL, n>MP_USHORT_MAX, a+b<=n
  * @return 收集到的非零奇素因数个数
  */
-uint lmmp_factors_ratio_(fac_ptr fac, uint n, uint a, uint b);
+mp_hlimb_t lmmp_factors_ratio_(fac_ptr fac, mp_hlimb_t n, mp_hlimb_t a, mp_hlimb_t b);
 
 /**
  * @brief 按素数递增顺序收集 n! / (a! * b!) 的非零奇素因数及其指数（ushort 版）
@@ -149,7 +149,7 @@ uint lmmp_factors_ratio_(fac_ptr fac, uint n, uint a, uint b);
  * @warning fac!=NULL, a+b<=n, primen == lmmp_prime_cnt16_(n)
  * @return 收集到的非零奇素因数个数
  */
-ushort lmmp_factors_ratio_ushort_(fac_ptr fac, ushort primen, ushort n, ushort a, ushort b);
+mp_qlimb_t lmmp_factors_ratio_ushort_(fac_ptr fac, mp_qlimb_t primen, mp_qlimb_t n, mp_qlimb_t a, mp_qlimb_t b);
 
 /**
  * @brief 计算因子的累乘，并将结果放入dst中
@@ -163,7 +163,7 @@ ushort lmmp_factors_ratio_ushort_(fac_ptr fac, ushort primen, ushort n, ushort a
  *          在组合数以及由阶乘和幂次构成的有理数中，暂未见不满足这些假设的例子。
  * @return 结果数组的长度
  */
-mp_size_t lmmp_factors_mul_(mp_ptr dst, mp_size_t rn, fac_ptr fac, uint nfactors);
+mp_size_t lmmp_factors_mul_(mp_ptr dst, mp_size_t rn, fac_ptr fac, mp_hlimb_t nfactors);
 
 /**
  * @brief 计算因子的累乘，并将结果放入dst中
@@ -176,6 +176,6 @@ mp_size_t lmmp_factors_mul_(mp_ptr dst, mp_size_t rn, fac_ptr fac, uint nfactors
  *          在组合数以及由阶乘和幂次构成的有理数中，暂未见不满足这些假设的例子。
  * @return 结果数组的长度
  */
-mp_size_t lmmp_factors_mul_ushort_(mp_ptr dst, mp_size_t rn, fac_ptr fac, ushort nfactors);
+mp_size_t lmmp_factors_mul_ushort_(mp_ptr dst, mp_size_t rn, fac_ptr fac, mp_qlimb_t nfactors);
 
 #endif // __LMMP_ELE_MUL_H__

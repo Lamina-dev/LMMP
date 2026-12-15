@@ -146,7 +146,7 @@ static inline void report_ab(const char *name, mp_size_t a, mp_size_t b, double 
     report(label, us, bytes);
 }
 
-static inline void report_bits(const char *name, uint bits, double us) {
+static inline void report_bits(const char *name, mp_hlimb_t bits, double us) {
     char label[96];
     snprintf(label, sizeof(label), "%s(%ub)", name, bits);
     report(label, us, 0);

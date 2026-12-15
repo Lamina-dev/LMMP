@@ -115,11 +115,11 @@ static const mp_limb_t fib_table[FIB_TABLE_LIMIT + 2] = {
  * @warning m>=0
  * @return limbs(F[m]) <= ret，至多多算 1 个 limb
  */
-static inline mp_size_t fib_limbs_bound_(ulong m) {
+static inline mp_size_t fib_limbs_bound_(mp_limb_t m) {
     return (mp_size_t)(lmmp_mulh_(m, FIB_LOG2PHI_FP) / LIMB_BITS) + 1;
 }
 
-mp_size_t lmmp_fibonacci_size_(ulong n) {
+mp_size_t lmmp_fibonacci_size_(mp_limb_t n) {
     if (n <= FIB_TABLE_LIMIT) {
         return 1;
     }
@@ -138,8 +138,8 @@ mp_size_t lmmp_fibonacci_size_(ulong n) {
  * @return F[n] 的实际 limb 长度（n==0 时 fp[0]==0）；
  *         F[n-1] 至多多写一个高位0，实际长度为 ret-(f1p[ret-1]==0)
  */
-static mp_size_t fib2_core_(mp_ptr fp, mp_ptr f1p, mp_ptr tp, mp_size_t alloc, ulong n) {
-    ulong nfirst, mask;
+static mp_size_t fib2_core_(mp_ptr fp, mp_ptr f1p, mp_ptr tp, mp_size_t alloc, mp_limb_t n) {
+    mp_limb_t nfirst, mask;
 
     /* 自顶截去低位直至落入查表范围，mask 对齐到 n 的剩余最高位 */
     mask = 1;
@@ -190,7 +190,7 @@ static mp_size_t fib2_core_(mp_ptr fp, mp_ptr f1p, mp_ptr tp, mp_size_t alloc, u
     return size;
 }
 
-mp_size_t lmmp_fibonacci2_(mp_ptr dst, mp_ptr dst2, mp_size_t rn, ulong n) {
+mp_size_t lmmp_fibonacci2_(mp_ptr dst, mp_ptr dst2, mp_size_t rn, mp_limb_t n) {
     lmmp_param_assert(dst != NULL && dst2 != NULL);
 #if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
     mp_size_t need = lmmp_fibonacci_size_(n);
@@ -208,7 +208,7 @@ mp_size_t lmmp_fibonacci2_(mp_ptr dst, mp_ptr dst2, mp_size_t rn, ulong n) {
     return size;
 }
 
-mp_size_t lmmp_fibonacci_(mp_ptr dst, mp_size_t rn, ulong n) {
+mp_size_t lmmp_fibonacci_(mp_ptr dst, mp_size_t rn, mp_limb_t n) {
     lmmp_param_assert(dst != NULL);
 #if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
     mp_size_t need = lmmp_fibonacci_size_(n);
@@ -224,7 +224,7 @@ mp_size_t lmmp_fibonacci_(mp_ptr dst, mp_size_t rn, ulong n) {
     /* k = n/2，先算出 (F[k], F[k-1])，再一次乘法合并。
        limbs_bound(n2)+2 同时覆盖核心循环（2*limbs(F[n2>>1])+1）与
        合并操作数 xp/yp 的写入（size+2）*/
-    ulong n2 = n >> 1;
+    mp_limb_t n2 = n >> 1;
     mp_size_t xalloc = fib_limbs_bound_(n2) + 2;
     TEMP_DECL;
     mp_ptr xp = TALLOC_TYPE(xalloc, mp_limb_t);

@@ -34,9 +34,9 @@
  * @return (p >> s) 的低 64bit
  * @warning n>0, 0 <= s < 64*n
  */
-static inline mp_limb_t lmmp_shr64_(mp_srcptr p, mp_size_t n, ulong s) {
+static inline mp_limb_t lmmp_shr64_(mp_srcptr p, mp_size_t n, mp_limb_t s) {
     mp_size_t w = (mp_size_t)(s >> 6);
-    ulong b = s & 63;
+    mp_limb_t b = s & 63;
     mp_limb_t lo = p[w];
     mp_limb_t hi = (w + 1 < n) ? p[w + 1] : 0;
     return b ? ((lo >> b) | (hi << (64 - b))) : lo;
@@ -59,10 +59,10 @@ static inline mp_limb_t lmmp_shr64_(mp_srcptr p, mp_size_t n, ulong s) {
  *       顶零 limb 至多 1 个（值界：入口/sqr 顶恒非零；mul 积
  *       ≥ 2^(64l-65) ⟹ bitlen ≥ 64(l-1)），单次顶 limb 探测即精确。
  */
-static void nthroot_chop_(mp_ptr v, mp_size_t *plen, slong *dr, mp_size_t wlimbs) {
+static void nthroot_chop_(mp_ptr v, mp_size_t *plen, mp_slimb_t *dr, mp_size_t wlimbs) {
     mp_size_t l = *plen;
     if (l > wlimbs) {
-        *dr += 64 * (slong)(l - wlimbs);
+        *dr += 64 * (mp_slimb_t)(l - wlimbs);
         lmmp_copy(v, v + (l - wlimbs), wlimbs);  // memmove 前向安全
         l = wlimbs;
     }
@@ -100,13 +100,13 @@ static void nthroot_chop_(mp_ptr v, mp_size_t *plen, slong *dr, mp_size_t wlimbs
  *       ε ≤ (2·log2(exp)+4)·2^-(64·wlimbs)，由调用方的守卫 limb 吸收。
  */
 static mp_size_t nthroot_pow_trunc_(
-    mp_ptr dst, slong *drop, mp_size_t wlimbs,
-    mp_srcptr base, mp_size_t bn, ulong exp, mp_ptr bufa, mp_ptr bufb
+    mp_ptr dst, mp_slimb_t *drop, mp_size_t wlimbs,
+    mp_srcptr base, mp_size_t bn, mp_limb_t exp, mp_ptr bufa, mp_ptr bufb
 ) {
     mp_ptr P = bufa;
     mp_size_t pl = bn < wlimbs ? bn : wlimbs;
     lmmp_copy(P, base + (bn - pl), pl);  // 底数超窗时取顶 pl limb（低位 64·(bn-pl) bit 计入 dr）
-    slong dr = 64 * (slong)(bn - pl);
+    mp_slimb_t dr = 64 * (mp_slimb_t)(bn - pl);
     nthroot_chop_(P, &pl, &dr, wlimbs);
 
     int hb = lmmp_limb_bits_(exp) - 1;
@@ -152,9 +152,9 @@ static mp_size_t nthroot_pow_trunc_(
  *       s>0 且移出 bit 非零时值暂占 nlimbs+1 limb，顶 limb 恒 0。
  */
 static void nthroot_top_limbs_(
-    mp_ptr dst, mp_size_t nlimbs, mp_srcptr numa, mp_size_t na, ulong bl
+    mp_ptr dst, mp_size_t nlimbs, mp_srcptr numa, mp_size_t na, mp_limb_t bl
 ) {
-    slong s = (slong)bl - 64 * (slong)nlimbs;
+    mp_slimb_t s = (mp_slimb_t)bl - 64 * (mp_slimb_t)nlimbs;
     if (s >= 0) {
         mp_size_t off = (mp_size_t)(s >> 6);
         unsigned bit = (unsigned)(s & 63);
@@ -280,7 +280,7 @@ static void nthroot_sub_small_(mp_ptr p, mp_size_t n, mp_limb_t c0, mp_limb_t c1
     prd 3·nr+4，合计 2·na+4·nr+16 ≤ 2·Ycap+na+4·nr+4，由 na ≤ 4·nr
     恒被覆盖）。合计 2·Ycap + na + 13·nq + 127。
 */
-mp_size_t lmmp_nthroot_size_(mp_size_t na, ulong root) {
+mp_size_t lmmp_nthroot_size_(mp_size_t na, mp_limb_t root) {
     lmmp_param_assert(na > 0);
     lmmp_param_assert(root >= 4 && root <= (1ull << 56));
     mp_size_t nr = (na + (mp_size_t)root - 1) / (mp_size_t)root;
@@ -291,7 +291,7 @@ mp_size_t lmmp_nthroot_size_(mp_size_t na, ulong root) {
     return 2 * ycap + na + 4 + 13 * nq + 123;
 }
 
-void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong root, mp_ptr tp) {
+void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_limb_t root, mp_ptr tp) {
     lmmp_param_assert(na > 0 && numa != NULL && numa[na - 1] != 0);
     lmmp_param_assert(root >= 4 && root <= (1ull << 56));
     lmmp_param_assert(dsts != NULL && tp != NULL);
@@ -311,8 +311,8 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
     if (na == 1) {
         dsts[0] = lmmp_nthroot_ulong_(numa[0], root);
         if (dstr) {
-            ulong acc = 1;
-            for (ulong i = 0; i < root; ++i) acc *= dsts[0];
+            mp_limb_t acc = 1;
+            for (mp_limb_t i = 0; i < root; ++i) acc *= dsts[0];
             dstr[0] = numa[0] - acc;
             lmmp_zero(dstr + 1, (root - 1) * nr);  // 契约区 [0, root) 余 [1, root)
         }
@@ -320,7 +320,7 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
     }
 
     // 位长上限 2^64：na < 2^58 时无回绕（2^58 limb = 2^61 字节，现实不可分配）
-    ulong bl = LIMB_BITS * (ulong)(na - 1) + (ulong)lmmp_limb_bits_(numa[na - 1]);
+    mp_limb_t bl = LIMB_BITS * (mp_limb_t)(na - 1) + (mp_limb_t)lmmp_limb_bits_(numa[na - 1]);
 
     /*
         root=4 专用路线：sqrt∘sqrt 嵌套 floor 恒等式（与顶入口的
@@ -375,9 +375,9 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
         return;
     }
 
-    ulong B = bl + root;              // bitlen(Ã)
-    ulong Lp = (B + root - 1) / root; // L' = bitlen(T)
-    slong shx;                        // x ≈ T·2^-shx（scale 记账）
+    mp_limb_t B = bl + root;              // bitlen(Ã)
+    mp_limb_t Lp = (B + root - 1) / root; // L' = bitlen(T)
+    mp_slimb_t shx;                        // x ≈ T·2^-shx（scale 记账）
 
     // ---- scratch 布局（单块手动分段，生命周期接力；注释 [p,n)：p 段首，n 段长）----
     mp_size_t nqf = nr + 1;
@@ -405,16 +405,16 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
 
     // ---- 1) 种子：x0 ≈ T·2^(127-I)，shx = I-127；xn/bx 显式（xb 高段无读者，不清零）----
     mp_size_t xn;
-    ulong bx;
+    mp_limb_t bx;
     {
         // y = log2(Ã) = (B-1) + log2(1+f)，f 取 A 顶 129bit 去前导 1 的
         // 128bit 小数（Ã 顶 bit 同 A）。y/root = I + (rem+f)/root，
         // rem = (B-1) mod root（< 2^56 独占第 3 limb）：
         // 3 limb 定点 [f | rem] 除 root 得 128bit 商，exp2 后取 128bit
         // 归一化尾数。
-        ulong flo, fhi;
+        mp_limb_t flo, fhi;
         if (bl >= 129) {
-            ulong s0 = bl - 129;
+            mp_limb_t s0 = bl - 129;
             flo = lmmp_shr64_(numa, na, s0);
             fhi = lmmp_shr64_(numa, na, s0 + 64);
         } else {
@@ -445,29 +445,29 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
         xb[1] = (1ULL << 63) | (e[1] >> 1);    // x0 = 2^127 + (e >> 1)
         xn = 2;
         bx = 128;  // x0 ∈ [2^127, 2^128) 恰 128 bit
-        shx = (slong)((B - 1) / root) - 127;
+        shx = (mp_slimb_t)((B - 1) / root) - 127;
     }
 
     // ---- 2) 位窗牛顿精化：e_eff = L'-shx → L'（全程显式长度，零 trim 扫描/零全段清零）----
-    slong lambda = (slong)lmmp_limb_bits_(root - 1) + 12;
+    mp_slimb_t lambda = (mp_slimb_t)lmmp_limb_bits_(root - 1) + 12;
     for (;;) {
-        slong e_eff = (slong)Lp - shx;
-        if (e_eff >= (slong)Lp) break;  // 种子直达域（shx ≤ 0）；层出口恒 shx=0
-        slong e2 = 2 * e_eff - lambda;   // e_eff ≥ 128 > λ ⟹ e2 > e_eff
+        mp_slimb_t e_eff = (mp_slimb_t)Lp - shx;
+        if (e_eff >= (mp_slimb_t)Lp) break;  // 种子直达域（shx ≤ 0）；层出口恒 shx=0
+        mp_slimb_t e2 = 2 * e_eff - lambda;   // e_eff ≥ 128 > λ ⟹ e2 > e_eff
         int final_stage = 0;
-        if (e2 >= (slong)Lp) {
-            e2 = (slong)Lp;
+        if (e2 >= (mp_slimb_t)Lp) {
+            e2 = (mp_slimb_t)Lp;
             final_stage = 1;  // 终层后无条件退出（renorm ±1 不再依赖 e_eff 判定）
         }
-        slong shx2 = (slong)Lp - e2;
-        slong delta = e2 - e_eff;
+        mp_slimb_t shx2 = (mp_slimb_t)Lp - e2;
+        mp_slimb_t delta = e2 - e_eff;
 
         mp_size_t nq = (mp_size_t)((e2 + 63) / 64) + 1;
         mp_size_t Lseg = 2 * nq + 3;
         mp_size_t w = nq + 4;
 
         // D = root·P，P = x^(root-1) 截断至 w limb（drop 为丢弃 bit 数）
-        slong drop;
+        mp_slimb_t drop;
         mp_size_t pl = nthroot_pow_trunc_(Db, &drop, w, xb, xn, root - 1, bufa, bufb);
         mp_limb_t cy = lmmp_mul_1_(Db, Db, pl, root);
         mp_size_t dl = pl;
@@ -498,8 +498,8 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
             ≤ 1 ulp 由守卫吸收）。root>=5 时恒 dl >= nq+3（首层 bitlen(D)
             >= 64(nq+3)，之后 (root-1)e_eff 增速快于 e2），min 为防御。
         */
-        slong X = 64 * (slong)(dl - nd) + 64 * (slong)Lseg - (slong)bl + (slong)root * shx2
-                  - (slong)root + (slong)(root - 1) * delta + drop;
+        mp_slimb_t X = 64 * (mp_slimb_t)(dl - nd) + 64 * (mp_slimb_t)Lseg - (mp_slimb_t)bl + (mp_slimb_t)root * shx2
+                  - (mp_slimb_t)root + (mp_slimb_t)(root - 1) * delta + drop;
 
         // t2 = (q_seg·root)·2^-X（值底对齐；X<0 时左移暂驻 Nseg，
         // 与 a1 的相加直接消费驻留形态，不回拷）
@@ -579,9 +579,9 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
                 两界跨 ≤2 bit ⟹ xn ∈ {limbs(t+1), limbs(t+1)-1}，
                 单次顶 limb 探测即精确。
             */
-            xn = (mp_size_t)((bx + (ulong)delta + 64) >> 6);
+            xn = (mp_size_t)((bx + (mp_limb_t)delta + 64) >> 6);
             if (np[xn - 1] == 0) --xn;
-            bx = 64 * (ulong)(xn - 1) + (ulong)lmmp_limb_bits_(np[xn - 1]);
+            bx = 64 * (mp_limb_t)(xn - 1) + (mp_limb_t)lmmp_limb_bits_(np[xn - 1]);
             lmmp_copy(xb, np, xn);
         }
         // 不做 mantissa 归一化：shx ← shx2 保持排程精度语义（x' 的 bitlen
@@ -648,11 +648,11 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
         if (yn < 4 || 64 * (yn - 1) + lmmp_limb_bits_(y[yn - 1]) < 256) break;
         unsigned hb = lmmp_limb_bits_(root) - 1;  // root <= 2^56 ⟹ hb <= 55
         mp_limb_t d0hi = 1ULL << (hb + 4);        // δ0 = 2^(hb+68) 的 limb 对 {0, d0hi}
-        slong dr;
+        mp_slimb_t dr;
         mp_ptr V = xb;                            // 链结果（pl limb，MSB=1）
         mp_size_t pl = nthroot_pow_trunc_(V, &dr, nr + 5, y, yn, root, bufa, bufb);
         lmmp_debug_assert(pl >= 8);
-        slong shift = (slong)bl - dr - 64 * (slong)pl;
+        mp_slimb_t shift = (mp_slimb_t)bl - dr - 64 * (mp_slimb_t)pl;
         if (shift < -1 || shift > 1) break;       // 定理域外（不可能）：回退
         mp_ptr Wc = asmb;                         // W0 → 按 shift 移位后的比较窗
         nthroot_top_limbs_(Wc, pl, numa, na, bl);
@@ -686,8 +686,8 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, ulong
         // le-cert 成立：P <= A。done-cert / inc-cert 判定
         unsigned tb = lmmp_limb_bits_(y[yn - 1]);
         mp_size_t s = 64 * (yn - 1) + (mp_size_t)tb - 128;
-        mp_limb_t alo = lmmp_shr64_(y, yn, (ulong)s);
-        mp_limb_t ahi = lmmp_shr64_(y, yn, (ulong)s + 64);
+        mp_limb_t alo = lmmp_shr64_(y, yn, (mp_limb_t)s);
+        mp_limb_t ahi = lmmp_shr64_(y, yn, (mp_limb_t)s + 64);
         mp_size_t loff = s >> 6;
         unsigned sbit = (unsigned)(s & 63);
         // L = (V-δ0)·root；M = (slack+δ0+2)·(ȳ+1)·2^s（落位 t2+loff 再原地位移）

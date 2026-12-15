@@ -27,6 +27,7 @@
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "lmmp/prime.h"
 #include "cases.h"
 #include "prime_ref.h"
 
@@ -36,7 +37,7 @@ TEST_CASE("numth/prime", short_table_lookup) {
     for (u32 n = 0; n < 65536; ++n) {
         bool prime = ref_is_prime32(n);
         if (prime) prev = n;
-        TEST_CHECK_EQ(lmmp_prev_prime_ulong_(n), (ulong)prev);
+        TEST_CHECK_EQ(lmmp_prev_prime_ulong_(n), (mp_limb_t)prev);
         TEST_CHECK_MSG(lmmp_is_prime_uint_(n) == prime, "uint short table");
     }
 }
@@ -145,22 +146,22 @@ TEST_CASE("numth/prime", is_prime_u32_tiers) {
 
 TEST_CASE("numth/prime", next_prev_prime) {
     // 小范围穷举
-    for (ulong n = 0; n < 1200; ++n) {
-        ulong next = lmmp_next_prime_ulong_(n);
+    for (mp_limb_t n = 0; n < 1200; ++n) {
+        mp_limb_t next = lmmp_next_prime_ulong_(n);
         if (n < 2) {
             TEST_CHECK_EQ(next, 2u);
         } else {
             bool found = false;
-            for (ulong k = n + 1; k < 100000; ++k) {
+            for (mp_limb_t k = n + 1; k < 100000; ++k) {
                 if (ref_is_prime64(k)) { TEST_CHECK_EQ(next, k); found = true; break; }
             }
             TEST_CHECK(found);
         }
-        ulong p = lmmp_prev_prime_ulong_(n);
+        mp_limb_t p = lmmp_prev_prime_ulong_(n);
         if (n < 2) TEST_CHECK_EQ(p, 0u);
         else {
             bool found = false;
-            for (ulong k = n;; --k) {
+            for (mp_limb_t k = n;; --k) {
                 if (ref_is_prime64(k)) { TEST_CHECK_EQ(p, k); found = true; break; }
             }
             TEST_CHECK(found);
@@ -170,20 +171,20 @@ TEST_CASE("numth/prime", next_prev_prime) {
     // 随机 64 位附近
     u64 seed = 0x230bc3ae812873c0ull;
     for (int i = 0; i < 60; ++i) {
-        ulong n = xorshift64(&seed) | 1;
+        mp_limb_t n = xorshift64(&seed) | 1;
         if (n < 2) n = 2;
-        ulong next = lmmp_next_prime_ulong_(n);
+        mp_limb_t next = lmmp_next_prime_ulong_(n);
         TEST_CHECK_MSG(next > n, "next_prime > n");
         TEST_CHECK_MSG(ref_is_prime64(next), "next_prime is prime");
         if (next > n + 1) {
-            for (ulong k = n + 1; k < next; ++k) TEST_CHECK_MSG(!ref_is_prime64(k), "next_prime no gap prime");
+            for (mp_limb_t k = n + 1; k < next; ++k) TEST_CHECK_MSG(!ref_is_prime64(k), "next_prime no gap prime");
         }
-        ulong p = lmmp_prev_prime_ulong_(n);
+        mp_limb_t p = lmmp_prev_prime_ulong_(n);
         TEST_CHECK_MSG(p > 0, "prev_prime nonzero for n >= 2");
         if (p > 0) {
             TEST_CHECK_MSG(ref_is_prime64(p), "prev_prime is prime");
             TEST_CHECK_MSG(p <= n, "prev_prime <= n");
-            for (ulong k = p + 1; k <= n; ++k) TEST_CHECK_MSG(!ref_is_prime64(k), "prev_prime no gap prime");
+            for (mp_limb_t k = p + 1; k <= n; ++k) TEST_CHECK_MSG(!ref_is_prime64(k), "prev_prime no gap prime");
         }
     }
 }
@@ -191,11 +192,11 @@ TEST_CASE("numth/prime", next_prev_prime) {
 TEST_CASE("numth/prime", mulmod_powmod) {
     u64 seed = 0x2cbea9127ca8019full;
     for (int i = 0; i < 400; ++i) {
-        ulong mod = xorshift64(&seed) | 3;  // 避免过小且保证奇
-        ulong a = xorshift64(&seed) % mod;
-        ulong b = xorshift64(&seed) % mod;
-        ulong q = 0;
-        ulong r = lmmp_mulmod_ulong_(a, b, mod, &q);
+        mp_limb_t mod = xorshift64(&seed) | 3;  // 避免过小且保证奇
+        mp_limb_t a = xorshift64(&seed) % mod;
+        mp_limb_t b = xorshift64(&seed) % mod;
+        mp_limb_t q = 0;
+        mp_limb_t r = lmmp_mulmod_ulong_(a, b, mod, &q);
         /* q*mod + r == a*b（mullh 独立重建全积与商积） */
         mp_limb_t prod[2], qm[2];
         lmmp_mullh_(a, b, prod);
@@ -210,16 +211,16 @@ TEST_CASE("numth/prime", mulmod_powmod) {
     for (int i = 0; i < 300; ++i) {
         u32 mod = (u32)(xorshift64(&seed) | 3);
         u32 base = (u32)(xorshift64(&seed) % mod);
-        ulong exp = xorshift64(&seed) & 0xffff;
+        mp_limb_t exp = xorshift64(&seed) & 0xffff;
         u32 r = lmmp_powmod_uint_odd_(base, exp, mod);
         TEST_CHECK_EQ(r, (u32)mod_pow64(base, exp, mod));
     }
 
     for (int i = 0; i < 300; ++i) {
-        ulong mod = xorshift64(&seed) | 3;
-        ulong base = xorshift64(&seed) % mod;
-        ulong exp = xorshift64(&seed) & 0xffff;
-        ulong r = lmmp_powmod_ulong_odd_(base, exp, mod);
+        mp_limb_t mod = xorshift64(&seed) | 3;
+        mp_limb_t base = xorshift64(&seed) % mod;
+        mp_limb_t exp = xorshift64(&seed) & 0xffff;
+        mp_limb_t r = lmmp_powmod_ulong_odd_(base, exp, mod);
         TEST_CHECK_EQ(r, mod_pow64(base, exp, mod));
     }
 }
