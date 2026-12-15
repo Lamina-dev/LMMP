@@ -29,7 +29,7 @@
       - 构造合数：Fermat 数、奇指数代数分解、小因子 Jacobi=0 出口。
     - Riesel（k*2^n-1）：
       - 小域（N < 2^64）：ref_is_prime64 穷举 + 随机，双向硬断言；
-      - 2-limb 域：与 lmmp_is_prime_2_sw_ / psquare_ / grhmr_（以及 k2t_limbs + prob_prime_2_）对拍；
+      - 2-limb 域：与 lmmp_is_prime_2_（及内部 lmmp_ip2_sw_、k2t_limbs + prob_prime_2_）对拍；
       - 多 limb 域：已知梅森/Riesel 素数锚点（如 2^127-1、2^521-1、2^607-1）与 lmmp_prob_prime_n_ 双向对拍；
       - 构造合数：2^(64m)-1、代数因子 3、witness 出口等。
 */
@@ -199,9 +199,8 @@ TEST_CASE("numth/riesel", is_riesel_prime_2_and_n) {
             if (nn != 2) continue;
             int r = lmmp_is_riesel_prime_(k, t);
             TEST_CHECK_MSG(r == 0 || r == 1, "riesel 2-limb tri-state valid");
-            int ref = lmmp_is_prime_2_sw_(N[0], N[1]);
-            if (ref == -1) ref = lmmp_is_prime_2_grhmr_(N[0], N[1]);
-            TEST_CHECK_MSG(r == ref, "riesel 2-limb matches sw/grhmr");
+            int ref = lmmp_is_prime_2_(N[0], N[1]) ? 1 : 0;
+            TEST_CHECK_MSG(r == ref, "riesel 2-limb matches is_prime_2");
         }
     }
 

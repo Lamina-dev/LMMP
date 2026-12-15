@@ -64,22 +64,6 @@ static inline int jacobi_D(uint Dabs, int Dneg, u128 n) {
     return sign;
 }
 
-/*
-    基底 2 专用幂 y = 2^d（蒙域）：指数最高 k 位（k <= 6）对应的 2^t
-   （t < 2^6，普通域一次移位）经一次 REDC 跳启动，其后逐位平方，
-   逢 1 蒙域加倍。ebits = d 的有效位数
-*/
-static u128 mont2_powmod_2_(u128 d, int ebits, u128 R2, u128 n, u128 ninv) {
-    int k = ebits > 6 ? 6 : ebits;
-    int bit;
-    u128 v = ip2_mont_to_mont1_((ulong)1 << (ulong)(d >> (ebits - k)), R2, n, ninv);
-    for (bit = ebits - k - 1; bit >= 0; bit--) {
-        v = mont2_sqr(v, n, ninv);
-        if ((d >> bit) & 1) v = ip2_mont_dbl_(v, n);
-    }
-    return v;
-}
-
 /* 预计算 REDC 所需的逆元，并取 [nn,5] 除以 n 的余数作为 R2。 */
 void lmmp_ip2_mont_preinv_(u128* ninv, u128* R2, u128 n) {
     ulong i2[2], q[4], nn[5] = {0, 0, 0, 0, 1};
@@ -199,6 +183,27 @@ static int mont2_lucas_strong_(u128 n, u128 ninv, u128 R2) {
     return 1;
 }
 
+u128 lmmp_ip2_mont_pow2_ctx_(ip2_small_ctx* ctx, u128 exp, int ebits) {
+    u128 n = ctx->n;
+    lmmp_ip2_mont_preinv_(&ctx->ninv, &ctx->R2, n);
+    ctx->one = ip2_mont_to_mont1_(1, ctx->R2, n, ctx->ninv);
+    ctx->m_1 = ip2_mont_to_mont2_(n - 1, ctx->R2, n, ctx->ninv);
+    return ip2_mont_pow2_(exp, ebits, ctx->R2, n, ctx->ninv);
+}
+
+bool lmmp_ip2_mont_sprp2_cyc_(
+    ip2_small_ctx* ctx, u128 d, int ebits, slong t, int cap_j, u128* y_out, int* k_out
+) {
+    u128 n = ctx->n;
+    u128 y = lmmp_ip2_mont_pow2_ctx_(ctx, d, ebits);
+    if (cap_j == 0) {
+        return ip2_mont_sprp_stage2_(y, t, ctx->one, ctx->m_1, n, ctx->ninv, NULL) != 0;
+    }
+    return ip2_mont_sprp_stage2_cyc_(
+               y, t, cap_j, ctx->one, ctx->m_1, n, ctx->ninv, y_out, k_out
+           ) != 0;
+}
+
 bool lmmp_ip2_mont_sprp2_(mp_limb_t lo, mp_limb_t hi, u128* ninv_out, u128* R2_out, int* m1_out) {
     lmmp_param_assert(hi > 0 && (lo & 1) == 1);
 
@@ -216,7 +221,7 @@ bool lmmp_ip2_mont_sprp2_(mp_limb_t lo, mp_limb_t hi, u128* ninv_out, u128* R2_o
 
     one = ip2_mont_to_mont1_(1, R2, n, ninv);
     m_1 = ip2_mont_to_mont2_(nm1, R2, n, ninv);
-    y = mont2_powmod_2_(d, ebits, R2, n, ninv);
+    y = ip2_mont_pow2_(d, ebits, R2, n, ninv);
     return ip2_mont_sprp_stage2_(y, t, one, m_1, n, ninv, m1_out) != 0;
 }
 

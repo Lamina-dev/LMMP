@@ -137,14 +137,10 @@ static mp_limb_t trialdiv_chunk8_(mp_srcptr np, mp_size_t nn, const trialdiv_blk
     return lmmp_mod_8chunk_1_(np, nn, b->t, b->dinv, b->r2, b->base);
 }
 
-bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
-    lmmp_param_assert(np != NULL);
-    lmmp_param_assert(nn > 0);
-
-    ushort cnt = lmmp_prime_cnt16_(N);
-    if (cnt <= 1) return false; /* N<3：无奇素数可试除 */
-
-    /* 稳态快路径：已覆盖 cnt 则无锁直读；否则进锁构建（锁内再查一次）。 */
+/* 确保块表与 64 位 GM 表至少覆盖 <= N 所在完整块，返回可用块数 un */
+static inline ushort trialdiv_prepare_blocks_(
+    ushort cnt, const trialdiv_blk** blks_out, const trialdiv_gm64** gm_out
+) {
     if (lmmp_load_acquire(&G.ready_cnt) < cnt) {
         lmmp_mutex_lock(&trialdiv_lock);
         if (lmmp_load_acquire(&G.ready_cnt) < cnt)
@@ -159,7 +155,21 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
     /* FIXME: 未来若拓展至更宽素数试除，使用二分搜索可能更好 */
     while (un < bn && blks[un].p0 < cnt) ++un;
     const ushort gm_cnt = un ? (ushort)(blks[un - 1].p0 + blks[un - 1].pn) : cnt;
-    const trialdiv_gm64* gm = lmmp_trialdiv_gm64_get_(gm_cnt);
+    *blks_out = blks;
+    *gm_out = lmmp_trialdiv_gm64_get_(gm_cnt);
+    return un;
+}
+
+bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, ushort N) {
+    lmmp_param_assert(np != NULL);
+    lmmp_param_assert(nn > 0);
+
+    ushort cnt = lmmp_prime_cnt16_(N);
+    if (cnt <= 1) return false; /* N<3：无奇素数可试除 */
+
+    const trialdiv_blk* blks;
+    const trialdiv_gm64* gm;
+    ushort un = trialdiv_prepare_blocks_(cnt, &blks, &gm);
 
     trialdiv_fn fn;
     if (nn < TRIALDIV_PREINV_THRESHOLD)
@@ -188,20 +198,9 @@ bool lmmp_trialdiv_2_range_(mp_limb_t lo, mp_limb_t hi, ushort start_pi, ushort 
     ushort cnt = lmmp_prime_cnt16_(N);
     if (cnt <= 1 || start_pi >= cnt) return false;
 
-    if (lmmp_load_acquire(&G.ready_cnt) < cnt) {
-        lmmp_mutex_lock(&trialdiv_lock);
-        if (lmmp_load_acquire(&G.ready_cnt) < cnt)
-            trialdiv_extend_(cnt);
-        lmmp_mutex_unlock(&trialdiv_lock);
-    }
-    const trialdiv_blk* blks = G.storage.data;
-    const ushort bn = lmmp_load_acquire(&G.bn);
-
-    ushort un = 0;
-    /* FIXME: GM表为每个素数一组，相比于trialdiv_blk组数更多，遍历次数更多，使用二分搜索可能更好 */
-    while (un < bn && blks[un].p0 < cnt) ++un;
-    const ushort gm_cnt = un ? (ushort)(blks[un - 1].p0 + blks[un - 1].pn) : cnt;
-    const trialdiv_gm64* gm = lmmp_trialdiv_gm64_get_(gm_cnt);
+    const trialdiv_blk* blks;
+    const trialdiv_gm64* gm;
+    ushort un = trialdiv_prepare_blocks_(cnt, &blks, &gm);
 
     for (ushort i = 0; i < un; ++i) {
         const trialdiv_blk* b = &blks[i];
@@ -217,6 +216,71 @@ bool lmmp_trialdiv_2_range_(mp_limb_t lo, mp_limb_t hi, ushort start_pi, ushort 
         if (hit) return true;
     }
     return false;
+}
+
+void lmmp_trialdiv_2_extract_(mp_ptr restrict q, mp_ptr restrict F, ushort N) {
+    lmmp_param_assert(q != NULL && F != NULL);
+    lmmp_param_assert((q[0] | q[1]) != 0 && (q[0] & 1) == 1);
+
+    ulong q0 = q[0], q1 = q[1];
+    ulong f0 = F[0], f1 = F[1];
+    if (f1 > q1 || (f1 == q1 && f0 >= q0)) return;
+
+    ushort cnt = lmmp_prime_cnt16_(N);
+    if (cnt <= 1) return;
+
+    const trialdiv_blk* blks;
+    const trialdiv_gm64* gm;
+    ushort un = trialdiv_prepare_blocks_(cnt, &blks, &gm);
+
+    for (ushort i = 0; i < un; ++i) {
+        const trialdiv_blk* b = &blks[i];
+        ulong r = mont1_redc((u128)q0, b->t, b->dinv);
+        if (q1 != 0) r = mont1_redc((u128)q1 + r, b->t, b->dinv);
+
+        ushort j = b->p0, e = (ushort)(b->p0 + b->pn);
+        ulong hit = 0;
+        for (ushort k = j; k < e; ++k)
+            hit |= (ulong)(r * gm[k].inv <= gm[k].bound);
+        if (!hit) continue;
+
+        /* 块内已除尽前面素数后，其余素数与前面素数互素，故块初余数 r 对余下素数仍保持整除性 */
+        for (; j < e; ++j) {
+            if (r * gm[j].inv > gm[j].bound) continue;
+            ulong p = prime_short_table[j];
+            ulong inv = gm[j].inv;
+            ulong bound = gm[j].bound;
+            for (;;) {
+                if (q1 == 0) {
+                    ulong x0 = q0 * inv;
+                    if (x0 > bound) break;
+                    q0 = x0;
+                } else {
+                    ulong x0 = q0 * inv;
+                    ulong c0 = (ulong)(((u128)x0 * p) >> 64);
+                    if (q1 < c0) break;
+                    ulong x1 = (q1 - c0) * inv;
+                    if (x1 > bound) break;
+                    q0 = x0;
+                    q1 = x1;
+                }
+                u128 f = (((u128)f1 << 64) | f0) * p;
+                f0 = (ulong)f;
+                f1 = (ulong)(f >> 64);
+            }
+            if (f1 > q1 || (f1 == q1 && f0 >= q0)) {
+                q[0] = q0;
+                q[1] = q1;
+                F[0] = f0;
+                F[1] = f1;
+                return;
+            }
+        }
+    }
+    q[0] = q0;
+    q[1] = q1;
+    F[0] = f0;
+    F[1] = f1;
 }
 
 static inline ulong trialdiv_k2n_finish_(

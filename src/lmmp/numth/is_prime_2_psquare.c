@@ -22,137 +22,86 @@
 
 #include "impl/lmmp_macro.h"
 #include "impl/prime_table.h"
-#include "impl/trialdiv.h"
 #include "numth/is_prime.h"
 
 /*
-    伪平方无条件确定性素性测试（蓝本：FLINT fmpz_is_prime_pseudosquare.c，
-    Lukes-Patterson-Williams 1996 Theorem 2.7）：
-      - 试除素数 2..7919（前 1000 个素数），B = prime_short_table[1000] = 7927
-      - 74 项伪平方表 L_2 .. L_373（OEIS A002189，1,184 B）
-      - 无条件覆盖上界 n <= 7927 * (L_373 - 1) ≈ 2^94.7612
+    加强版伪平方无条件确定性素性测试（无需 7919 试除，覆盖 [2^64, floor(10^(75/2))] ≈ 2^124.57）：
+      设 n >= 2^64 为奇数，且对前 cnt 个素数（2..p_y，cnt in [35..75]，p_y in [149..379]）
+      全部通过强 MR（因 n > p_y，所有 <= p_y 的因子已在强 MR 阶段被拒判），并满足：
+        - n <= U_m（当 m <= 74 时 U_m = floor(L_{p_y}^(3/2))；当 m == 75 时由
+          Sorenson (2010) L_379 > 10^25 取 U_75 = floor(10^(75/2)) < L_379^(3/2)）；
+        - n == 5 (mod 8) 时 2^((n-1)/2) == -1 (mod n)；
+        - n == 1 (mod 8) 时存在素数 b < n 过 SPRP(b) 且 b^((n-1)/2) == -1 (mod n)。
+      则 n 无条件为素数，依据如下：
+        1. 完全平方：n == 1 (mod 8) 由 -1 见证排除，其余模 8 余数非平方；
+        2. 含平方因子 n = r^2*M（M > 1）：r <= W = 6.7e15 时由 Dorais-Klyve (2011) 基 2
+           Wieferich 素数普查仅余 1093 与 3511，且两者均不过基 3（3^(r-1) != 1 mod r^2）；
+           r > W 时 r^3 > 2^157.7 排除 r|M，而 r \nmid M 时由光滑分数鸽笼引理得
+           n > W^2 * (C_m(floor(sqrt((W-1)/2))) + 1) > 2^136 > L_373^(3/2)；
+        3. 无平方因子 n = p_1..p_t（t >= 2）：按 v_2(p_i - 1) == s（共 k_0 个，k_0 必奇）
+           与 > s（记为集合 U）划分。U 中每个素因子 >= L_{p_y}，而 v_2 == s 中任意两不同素因子
+           乘积满足 == 1 (mod 8) 且全部 <= p_y 奇素数二次剩余（含二次互反律），故 >= L_{p_y}：
+             - |U| >= 2 => n > L_{p_y}^2；
+             - |U| == 1, k_0 >= 3 => n > L_{p_y}^(5/2)；
+             - |U| == 0, k_0 >= 3 => n > L_{p_y}^(3/2)；
+             - |U| == 1, k_0 == 1（n = p_a*p_u）：p_a > p_u 得 n > L_{p_y}^2；p_a < p_u 时
+               由光滑分数鸽笼引理得 n >= (C_m(floor(sqrt((L_{p_y}-1)/2))) + 1) * L_{p_y} > L_{p_y}^(3/2)。
 */
 
-#define PS_MAX_HI 0x000000006c795149ULL
-#define PS_MAX_LO 0x028d1788c18da2a0ULL
-#define PS_B_VAL  7927ULL
-#define PS_B_NORM 0xf7b8000000000000ULL /* 7927 << 51 */
-#define PS_B_DINV 0x088edf28035bd055ULL /* lmmp_inv_1_(PS_B_NORM) */
-#define PS_NUM_ENTRIES 74
-#define PS_CUTOFF_PRIMES 1000
+#define PS_NUM_ENTRIES 27
 
-/* PS_B_NORM 是 7927<<51 的归一化形（最高位置 1，预逆除法的前提）；
-   见证搜索截断下标须落在短素数表内。 */
-LMMP_STATIC_ASSERT(PS_B_NORM == (PS_B_VAL << 51) && (PS_B_NORM >> (LIMB_BITS - 1)) == 1,
-                   "PS_B_NORM must be the normalized 7927");
-LMMP_STATIC_ASSERT(PS_CUTOFF_PRIMES < PRIME_SHORT_TABLE_SIZE, "psquare cutoff must index the short prime table");
+typedef struct {
+    ulong lo;
+    ulong hi;
+    ushort cnt;
+} ps_bound_entry;
 
-/* 64 位伪平方表 {lo, hi}（共 74 项，L_2 .. L_373，OEIS A002189） */
-static const ulong ps_table[PS_NUM_ENTRIES][2] = {
-    { 0x0000000000000011ULL, 0x0000000000000000ULL }, /* L_2   */
-    { 0x0000000000000049ULL, 0x0000000000000000ULL }, /* L_3   */
-    { 0x00000000000000f1ULL, 0x0000000000000000ULL }, /* L_5   */
-    { 0x00000000000003f1ULL, 0x0000000000000000ULL }, /* L_7   */
-    { 0x0000000000000a51ULL, 0x0000000000000000ULL }, /* L_11  */
-    { 0x0000000000001f99ULL, 0x0000000000000000ULL }, /* L_13  */
-    { 0x0000000000004651ULL, 0x0000000000000000ULL }, /* L_17  */
-    { 0x000000000000d279ULL, 0x0000000000000000ULL }, /* L_19  */
-    { 0x00000000000155b9ULL, 0x0000000000000000ULL }, /* L_23  */
-    { 0x000000000001c939ULL, 0x0000000000000000ULL }, /* L_29  */
-    { 0x000000000007deb1ULL, 0x0000000000000000ULL }, /* L_31  */
-    { 0x0000000000108799ULL, 0x0000000000000000ULL }, /* L_37  */
-    { 0x000000000030edf1ULL, 0x0000000000000000ULL }, /* L_41  */
-    { 0x00000000003a45b1ULL, 0x0000000000000000ULL }, /* L_43  */
-    { 0x00000000008d4171ULL, 0x0000000000000000ULL }, /* L_47  */
-    { 0x00000000014fb4a1ULL, 0x0000000000000000ULL }, /* L_53  */
-    { 0x0000000002e3a719ULL, 0x0000000000000000ULL }, /* L_59  */
-    { 0x0000000002e3a719ULL, 0x0000000000000000ULL }, /* L_61  */
-    { 0x000000000a7203f9ULL, 0x0000000000000000ULL }, /* L_67  */
-    { 0x00000000197eb151ULL, 0x0000000000000000ULL }, /* L_71  */
-    { 0x00000000197eb151ULL, 0x0000000000000000ULL }, /* L_73  */
-    { 0x0000000035915281ULL, 0x0000000000000000ULL }, /* L_79  */
-    { 0x00000000a73936e9ULL, 0x0000000000000000ULL }, /* L_83  */
-    { 0x00000000a73936e9ULL, 0x0000000000000000ULL }, /* L_89  */
-    { 0x00000000a73936e9ULL, 0x0000000000000000ULL }, /* L_97  */
-    { 0x00000002668a2291ULL, 0x0000000000000000ULL }, /* L_101 */
-    { 0x000000057fa49ee1ULL, 0x0000000000000000ULL }, /* L_103 */
-    { 0x00000013d3ca03a9ULL, 0x0000000000000000ULL }, /* L_107 */
-    { 0x00000013d3ca03a9ULL, 0x0000000000000000ULL }, /* L_109 */
-    { 0x0000002db24faf61ULL, 0x0000000000000000ULL }, /* L_113 */
-    { 0x0000002db24faf61ULL, 0x0000000000000000ULL }, /* L_127 */
-    { 0x0000029ca72c28b1ULL, 0x0000000000000000ULL }, /* L_131 */
-    { 0x0000029ca72c28b1ULL, 0x0000000000000000ULL }, /* L_137 */
-    { 0x0000029ca72c28b1ULL, 0x0000000000000000ULL }, /* L_139 */
-    { 0x000017e002cbcc71ULL, 0x0000000000000000ULL }, /* L_149 */
-    { 0x000017e002cbcc71ULL, 0x0000000000000000ULL }, /* L_151 */
-    { 0x000066424050a651ULL, 0x0000000000000000ULL }, /* L_157 */
-    { 0x000066424050a651ULL, 0x0000000000000000ULL }, /* L_163 */
-    { 0x000066424050a651ULL, 0x0000000000000000ULL }, /* L_167 */
-    { 0x0000a2bdd5fb5579ULL, 0x0000000000000000ULL }, /* L_173 */
-    { 0x0000a2bdd5fb5579ULL, 0x0000000000000000ULL }, /* L_179 */
-    { 0x00027927a3ae3219ULL, 0x0000000000000000ULL }, /* L_181 */
-    { 0x00027927a3ae3219ULL, 0x0000000000000000ULL }, /* L_191 */
-    { 0x000a24867370e9c9ULL, 0x0000000000000000ULL }, /* L_193 */
-    { 0x0016ea483fcdcaf1ULL, 0x0000000000000000ULL }, /* L_197 */
-    { 0x0016ea483fcdcaf1ULL, 0x0000000000000000ULL }, /* L_199 */
-    { 0x00295bca7adcc891ULL, 0x0000000000000000ULL }, /* L_211 */
-    { 0x00295bca7adcc891ULL, 0x0000000000000000ULL }, /* L_223 */
-    { 0x02a5392dfc789491ULL, 0x0000000000000000ULL }, /* L_227 */
-    { 0x02ba9b4389da2b99ULL, 0x0000000000000000ULL }, /* L_229 */
-    { 0x09e3c00e9fa45911ULL, 0x0000000000000000ULL }, /* L_233 */
-    { 0x189e0071c5a604d1ULL, 0x0000000000000000ULL }, /* L_239 */
-    { 0x204d9b0d5d694449ULL, 0x0000000000000000ULL }, /* L_241 */
-    { 0x589c0c47877cd311ULL, 0x0000000000000000ULL }, /* L_251 */
-    { 0x6f49e8344619b9b1ULL, 0x0000000000000000ULL }, /* L_257 */
-    { 0x8d86ee729092c749ULL, 0x0000000000000000ULL }, /* L_263 */
-    { 0x8d86ee729092c749ULL, 0x0000000000000000ULL }, /* L_269 */
-    { 0x8d86ee729092c749ULL, 0x0000000000000000ULL }, /* L_271 */
-    { 0xc956f827e0524359ULL, 0x0000000000000003ULL }, /* L_277 */
-    { 0x539315b3b1268d59ULL, 0x000000000000000bULL }, /* L_281 */
-    { 0xec87d86ca60b50a1ULL, 0x000000000000001cULL }, /* L_283 */
-    { 0xc6d3496f20db3d81ULL, 0x0000000000000032ULL }, /* L_293 */
-    { 0xc6d3496f20db3d81ULL, 0x0000000000000032ULL }, /* L_307 */
-    { 0x210967a12ba94be1ULL, 0x0000000000000074ULL }, /* L_311 */
-    { 0x210967a12ba94be1ULL, 0x0000000000000074ULL }, /* L_313 */
-    { 0x210967a12ba94be1ULL, 0x0000000000000074ULL }, /* L_317 */
-    { 0xec11ddc09fd65c51ULL, 0x00000000000002e3ULL }, /* L_331 */
-    { 0x641c14b397c27bf1ULL, 0x0000000000000753ULL }, /* L_337 */
-    { 0x85fdf38d1fc9ce21ULL, 0x0000000000001511ULL }, /* L_347 */
-    { 0x85fdf38d1fc9ce21ULL, 0x0000000000001511ULL }, /* L_349 */
-    { 0xafcde84b3b685091ULL, 0x0000000000003e8bULL }, /* L_353 */
-    { 0xafcde84b3b685091ULL, 0x0000000000003e8bULL }, /* L_359 */
-    { 0x1394318d9bee0a99ULL, 0x000000000003060cULL }, /* L_367 */
-    { 0x2d681a84541eaa61ULL, 0x00000000000380cdULL }, /* L_373 */
+/* 去重后的加强伪平方阈值表：{floor(L_{p_y}^(3/2)), cnt}，含 L_379 > 10^25 下界（432 B） */
+static const ps_bound_entry ps_bound_table[PS_NUM_ENTRIES] = {
+    { 0x4a890c1420880fe0ULL, 0x0000000000000007ULL, 35 }, /* L_149^(3/2) ~ 2^ 66.87 */
+    { 0xa1290f57ffd8c10dULL, 0x0000000000000040ULL, 37 }, /* L_157^(3/2) ~ 2^ 70.01 */
+    { 0xc18da2e997d647f0ULL, 0x0000000000000081ULL, 40 }, /* L_173^(3/2) ~ 2^ 71.02 */
+    { 0xbcd4a1e19dd1a775ULL, 0x00000000000003e3ULL, 42 }, /* L_181^(3/2) ~ 2^ 73.96 */
+    { 0x4d33325b460617b3ULL, 0x000000000000204dULL, 44 }, /* L_193^(3/2) ~ 2^ 77.01 */
+    { 0xc49986386027f92dULL, 0x0000000000006db1ULL, 45 }, /* L_197^(3/2) ~ 2^ 78.78 */
+    { 0xbd68aff04678743aULL, 0x00000000000109faULL, 47 }, /* L_211^(3/2) ~ 2^ 80.06 */
+    { 0x87ac3a5da13ec612ULL, 0x000000000044d7bbULL, 49 }, /* L_227^(3/2) ~ 2^ 86.11 */
+    { 0xde98b5a6bc4361bfULL, 0x00000000004820fbULL, 50 }, /* L_229^(3/2) ~ 2^ 86.17 */
+    { 0xb6c8aa7ce4d098afULL, 0x0000000001f19ccfULL, 51 }, /* L_233^(3/2) ~ 2^ 88.96 */
+    { 0x4d9f95093a90fbb3ULL, 0x0000000007a23d57ULL, 52 }, /* L_239^(3/2) ~ 2^ 90.93 */
+    { 0x9f333787e7d27072ULL, 0x000000000b799035ULL, 53 }, /* L_241^(3/2) ~ 2^ 91.52 */
+    { 0x8a6f438ab68ff2e8ULL, 0x000000003421af5cULL, 54 }, /* L_251^(3/2) ~ 2^ 93.70 */
+    { 0x379535709501e35fULL, 0x0000000049606604ULL, 55 }, /* L_257^(3/2) ~ 2^ 94.20 */
+    { 0x0f998eaef3dc029fULL, 0x00000000693add46ULL, 56 }, /* L_263^(3/2) ~ 2^ 94.72 */
+    { 0xcce9ee1f95528363ULL, 0x000000075e3a325fULL, 59 }, /* L_277^(3/2) ~ 2^ 98.88 */
+    { 0x351dc5afb9d972e6ULL, 0x000000261e769f44ULL, 60 }, /* L_281^(3/2) ~ 2^101.25 */
+    { 0x95eacb27c2f266e9ULL, 0x0000009b8e4c5469ULL, 61 }, /* L_283^(3/2) ~ 2^103.28 */
+    { 0x931450855d91a128ULL, 0x00000169d2b28c60ULL, 62 }, /* L_293^(3/2) ~ 2^104.50 */
+    { 0xc79720e5316b100cULL, 0x000004e37194db1bULL, 64 }, /* L_311^(3/2) ~ 2^106.29 */
+    { 0xec55506c9d511081ULL, 0x00004e9effed5ff9ULL, 67 }, /* L_331^(3/2) ~ 2^110.30 */
+    { 0x94e1bc7d6cd8193dULL, 0x00013d3f4858527aULL, 68 }, /* L_337^(3/2) ~ 2^112.31 */
+    { 0x7230ea764c55878aULL, 0x00060b47a81c38b8ULL, 69 }, /* L_347^(3/2) ~ 2^114.60 */
+    { 0xcfb3fc9b49408cb8ULL, 0x001eea5b8271f3a0ULL, 71 }, /* L_353^(3/2) ~ 2^116.95 */
+    { 0x77b7d0c792ccec52ULL, 0x0541f4f906f77878ULL, 73 }, /* L_367^(3/2) ~ 2^122.39 */
+    { 0x19c88064772630fdULL, 0x068e831bd26c8452ULL, 74 }, /* L_373^(3/2) ~ 2^122.71 */
+    { 0x8616cb9f6f263bb9ULL, 0x17ca5342cf4859dbULL, 75 }, /* L_379 > 10^25 => >= 2^124.57 */
 };
 
-/* NB = floor((n - 1) / 7927) + 1（预逆除，免 u128 除法） */
-static inline u128 ps_compute_nb(u128 nm1) {
-    ulong hi = _u128high(nm1), lo = _u128low(nm1);
-    ulong x2 = hi >> 13;
-    ulong x1 = (hi << 51) | (lo >> 13);
-    ulong x0 = lo << 51;
-    ulong q1, r1, q0, r0;
-    _udiv_qrnnd_preinv(q1, r1, x2, x1, PS_B_NORM, PS_B_DINV);
-    _udiv_qrnnd_preinv(q0, r0, r1, x0, PS_B_NORM, PS_B_DINV);
-    (void)r0;
-    return (((u128)q1 << 64) | q0) + 1;
-}
-
-static inline int ps_find_index(u128 nb) {
+static inline int ps_find_cnt(u128 n) {
     for (int i = 0; i < PS_NUM_ENTRIES; i++) {
-        u128 f = ((u128)ps_table[i][1] << 64) | ps_table[i][0];
-        if (f > nb) return i;
+        u128 bound = ((u128)ps_bound_table[i].hi << 64) | ps_bound_table[i].lo;
+        if (n <= bound) return (int)ps_bound_table[i].cnt;
     }
-    return PS_NUM_ENTRIES;
+    return 0;
 }
 
-/* n == 1 (mod 8) 且 j = 0..i 后仍未出 -1 时，继续在 7919 内素数寻找 -1 见证 */
+/* n == 1 (mod 8) 且前 cnt 个素数均未出 -1 时，继续搜索 -1 见证 */
 static int ps_find_m1_extra(
     const ip2_small_ctx* ctx, u128 d, int ebits, slong t, int start_j
 ) {
     const u128 n = ctx->n, ninv = ctx->ninv, R2 = ctx->R2;
     int m1 = 0;
-    for (int j = start_j; j < PS_CUTOFF_PRIMES; j++) {
+    for (int j = start_j; j < LMMP_IP2_PS_CUTOFF_PRIMES; j++) {
         ulong b = prime_short_table[j];
         u128 v = ip2_mont_to_mont1_(b, R2, n, ninv);
         for (int bit = ebits - 2; bit >= 0; bit--) {
@@ -165,43 +114,33 @@ static int ps_find_m1_extra(
     return -1;
 }
 
-int lmmp_is_prime_2_psquare_(mp_limb_t lo, mp_limb_t hi) {
-    lmmp_param_assert(hi > 0 && (lo & 1) == 1);
-    lmmp_debug_assert(prime_short_table[33] == 139 && prime_short_table[1000] == PS_B_VAL);
-
-    if (hi > PS_MAX_HI || (hi == PS_MAX_HI && lo > PS_MAX_LO)) return -1;
-    if (!ip2_trial_3_137_(lo, hi)) return 0;
-
+int lmmp_ip2_psquare_ll_(mp_limb_t lo, mp_limb_t hi) {
+    lmmp_param_assert(hi > 0 && (lo & 1) == 1 && hi < LMMP_IP2_LL_6N_HI_BOUND);
     u128 n = ((u128)hi << 64) | lo;
-    ip2_small_ctx ctx;
-    ctx.n = n;
-    int m1 = 0;
-    int have_mont = 0;
+    int cnt = ps_find_cnt(n);
+    lmmp_debug_assert(cnt > 0 && cnt <= 54);
+    return lmmp_ip2_ll_small_psquare_mr_(lo, hi, cnt);
+}
 
-    if (hi < LMMP_IP2_LL_SPRP2_HI_BOUND) {
-        if (!lmmp_ip2_ll_sprp2_(lo, hi, &m1)) return 0;
-    } else {
-        if (!lmmp_ip2_mont_sprp2_(lo, hi, &ctx.ninv, &ctx.R2, &m1)) return 0;
-        have_mont = 1;
-    }
+int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1) {
+    ulong lo = _u128low(n), hi = _u128high(n);
+    lmmp_param_assert(hi >= LMMP_IP2_LL_6N_HI_BOUND && (lo & 1) == 1 && n <= LMMP_IP2_PS_MAX);
+
     if ((lo & 7) == 5 && !m1) return 0;
 
-    /* Theorem 2.7 算法要求：排除一切 < 7927 的素因子，复用共享试除块表 */
-    if (lmmp_trialdiv_2_range_(lo, hi, 33, 7919)) return 0;
+    int cnt = ps_find_cnt(n);
+    lmmp_debug_assert(cnt > 0 && cnt <= 75);
 
-    u128 nm1 = n - 1;
-    u128 nb = ps_compute_nb(nm1);
-    int idx = ps_find_index(nb);
-    if (idx == PS_NUM_ENTRIES) return -1;
-    int cnt = idx + 1;
-
-    if (!have_mont) lmmp_ip2_mont_preinv_(&ctx.ninv, &ctx.R2, n);
-    ctx.one = ip2_mont_to_mont1_(1, ctx.R2, n, ctx.ninv);
-    ctx.m_1 = ip2_mont_to_mont2_(nm1, ctx.R2, n, ctx.ninv);
+    ip2_small_ctx ctx;
+    ctx.n = n;
+    ctx.ninv = ninv;
+    ctx.R2 = R2;
+    ctx.one = ip2_mont_to_mont1_(1, R2, n, ninv);
+    ctx.m_1 = ip2_mont_to_mont2_(n - 1, R2, n, ninv);
     ip2_init_small_ctx_(&ctx);
 
     slong t;
-    u128 d = ip2_factor_2adic_(nm1, &t);
+    u128 d = ip2_factor_2adic_(n - 1, &t);
     int ebits = ip2_bitlen_(d);
 
     if (!lmmp_ip2_small_3ch_mr_(&ctx, d, ebits, t, cnt, &m1)) return 0;
