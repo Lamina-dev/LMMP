@@ -236,6 +236,18 @@ mp_size_t lmmp_hgcd_core_(lmmp_hgcd_matrix_t* M,
                           int appr);
 
 /**
+ * @brief hgcd 递归核（带可选 5-bit Jacobi 状态穿线，jbits==NULL 时等价于 lmmp_hgcd_core_）
+ */
+mp_size_t lmmp_hgcd_core_j_(lmmp_hgcd_matrix_t* M,
+                            mp_ptr ap,
+                            mp_ptr bp,
+                            mp_size_t n,
+                            lmmp_hgcd_scratch_t* sc,
+                            int* detsign,
+                            int appr,
+                            unsigned int* jbits);
+
+/**
  * @brief 高位直写 + 低位修补：将子递归成果（矩阵 M1 与归约后的高位对）合入完整数对
  * @param M1 子递归累积的矩阵（各元素输入长度为 M1->n 个limb）
  * @param detsign det(M1) 的符号，[1|-1]

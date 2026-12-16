@@ -131,6 +131,7 @@ basecase（8 乘）或 Winograd-Strassen（7 乘；FFT 缓存乘法路径曾实�
     https://www.cnblogs.com/whx1003/p/16217087.html
 */
 
+#include "impl/jacobi.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "impl/mul_cache.h"
@@ -699,10 +700,14 @@ static mp_size_t lmmp_hgcd_step_(
     mp_size_t            n,
     mp_size_t            fl,
     lmmp_hgcd_scratch_t* sc,
-    int*                 detsign
+    int*                 detsign,
+    unsigned int*        jbits
 ) {
     mp_limb_t u00, u01, u10, u11;
-    if (lmmp_hgcd_lehmer2_(&u00, &u01, &u10, &u11, ap, bp, n)) {
+    unsigned int sb = jbits ? *jbits : 0;
+    int lehmer_ok = jbits ? lmmp_jacobi_lehmer2_(&u00, &u01, &u10, &u11, &sb, ap, bp, n)
+                          : lmmp_hgcd_lehmer2_(&u00, &u01, &u10, &u11, ap, bp, n);
+    if (lehmer_ok) {
         /*
         (V0;V1) = U^{-1}*(a;b)：V0 = D*(u11*a - u01*b)，V1 = D*(u00*b - u10*a)，
         D = det(U) = ±1。乘减融合（mul_1 + submul_1）于两个暂存中完成并做下限
@@ -756,6 +761,9 @@ static mp_size_t lmmp_hgcd_step_(
             lmmp_zero(ap + an, nn - an);
             lmmp_copy(bp, t3, bn);
             lmmp_zero(bp + bn, nn - bn);
+            if (jbits) {
+                *jbits = sb;
+            }
         } else {
             /* M <- M*(U*P)：参数即 U*P 的元素，mul_u 内部 det 计算已正确 */
             lmmp_hgcd_matrix_mul_u_(M, sc, detsign, u01, u00, u11, u10);
@@ -763,6 +771,9 @@ static mp_size_t lmmp_hgcd_step_(
             lmmp_zero(ap + bn, nn - bn);
             lmmp_copy(bp, t0, an);
             lmmp_zero(bp + an, nn - an);
+            if (jbits) {
+                *jbits = lmmp_jacobi_bits_swap_(sb);
+            }
         }
         sc->used = mark;
         return nn;
@@ -796,6 +807,9 @@ static mp_size_t lmmp_hgcd_step_(
         lmmp_zero(ap + nb, nn - nb);
         lmmp_copy(bp, r, rr);
         lmmp_zero(bp + rr, nn - rr);
+        if (jbits) {
+            *jbits = lmmp_jacobi_bits_step_(*jbits, q[0]);
+        }
         sc->used = mark;
         return nn;
     }
@@ -830,12 +844,18 @@ static mp_size_t lmmp_hgcd_step_(
         lmmp_zero(ap + nb, nn - nb);
         lmmp_copy(bp, r, rr);
         lmmp_zero(bp + rr, nn - rr);
+        if (jbits) {
+            *jbits = lmmp_jacobi_bits_step_(*jbits, q[0]);
+        }
     } else {
         /* r' >= b：M <- M*(F(Q)*P) = M*E(Q)（列1更新），数对 (r'; b) */
         lmmp_hgcd_matrix_update_q_(M, sc, detsign, q, qn, 1);
         lmmp_copy(ap, r, rr);
         lmmp_zero(ap + rr, nn - rr);
         lmmp_zero(bp + nb, nn - nb); /* bp 保持 b，仅清零至公共长度 */
+        if (jbits) {
+            *jbits = lmmp_jacobi_bits_sub_(*jbits, q[0]);
+        }
     }
     sc->used = mark;
     return nn;
@@ -1009,18 +1029,15 @@ mp_size_t lmmp_test_hgcd_apply_mod_(lmmp_hgcd_matrix_t* M, int detsign, mp_ptr d
 }
 #endif
 
-/*
-hgcd 递归核（契约与原理详见 impl/gcd.h 与本文件头注；
-对 gcdext.c 暴露，驱动 GMP 式单行共因子跟踪的拓展欧几里得）
-*/
-mp_size_t lmmp_hgcd_core_(
+mp_size_t lmmp_hgcd_core_j_(
     lmmp_hgcd_matrix_t*  M,
     mp_ptr               ap,
     mp_ptr               bp,
     mp_size_t            n,
     lmmp_hgcd_scratch_t* sc,
     int*                 detsign,
-    int                  appr
+    int                  appr,
+    unsigned int*        jbits
 ) {
     *detsign = 1; /* 入口为单位矩阵 */
     if (n < 3) {
@@ -1054,7 +1071,8 @@ mp_size_t lmmp_hgcd_core_(
             mp_ptr M1buf = lmmp_hgcd_salloc_(sc, 4 * (hn + 2));
             lmmp_hgcd_matrix_init_buf_(&M1, M1buf, hn + 2);
             int dsub = 1;
-            mp_size_t nn = lmmp_hgcd_core_(&M1, ha, hb, hn, sc, &dsub, use_mod);
+            unsigned int sub_bits = jbits ? *jbits : 0;
+            mp_size_t nn = lmmp_hgcd_core_j_(&M1, ha, hb, hn, sc, &dsub, use_mod, jbits ? &sub_bits : NULL);
             if (nn > 0) {
                 /*
                 高位直写 + 低位修补合入完整数对，校验"较小分量长度 > M1 最大元素长度"
@@ -1082,11 +1100,15 @@ mp_size_t lmmp_hgcd_core_(
                         dsub = -dsub;
                         lmmp_copy(ap, sb, rn);
                         lmmp_copy(bp, sa, rn);
+                        if (jbits) sub_bits = lmmp_jacobi_bits_swap_(sub_bits);
                     }
                     /* [rn,n0) 为无效残留：后续所有读写均以新公共长度 rn 为界 */
                     n = rn;
                     lmmp_hgcd_matrix_mul_(M, &M1, sc);
                     *detsign *= dsub;
+                    if (jbits) {
+                        *jbits = sub_bits;
+                    }
                     success = 1;
                 }
                 sc->used = mark2;
@@ -1097,7 +1119,7 @@ mp_size_t lmmp_hgcd_core_(
         /* 桥接：步进至 3n0/4 + 1（通常只需常数步） */
         mp_size_t n2 = (3 * n0) / 4 + 1;
         while (n > n2) {
-            mp_size_t nn = lmmp_hgcd_step_(M, ap, bp, n, fl, sc, detsign);
+            mp_size_t nn = lmmp_hgcd_step_(M, ap, bp, n, fl, sc, detsign, jbits);
             if (nn == 0) {
                 return success ? n : 0;
             }
@@ -1120,6 +1142,7 @@ mp_size_t lmmp_hgcd_core_(
                 mp_ptr M1buf = lmmp_hgcd_salloc_(sc, 4 * (hn + 2));
                 lmmp_hgcd_matrix_init_buf_(&M1, M1buf, hn + 2);
                 int dsub = 1;
+                unsigned int sub_bits = jbits ? *jbits : 0;
                 /*
                 appr 模式的阶段 B 为纯矩阵复合：递归成果只入 M，数对不修补，
                 复合完成即返回（矩阵规模已足够，调用方不依赖数对）；
@@ -1127,16 +1150,17 @@ mp_size_t lmmp_hgcd_core_(
                 精确模式下子递归模式须与阶段 B 自身的合并方式一致（按当前 n 判断）
                 */
                 if (appr) {
-                    mp_size_t nn = lmmp_hgcd_core_(&M1, ha, hb, hn, sc, &dsub, 1);
+                    mp_size_t nn = lmmp_hgcd_core_j_(&M1, ha, hb, hn, sc, &dsub, 1, jbits ? &sub_bits : NULL);
                     if (nn > 0 && lmmp_gcd_matrix_maxlen_(M) + lmmp_gcd_matrix_maxlen_(&M1) + 4 <= M->alloc) {
                         lmmp_hgcd_matrix_mul_(M, &M1, sc);
                         *detsign *= dsub;
+                        if (jbits) *jbits = sub_bits;
                         sc->used = mark;
                         return n; /* 数对停留在约 3n/4，仅供本层步进使用过 */
                     }
                     sc->used = mark;
                 } else {
-                    mp_size_t nn = lmmp_hgcd_core_(&M1, ha, hb, hn, sc, &dsub, n >= HGCD_MODMUL_THRESHOLD);
+                    mp_size_t nn = lmmp_hgcd_core_j_(&M1, ha, hb, hn, sc, &dsub, n >= HGCD_MODMUL_THRESHOLD, jbits ? &sub_bits : NULL);
                     if (nn > 0) {
                         mp_size_t mark2 = sc->used;
                         mp_ptr sa = lmmp_hgcd_salloc_(sc, n + 1);
@@ -1159,11 +1183,15 @@ mp_size_t lmmp_hgcd_core_(
                                 dsub = -dsub;
                                 lmmp_copy(ap, sb, rn);
                                 lmmp_copy(bp, sa, rn);
+                                if (jbits) sub_bits = lmmp_jacobi_bits_swap_(sub_bits);
                             }
                             /* [rn,n) 为无效残留：后续所有读写均以新公共长度 rn 为界 */
                             n = rn;
                             lmmp_hgcd_matrix_mul_(M, &M1, sc);
                             *detsign *= dsub;
+                            if (jbits) {
+                                *jbits = sub_bits;
+                            }
                             success = 1;
                         }
                         sc->used = mark2;
@@ -1176,7 +1204,7 @@ mp_size_t lmmp_hgcd_core_(
 
     /* 基础步进循环：降至下限 */
     while (n > fl) {
-        mp_size_t nn = lmmp_hgcd_step_(M, ap, bp, n, fl, sc, detsign);
+        mp_size_t nn = lmmp_hgcd_step_(M, ap, bp, n, fl, sc, detsign, jbits);
         if (nn == 0) {
             return success ? n : 0;
         }
@@ -1184,6 +1212,18 @@ mp_size_t lmmp_hgcd_core_(
         success = 1;
     }
     return success ? n : 0;
+}
+
+mp_size_t lmmp_hgcd_core_(
+    lmmp_hgcd_matrix_t*  M,
+    mp_ptr               ap,
+    mp_ptr               bp,
+    mp_size_t            n,
+    lmmp_hgcd_scratch_t* sc,
+    int*                 detsign,
+    int                  appr
+) {
+    return lmmp_hgcd_core_j_(M, ap, bp, n, sc, detsign, appr, NULL);
 }
 
 void lmmp_hgcd_matrix_init_(lmmp_hgcd_matrix_t* M, mp_size_t alloc) {

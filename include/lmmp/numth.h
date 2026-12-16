@@ -501,6 +501,49 @@ LMMP_API int lmmp_jacobi_22_(mp_srcptr ap, mp_srcptr bp);
 LMMP_API int lmmp_jacobi_1_(mp_srcptr ap, mp_size_t an, mp_limb_t b);
 
 /**
+ * @brief 计算任意长度无符号整数对双 limb 正奇数的 Jacobi 符号 ([ap,an] | [bp,2])
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param bp 分母指针（长度为 2 个 limb）
+ * @warning ap!=NULL, an>2, ap[an-1]!=0, bp!=NULL, bp[1]!=0, bp[0]%2==1
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_2_(mp_srcptr ap, mp_size_t an, mp_srcptr bp);
+
+/**
+ * @brief 计算任意长度无符号整数的 Jacobi 符号（Lehmer 算法）
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param bp 分母指针（长度为 bn 个 limb）
+ * @param bn 分母的 limb 长度
+ * @warning ap!=NULL, an>0, ap[an-1]!=0, bp!=NULL, bn>0, bp[bn-1]!=0, bp[0]%2==1, (bn>1 || bp[0]>1)
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_lehmer_(mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
+
+/**
+ * @brief 计算任意长度无符号整数的 Jacobi 符号（hgcd 分治，长输入优选）
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param bp 分母指针（长度为 bn 个 limb）
+ * @param bn 分母的 limb 长度
+ * @warning ap!=NULL, an>0, ap[an-1]!=0, bp!=NULL, bn>0, bp[bn-1]!=0, bp[0]%2==1, (bn>1 || bp[0]>1)
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_hgcd_(mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
+
+/**
+ * @brief 计算任意长度无符号整数的 Jacobi 符号（通用分发入口）
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param bp 分母指针（长度为 bn 个 limb）
+ * @param bn 分母的 limb 长度
+ * @warning ap!=NULL, an>0, ap[an-1]!=0, bp!=NULL, bn>0, bp[bn-1]!=0, bp[0]%2==1, (bn>1 || bp[0]>1)
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_(mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
+
+/**
  * @brief 计算两个无符号整数的乘积，对mod取模，商放入 q 中
  * @param a 第一个无符号整数
  * @param b 第二个无符号整数

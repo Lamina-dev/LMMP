@@ -21,8 +21,10 @@
  */
 
 #include "cases.h"
+#include "impl/jacobi.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
 #include <limits.h>
@@ -308,9 +310,353 @@ TEST_CASE("numth/jacobi", jacobi_1_multi_limb) {
     }
 }
 
+static mp_size_t norm_limbs(mp_srcptr p, mp_size_t n) {
+    while (n > 0 && p[n - 1] == 0) --n;
+    return n;
+}
+
+static void random_norm_limbs(mp_ptr p, mp_size_t n, u64* seed) {
+    random_limbs(p, n, seed);
+    if (p[n - 1] == 0) p[n - 1] = 1;
+}
+
+TEST_CASE("numth/jacobi", jacobi_small_num_and_2) {
+    u64 seed = 0x55aa33cc11ee7799ull;
+    const mp_size_t sizes[] = {1, 2, 3, 4, 8, 32};
+    for (size_t si = 0; si < ARRAY_SIZE(sizes); ++si) {
+        mp_size_t bn = sizes[si];
+        mp_ptr bp = alloc_limbs(bn);
+        for (int iter = 0; iter < 30; ++iter) {
+            random_norm_limbs(bp, bn, &seed);
+            bp[0] |= 1;
+            if (bn == 1 && bp[0] == 1) bp[0] = 3;
+
+            TEST_CHECK_EQ(lmmp_jacobi_1n_(0, bp, bn), 0);
+            TEST_CHECK_EQ(lmmp_jacobi_1n_(1, bp, bn), 1);
+            TEST_CHECK_EQ(lmmp_jacobi_1n_(2, bp, bn), supp_2_sign(bp[0]));
+            TEST_CHECK_EQ(lmmp_jacobi_s1n_(0, bp, bn), 0);
+            TEST_CHECK_EQ(lmmp_jacobi_s1n_(-1, bp, bn), supp_m1_sign(bp[0]));
+            TEST_CHECK_EQ(lmmp_jacobi_s1n_(-2, bp, bn), supp_m1_sign(bp[0]) * supp_2_sign(bp[0]));
+            TEST_CHECK_EQ(lmmp_jacobi_s1n_(INT64_MIN, bp, bn), supp_m1_sign(bp[0]) * supp_2_sign(bp[0]));
+
+            u64 a1 = xorshift64(&seed) | 1;
+            if (a1 == 1) a1 = 3;
+            int flip1 = ((a1 & 3) == 3 && (bp[0] & 3) == 3) ? -1 : 1;
+            TEST_CHECK_EQ(lmmp_jacobi_1n_(a1, bp, bn), lmmp_jacobi_1_(bp, bn, a1) * flip1);
+
+            u64 r = xorshift64(&seed) >> 1;
+            TEST_CHECK_EQ(lmmp_jacobi_s1n_(-(mp_slimb_t)r, bp, bn),
+                          supp_m1_sign(bp[0]) * lmmp_jacobi_1n_(r, bp, bn));
+
+            u64 a2[2] = {xorshift64(&seed), xorshift64(&seed)};
+            if (a2[1] == 0) a2[1] = 1;
+            u64 a2o[2] = {a2[0] | 1, a2[1]};
+            int flip2 = ((a2o[0] & 3) == 3 && (bp[0] & 3) == 3) ? -1 : 1;
+            int j_ba = (bn == 1) ? lmmp_jacobi_22_((u64[2]){bp[0], 0}, a2o)
+                     : (bn == 2) ? lmmp_jacobi_22_(bp, a2o)
+                                 : lmmp_jacobi_2_(bp, bn, a2o);
+            TEST_CHECK_EQ(lmmp_jacobi_2n_(a2o, bp, bn), j_ba * flip2);
+            TEST_CHECK_EQ(lmmp_jacobi_2n_(a2, bp, bn), lmmp_jacobi_lehmer_(a2, 2, bp, bn));
+        }
+        lmmp_free(bp);
+    }
+
+    // lmmp_jacobi_2_：多 limb 分子对 2 limb 分母
+    for (size_t si = 2; si < ARRAY_SIZE(sizes); ++si) {
+        mp_size_t an = sizes[si];
+        mp_ptr ap = alloc_limbs(an);
+        for (int iter = 0; iter < 30; ++iter) {
+            random_norm_limbs(ap, an, &seed);
+            u64 b2[2] = {xorshift64(&seed) | 1, xorshift64(&seed)};
+            if (b2[1] == 0) b2[1] = 1;
+            u64 rem[2] = {b2[0], b2[1]};
+            lmmp_mod_2_(ap, an, rem);
+            int expect = ((rem[0] | rem[1]) == 0) ? 0 : lmmp_jacobi_22_(rem, b2);
+            TEST_CHECK_EQ(lmmp_jacobi_2_(ap, an, b2), expect);
+        }
+        lmmp_free(ap);
+    }
+}
+
+TEST_CASE("numth/jacobi", jacobi_multi_cross_and_identities) {
+    u64 seed = 0x2468ace13579bdf0ull;
+    const mp_size_t T = JACOBI_HGCD_THRESHOLD;
+    const mp_size_t tm1 = T > 3 ? T - 1 : 3;
+    const mp_size_t sizes[] = {3, 4, 5, 16, 63, 64, 65, tm1, T, T + 1, 200, 500};
+
+    // 1. 平衡、近平衡、不平衡形状下 lehmer_ / hgcd_ / jacobi_ 互比 + 互反律
+    for (size_t si = 0; si < ARRAY_SIZE(sizes); ++si) {
+        mp_size_t n = sizes[si];
+        int reps = (n <= 65) ? 12 : 4;
+        for (int iter = 0; iter < reps; ++iter) {
+            mp_size_t an = n;
+            mp_size_t bn = (iter % 4 == 0) ? n
+                         : (iter % 4 == 1) ? LMMP_MAX(3, (4 * n) / 5)
+                         : (iter % 4 == 2) ? LMMP_MAX(3, n / 10)
+                                           : n;
+            if (iter % 4 == 3) {
+                an = LMMP_MAX(3, n / 10);
+                bn = n;
+            }
+            mp_ptr ap = alloc_limbs(an);
+            mp_ptr bp = alloc_limbs(bn);
+            mp_ptr g = alloc_limbs(LMMP_MIN(an, bn));
+            random_norm_limbs(ap, an, &seed);
+            random_norm_limbs(bp, bn, &seed);
+            ap[0] |= 1;
+            bp[0] |= 1;
+
+            int jl = lmmp_jacobi_lehmer_(ap, an, bp, bn);
+            int jh = lmmp_jacobi_hgcd_(ap, an, bp, bn);
+            int jd = lmmp_jacobi_(ap, an, bp, bn);
+            TEST_CHECK_EQ(jl, jh);
+            TEST_CHECK_EQ(jl, jd);
+
+            // 奇多 limb 互反律
+            int jba = lmmp_jacobi_(bp, bn, ap, an);
+            mp_size_t gn = lmmp_gcd_(g, ap, an, bp, bn);
+            if (gn == 1 && g[0] == 1) {
+                int flip = ((ap[0] & 3) == 3 && (bp[0] & 3) == 3) ? -1 : 1;
+                TEST_CHECK_EQ(jd * jba, flip);
+            } else {
+                TEST_CHECK_EQ(jd, 0);
+                TEST_CHECK_EQ(jba, 0);
+            }
+
+            lmmp_free(ap);
+            lmmp_free(bp);
+            lmmp_free(g);
+        }
+    }
+
+    // 2. 分母积性（多个单 limb 奇因子连乘构造大 b）+ 分子积性 + 周期性 + 平方律 + 2^k
+    const mp_size_t factor_counts[] = {4, 20, 70, 140};
+    for (size_t fi = 0; fi < ARRAY_SIZE(factor_counts); ++fi) {
+        mp_size_t nf = factor_counts[fi];
+        mp_ptr factors = alloc_limbs(nf);
+        mp_ptr bp = alloc_limbs(nf + 1);
+        mp_ptr tmp = alloc_limbs(nf + 1);
+        bp[0] = 1;
+        mp_size_t bn = 1;
+        for (mp_size_t i = 0; i < nf; ++i) {
+            mp_limb_t f = xorshift64(&seed) | 1;
+            if (f == 1) f = 3;
+            factors[i] = f;
+            mp_limb_t cy = lmmp_mul_1_(tmp, bp, bn, f);
+            if (cy != 0) tmp[bn++] = cy;
+            lmmp_copy(bp, tmp, bn);
+        }
+
+        mp_size_t an = bn + 5;
+        mp_ptr a1 = alloc_limbs(an);
+        mp_ptr a2 = alloc_limbs(an);
+        mp_ptr prod = alloc_limbs(2 * an);
+        mp_ptr sq = alloc_limbs(2 * an);
+        mp_ptr sum = alloc_limbs(an + bn + 1);
+
+        random_norm_limbs(a1, an, &seed);
+        random_norm_limbs(a2, an, &seed);
+
+        int expect_prod = 1;
+        for (mp_size_t i = 0; i < nf; ++i) {
+            expect_prod *= lmmp_jacobi_1_(a1, an, factors[i]);
+            if (expect_prod == 0) break;
+        }
+        int j_a1 = lmmp_jacobi_(a1, an, bp, bn);
+        TEST_CHECK_EQ(j_a1, expect_prod);
+        TEST_CHECK_EQ(lmmp_jacobi_lehmer_(a1, an, bp, bn), expect_prod);
+        TEST_CHECK_EQ(lmmp_jacobi_hgcd_(a1, an, bp, bn), expect_prod);
+
+        // 分子积性 (a1 * a2 | b) == (a1 | b) * (a2 | b)
+        lmmp_mul_(prod, a1, an, a2, an);
+        mp_size_t pn = norm_limbs(prod, 2 * an);
+        TEST_CHECK_EQ(lmmp_jacobi_(prod, pn, bp, bn), j_a1 * lmmp_jacobi_(a2, an, bp, bn));
+
+        // 周期性 (a1 + k * b | b) == (a1 | b)
+        mp_limb_t k = xorshift64(&seed) | 1;
+        mp_limb_t cy = lmmp_mul_1_(tmp, bp, bn, k);
+        mp_size_t kn = bn;
+        if (cy != 0) tmp[kn++] = cy;
+        mp_size_t sn = (an >= kn) ? an : kn;
+        cy = (an >= kn) ? lmmp_add_(sum, a1, an, tmp, kn) : lmmp_add_(sum, tmp, kn, a1, an);
+        if (cy != 0) sum[sn++] = cy;
+        TEST_CHECK_EQ(lmmp_jacobi_(sum, sn, bp, bn), j_a1);
+
+        // 平方律 (a1^2 | b) == (gcd(a1, b) == 1 ? 1 : 0)
+        lmmp_sqr_(sq, a1, an);
+        mp_size_t sqn = norm_limbs(sq, 2 * an);
+        TEST_CHECK_EQ(lmmp_jacobi_(sq, sqn, bp, bn), (j_a1 == 0) ? 0 : 1);
+
+        // 2^k 补充律
+        mp_size_t p2n = bn + 2;
+        mp_ptr p2 = alloc_limbs(p2n);
+        lmmp_zero(p2, p2n);
+        int bit = (int)(xorshift64(&seed) % 64);
+        p2[p2n - 1] = (mp_limb_t)1 << bit;
+        TEST_CHECK_EQ(lmmp_jacobi_(p2, p2n, bp, bn), (bit & 1) ? supp_2_sign(bp[0]) : 1);
+
+        lmmp_free(p2);
+        lmmp_free(sum);
+        lmmp_free(sq);
+        lmmp_free(prod);
+        lmmp_free(a2);
+        lmmp_free(a1);
+        lmmp_free(tmp);
+        lmmp_free(bp);
+        lmmp_free(factors);
+    }
+
+    // 3. 梅森素数 M_521 与 M_1279 上的 Euler 判别交叉验证
+    const mp_limb_t mers_exp[] = {521, 1279};
+    for (size_t mi = 0; mi < ARRAY_SIZE(mers_exp); ++mi) {
+        mp_limb_t p_exp = mers_exp[mi];
+        mp_size_t pn = (mp_size_t)((p_exp + 63) / 64);
+        mp_ptr p = alloc_limbs(pn);
+        mp_ptr pm1h = alloc_limbs(pn);
+        mp_ptr a = alloc_limbs(pn);
+        mp_ptr pw = alloc_limbs(pn);
+        lmmp_zero(p, pn);
+        for (mp_size_t i = 0; i < pn - 1; ++i) p[i] = LIMB_MAX;
+        mp_limb_t rem_bits = p_exp - (mp_limb_t)(pn - 1) * 64;
+        p[pn - 1] = (rem_bits == 64) ? LIMB_MAX : (((mp_limb_t)1 << rem_bits) - 1);
+        lmmp_shr_(pm1h, p, pn, 1);
+        mp_size_t en = norm_limbs(pm1h, pn);
+
+        for (int iter = 0; iter < 12; ++iter) {
+            random_norm_limbs(a, pn, &seed);
+            a[pn - 1] &= p[pn - 1];
+            if (a[pn - 1] == p[pn - 1] && lmmp_cmp_(a, p, pn) >= 0) a[pn - 1] >>= 1;
+            mp_size_t an = norm_limbs(a, pn);
+            if (an == 0) continue;
+            mp_ptr a_pad = alloc_limbs(pn);
+            lmmp_zero(a_pad, pn);
+            lmmp_copy(a_pad, a, an);
+            lmmp_powmod_odd_(pw, a_pad, pm1h, en, p, pn);
+            int expect = (pw[0] == 1 && lmmp_zero_q_(pw + 1, pn - 1)) ? 1 : -1;
+            TEST_CHECK_EQ(lmmp_jacobi_(a, an, p, pn), expect);
+            TEST_CHECK_EQ(lmmp_jacobi_lehmer_(a, an, p, pn), expect);
+            TEST_CHECK_EQ(lmmp_jacobi_hgcd_(a, an, p, pn), expect);
+            lmmp_free(a_pad);
+        }
+        lmmp_free(pw);
+        lmmp_free(a);
+        lmmp_free(pm1h);
+        lmmp_free(p);
+    }
+}
+
+TEST_CASE("numth/jacobi", jacobi_adversarial_directed) {
+    u64 seed = 0x9e3779b97f4a7c15ull;
+
+    // 1. 大公因子（非互素，触发各路径归零返回 0）
+    const mp_size_t g_sizes[] = {3, 40, 150};
+    for (size_t gi = 0; gi < ARRAY_SIZE(g_sizes); ++gi) {
+        mp_size_t gn = g_sizes[gi];
+        mp_ptr g = alloc_limbs(gn);
+        mp_ptr x = alloc_limbs(gn);
+        mp_ptr y = alloc_limbs(gn);
+        mp_ptr a = alloc_limbs(2 * gn);
+        mp_ptr b = alloc_limbs(2 * gn);
+        random_norm_limbs(g, gn, &seed);
+        random_norm_limbs(x, gn, &seed);
+        random_norm_limbs(y, gn, &seed);
+        g[0] |= 1;
+        y[0] |= 1;
+        lmmp_mul_(a, g, gn, x, gn);
+        lmmp_mul_(b, g, gn, y, gn);
+        mp_size_t an = norm_limbs(a, 2 * gn);
+        mp_size_t bn = norm_limbs(b, 2 * gn);
+        TEST_CHECK_EQ(lmmp_jacobi_lehmer_(a, an, b, bn), 0);
+        TEST_CHECK_EQ(lmmp_jacobi_hgcd_(a, an, b, bn), 0);
+        TEST_CHECK_EQ(lmmp_jacobi_(a, an, b, bn), 0);
+        lmmp_free(b);
+        lmmp_free(a);
+        lmmp_free(y);
+        lmmp_free(x);
+        lmmp_free(g);
+    }
+
+    // 2. Fibonacci 最坏连分数（压测 HGCD 回滚与部分除法 E(q)）
+    const mp_limb_t fib_idx[] = {500, 3000, 9000};
+    for (size_t fi = 0; fi < ARRAY_SIZE(fib_idx); ++fi) {
+        mp_size_t fsz = lmmp_fibonacci_size_(fib_idx[fi]);
+        mp_ptr f1 = alloc_limbs(fsz);
+        mp_ptr f2 = alloc_limbs(fsz);
+        mp_size_t fn1 = lmmp_fibonacci2_(f1, f2, fsz, fib_idx[fi]);
+        mp_size_t fn2 = norm_limbs(f2, fn1);
+        // 保证至少一方（分母）为奇数：F_n 与 F_{n-1} 至多一方为偶，若 f2 偶则取 f1 为分母
+        if ((f2[0] & 1) == 1) {
+            TEST_CHECK_EQ(lmmp_jacobi_lehmer_(f1, fn1, f2, fn2),
+                          lmmp_jacobi_hgcd_(f1, fn1, f2, fn2));
+        } else {
+            TEST_CHECK_EQ(lmmp_jacobi_lehmer_(f2, fn2, f1, fn1),
+                          lmmp_jacobi_hgcd_(f2, fn2, f1, fn1));
+        }
+        lmmp_free(f2);
+        lmmp_free(f1);
+    }
+
+    // 3. 构造大商 + b ≡ 2 (mod 4) 的余类定向测试（覆盖 q mod 4 = 0,1,2,3）
+    {
+        mp_size_t bn = 80;
+        mp_ptr b = alloc_limbs(bn);
+        mp_ptr r = alloc_limbs(bn);
+        mp_ptr a = alloc_limbs(bn + 2);
+        mp_ptr qbuf = alloc_limbs(bn + 2);
+        random_norm_limbs(b, bn, &seed);
+        b[0] = (b[0] & ~(mp_limb_t)3) | 1; /* b ≡ 1 (mod 4) */
+        random_norm_limbs(r, 3, &seed);
+        r[0] = (r[0] & ~(mp_limb_t)3) | 2; /* r ≡ 2 (mod 4)，一步后分母成为 ≡ 2 (mod 4) */
+
+        for (mp_limb_t q0 = 1; q0 <= 4; ++q0) {
+            mp_limb_t q[2] = {q0, 1}; /* 大商 2^64 + q0，触发除法回退 */
+            lmmp_mul_(qbuf, b, bn, q, 2);
+            mp_size_t qbn = norm_limbs(qbuf, bn + 2);
+            mp_limb_t cy = lmmp_add_(a, qbuf, qbn, r, 3);
+            mp_size_t an = qbn;
+            if (cy != 0) a[an++] = cy;
+            TEST_CHECK_EQ(lmmp_jacobi_lehmer_(a, an, b, bn), lmmp_jacobi_hgcd_(a, an, b, bn));
+        }
+        lmmp_free(qbuf);
+        lmmp_free(a);
+        lmmp_free(r);
+        lmmp_free(b);
+    }
+
+#ifdef NDEBUG
+    // 4. Release 大尺寸测试：覆盖 lmmp_hgcd_apply_mod_（含缓存与 appr 模式）
+    {
+        mp_size_t n = HGCD_MODMUL_THRESHOLD + 64;
+        mp_ptr ap = alloc_limbs(n);
+        mp_ptr bp = alloc_limbs(n);
+        mp_ptr g = alloc_limbs(n);
+        random_norm_limbs(ap, n, &seed);
+        random_norm_limbs(bp, n, &seed);
+        ap[0] |= 1;
+        bp[0] |= 1;
+        int jab = lmmp_jacobi_hgcd_(ap, n, bp, n);
+        int jba = lmmp_jacobi_hgcd_(bp, n, ap, n);
+        mp_size_t gn = lmmp_gcd_(g, ap, n, bp, n);
+        if (gn == 1 && g[0] == 1) {
+            int flip = ((ap[0] & 3) == 3 && (bp[0] & 3) == 3) ? -1 : 1;
+            TEST_CHECK_EQ(jab * jba, flip);
+        } else {
+            TEST_CHECK_EQ(jab, 0);
+            TEST_CHECK_EQ(jba, 0);
+        }
+        lmmp_free(g);
+        lmmp_free(bp);
+        lmmp_free(ap);
+    }
+#endif
+}
+
 void test_jacobi(void) {
     TEST_RUN("numth/jacobi", jacobi_11_exhaustive_small);
     TEST_RUN("numth/jacobi", jacobi_11_identities_and_boundaries);
     TEST_RUN("numth/jacobi", jacobi_22_shapes_and_cross);
     TEST_RUN("numth/jacobi", jacobi_1_multi_limb);
+    TEST_RUN("numth/jacobi", jacobi_small_num_and_2);
+    TEST_RUN("numth/jacobi", jacobi_multi_cross_and_identities);
+    TEST_RUN("numth/jacobi", jacobi_adversarial_directed);
 }

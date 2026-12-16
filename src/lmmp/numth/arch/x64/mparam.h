@@ -75,6 +75,8 @@
 #define REDC_MERSENNE_CACHE_THRESHOLD 577
 // gcd 算法选择阈值：较大输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法
 #define GCD_HGCD_THRESHOLD 67
+// jacobi 算法选择阈值：较短输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法
+#define JACOBI_HGCD_THRESHOLD 1793
 // hgcd 矩阵应用模乘改用梅森缓存的阈值
 #define HGCD_MODMUL_CACHE_THRESHOLD 7200
 // hgcd 矩阵应用模乘的低档：朴素调整改走梅森乘法（分发入口，不缓存）
