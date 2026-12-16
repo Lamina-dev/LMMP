@@ -23,8 +23,10 @@
 //
 // mp_limb_t lmmp_inv_2_1_(mp_limb_t xh, mp_limb_t xl);
 //
-//   Windows: x=rcx (xh=rcx, xl=rdx)
-//   SysV:    x=rdi (xh=rdi, xl=rsi)
+// void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src);
+//
+//   Windows: x=rcx (xh=rcx, xl=rdx | dst=rcx, src=rdx)
+//   SysV:    x=rdi (xh=rdi, xl=rsi | dst=rdi, src=rsi)
 
 #include "lmmp_asm.h"
 
@@ -163,3 +165,140 @@ ASM_GSYM(lmmp_inv_2_1_):
     mov     rax, r8
     ret
 #endif
+
+// ======================================
+// lmmp_inv_1_x8_
+// ======================================
+.globl ASM_GSYM(lmmp_inv_1_x8_)
+.p2align 4
+ASM_GSYM(lmmp_inv_1_x8_):
+    push    rbx
+    push    rbp
+    push    r12
+    push    r13
+    push    r14
+    push    r15
+#ifdef LMMP_WINDOWS
+    push    rdi
+    push    rsi
+    mov     rdi, rcx
+    mov     rsi, rdx
+#endif
+
+    lea     rbp, [rip + ASM_GSYM(lmmp_inv_1_table_) - 512]
+    xor     ebx, ebx
+    mov     ecx, 4
+
+    .p2align 4
+.Linv8_loop:
+    mov     r8, [rsi]               // m0
+    mov     r9, [rsi + 8]           // m1
+
+    mov     rax, r8
+    mov     rdx, r9
+    shr     rax, 55
+    shr     rdx, 55
+    movzx   r10d, WORD PTR [rbp + rax*2]    // v0_0
+    movzx   r11d, WORD PTR [rbp + rdx*2]    // v0_1
+
+    mov     r12, r8
+    mov     r13, r9
+    shr     r12, 24
+    shr     r13, 24
+    inc     r12                     // d40_0 = (m0 >> 24) + 1
+    inc     r13                     // d40_1 = (m1 >> 24) + 1
+
+    mov     rax, r10
+    mov     rdx, r11
+    imul    rax, r10
+    imul    rdx, r11
+    imul    rax, r12
+    imul    rdx, r13
+    shr     rax, 40
+    shr     rdx, 40
+    mov     r14, r10
+    mov     r15, r11
+    shl     r14, 11
+    shl     r15, 11
+    sub     r14, rax
+    sub     r15, rdx
+    dec     r14                     // v1_0
+    dec     r15                     // v1_1
+
+    mov     rax, r14
+    mov     rdx, r15
+    imul    rax, r14
+    imul    rdx, r15
+    imul    rax, r12
+    imul    rdx, r13
+    mov     r10, r14
+    mov     r11, r15
+    shl     r10, 60
+    shl     r11, 60
+    sub     r10, rax
+    sub     r11, rdx
+    shr     r10, 47
+    shr     r11, 47
+    shl     r14, 13
+    shl     r15, 13
+    add     r14, r10                // v2_0
+    add     r15, r11                // v2_1
+
+    mov     r10, r8
+    mov     r11, r9
+    mov     r12, r14
+    mov     r13, r15
+    shr     r12, 1
+    shr     r13, 1
+    shr     r10, 1
+    cmovnc  r12, rbx                // d0_0 ? (v2_0 >> 1) : 0
+    adc     r10, 0                  // d63_0 = (m0 >> 1) + d0_0
+    shr     r11, 1
+    cmovnc  r13, rbx                // d0_1 ? (v2_1 >> 1) : 0
+    adc     r11, 0                  // d63_1 = (m1 >> 1) + d0_1
+    imul    r10, r14
+    imul    r11, r15
+    sub     r12, r10                // t_0
+    sub     r13, r11                // t_1
+
+    mov     rdx, r14
+    mulx    r10, rax, r12           // hi(t_0 * v2_0)
+    mov     rdx, r15
+    mulx    r11, rax, r13           // hi(t_1 * v2_1)
+    shr     r10, 1
+    shr     r11, 1
+    shl     r14, 31
+    shl     r15, 31
+    add     r14, r10                // v3_0
+    add     r15, r11                // v3_1
+
+    mov     rdx, r8
+    mulx    r10, rax, r14           // r10:rax = v3_0 * m0
+    mov     rdx, r9
+    mulx    r11, r12, r15           // r11:r12 = v3_1 * m1
+    add     rax, r8
+    adc     r10, r8                 // ph_0
+    add     r12, r9
+    adc     r11, r9                 // ph_1
+    sub     r14, r10                // inv_0 = v3_0 - ph_0
+    sub     r15, r11                // inv_1 = v3_1 - ph_1
+
+    mov     [rdi], r14
+    mov     [rdi + 8], r15
+
+    add     rsi, 16
+    add     rdi, 16
+    dec     rcx
+    jnz     .Linv8_loop
+
+#ifdef LMMP_WINDOWS
+    pop     rsi
+    pop     rdi
+#endif
+    pop     r15
+    pop     r14
+    pop     r13
+    pop     r12
+    pop     rbp
+    pop     rbx
+    ret

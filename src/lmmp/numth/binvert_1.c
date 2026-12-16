@@ -23,6 +23,7 @@
 #include "lmmp/numth.h"
 #include "lmmp/lmmpn.h"
 #include "impl/longlong.h"
+#include "impl/trialdiv.h"
 
 /* from https://arxiv.org/abs/2204.04342 */
 
@@ -58,6 +59,38 @@ mp_limb_t lmmp_binvert_ulong_(mp_limb_t a) {
     y *= y;
     r = r * (1 + y); /* 64 bits */
     return r;
+}
+
+void lmmp_binvert_ulong_x8_(mp_ptr dst, mp_srcptr src) {
+    lmmp_param_assert(dst != NULL && src != NULL);
+    mp_limb_t x0 = src[0], x1 = src[1], x2 = src[2], x3 = src[3];
+    mp_limb_t x4 = src[4], x5 = src[5], x6 = src[6], x7 = src[7];
+    lmmp_param_assert(((x0 & x1 & x2 & x3 & x4 & x5 & x6 & x7) & 1) == 1);
+
+    mp_limb_t p01 = x0 * x1, p23 = x2 * x3, p45 = x4 * x5, p67 = x6 * x7;
+    mp_limb_t p03 = p01 * p23, p47 = p45 * p67;
+    mp_limb_t tot = p03 * p47;
+
+    mp_limb_t inv = binv_tab[(tot / 2) & 0x7F]; /* 8 bits */
+    mp_limb_t y = 1 - tot * inv;
+    inv = inv * (1 + y); /* 16 bits */
+    y *= y;
+    inv = inv * (1 + y); /* 32 bits */
+    y *= y;
+    inv = inv * (1 + y); /* 64 bits */
+
+    mp_limb_t i03 = inv * p47, i47 = inv * p03;
+    mp_limb_t i01 = i03 * p23, i23 = i03 * p01;
+    mp_limb_t i45 = i47 * p67, i67 = i47 * p45;
+
+    dst[0] = i01 * x1;
+    dst[1] = i01 * x0;
+    dst[2] = i23 * x3;
+    dst[3] = i23 * x2;
+    dst[4] = i45 * x5;
+    dst[5] = i45 * x4;
+    dst[6] = i67 * x7;
+    dst[7] = i67 * x6;
 }
 
 void lmmp_binvert_2_(mp_ptr dst, mp_srcptr numa) {

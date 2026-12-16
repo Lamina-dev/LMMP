@@ -22,6 +22,7 @@
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "impl/trialdiv.h"
 #include "cases.h"
 #include "mparam.h"
 #include "support/lmmp_test_utils.h"
@@ -53,6 +54,35 @@ TEST_CASE("numth/binvert", binvert_uint_ulong) {
         mp_limb_t iv[2];
         lmmp_mullh_(b, inv64, iv);
         TEST_CHECK_EQ(iv[0], 1ull);  // b*inv64 ≡ 1 (mod B)：低 limb 为 1 即可
+    }
+}
+
+TEST_CASE("numth/binvert", binvert_ulong_x8) {
+    const mp_limb_t edge[8] = {
+        1ull, 3ull, 5ull, ~0ull, ~0ull - 2ull, (1ull << 63) | 1ull, (1ull << 62) | 1ull, 0x123456789abcdef1ull
+    };
+    mp_limb_t out[8], inplace[8];
+    lmmp_binvert_ulong_x8_(out, edge);
+    memcpy(inplace, edge, sizeof(edge));
+    lmmp_binvert_ulong_x8_(inplace, inplace);
+    for (int i = 0; i < 8; ++i) {
+        TEST_CHECK_EQ(edge[i] * out[i], 1ull);
+        TEST_CHECK_EQ(out[i], lmmp_binvert_ulong_(edge[i]));
+        TEST_CHECK_EQ(inplace[i], out[i]);
+    }
+
+    u64 seed = 0x9e3779b97f4a7c15ull;
+    for (int iter = 0; iter < 500; ++iter) {
+        mp_limb_t a[8];
+        for (int i = 0; i < 8; ++i) a[i] = xorshift64(&seed) | 1ull;
+        lmmp_binvert_ulong_x8_(out, a);
+        memcpy(inplace, a, sizeof(a));
+        lmmp_binvert_ulong_x8_(inplace, inplace);
+        for (int i = 0; i < 8; ++i) {
+            TEST_CHECK_EQ(a[i] * out[i], 1ull);
+            TEST_CHECK_EQ(out[i], lmmp_binvert_ulong_(a[i]));
+            TEST_CHECK_EQ(inplace[i], out[i]);
+        }
     }
 }
 
@@ -268,6 +298,7 @@ TEST_CASE("numth/binvert", binvert_unbalanced_variants) {
 
 void test_binvert(void) {
     TEST_RUN("numth/binvert", binvert_uint_ulong);
+    TEST_RUN("numth/binvert", binvert_ulong_x8);
     TEST_RUN("numth/binvert", binvert_2_3_4);
     TEST_RUN("numth/binvert", binvert_n_dc);
     TEST_RUN("numth/binvert", binvert_n_dc_oob);

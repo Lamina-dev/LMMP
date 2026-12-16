@@ -160,3 +160,14 @@ mp_limb_t lmmp_inv_1_(mp_limb_t x) {
     }
     return m;
 }
+
+/* 占位原型：arm64 暂空缺，待补齐并在 impl/trialdiv.h 取消注释后移除 */
+void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src);
+
+void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src) {
+    lmmp_param_assert(dst != NULL && src != NULL);
+    for (int i = 0; i < 8; ++i) {
+        lmmp_param_assert(src[i] >= LIMB_B_2);
+        dst[i] = lmmp_inv_1_(src[i]);
+    }
+}
