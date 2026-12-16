@@ -36,6 +36,7 @@ int main(void) {
     test_gcd();
     test_gcd_lehmer();
     test_gcdext();
+    test_jacobi();
     test_modinv();
     test_nthroot();
     test_pow();

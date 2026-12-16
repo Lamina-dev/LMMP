@@ -69,32 +69,6 @@ static inline mp_qlimb_t k2n_trial_bound(mp_size_t nn) {
 }
 
 /**
- * @brief 计算单字奇数模数下的 Jacobi 符号 (b | A)
- * @param b 余数（满足 0 <= b < A）
- * @param A 奇整数模数（A >= 3）
- * @warning A >= 3, A % 2 == 1, b < A
- * @return 返回 Jacobi 符号值：-1、0 或 1
- */
-static inline int k2n_jacobi_small(mp_limb_t b, mp_limb_t A) {
-    int sign = 1;
-    if (b == 0) return 0;
-    for (;;) {
-        int tz = lmmp_tailing_zeros_(b);
-        b >>= tz;
-        if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
-        if (b == 1) return sign;
-        if (b < A) {
-            mp_limb_t s = b;
-            b = A;
-            A = s;
-            if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
-        }
-        b -= A;
-        if (b == 0) return 0;
-    }
-}
-
-/**
  * @brief 不装配，直接计算 (kk * 2^ne + sign) mod A
  * @param kk 奇数系数
  * @param ne 指数（2 的幂次）
@@ -131,7 +105,7 @@ static int proth_find_witness(mp_limb_t kk, mp_bitcnt_t ne, mp_hlimb_t* a_out) {
     for (mp_qlimb_t i = 1; i < PRIME_SHORT_TABLE_SIZE; i++) {
         mp_limb_t p = prime_short_table[i];
         mp_limb_t b = k2n_mod_small(kk, ne, 1, p);
-        int j = k2n_jacobi_small(b, p);
+        int j = lmmp_jacobi_11_(b, p);
         if (j == 0) return 0;
         if (j == -1) {
             *a_out = (mp_hlimb_t)p;
@@ -163,7 +137,7 @@ static int riesel_find_witness(mp_limb_t kk, mp_bitcnt_t ne, mp_hlimb_t* p_out) 
             j = sign;
         } else {
             mp_limb_t b = k2n_mod_small(kk, ne, -1, A);
-            j = sign * k2n_jacobi_small(b, A);
+            j = sign * lmmp_jacobi_11_(b, A);
         }
         if (j == 0) return 0;
         if (j == -1) {

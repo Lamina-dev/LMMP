@@ -26,47 +26,6 @@
 #include "prime/prime_ctx.h"
 
 
-/* (b|A) 二进制算法：A 奇，b < A（移位/比较/减法，几次迭代） */
-static inline int jacobi_small(mp_limb_t b, mp_limb_t A) {
-    int sign = 1;
-    if (b == 0) return 0;
-    for (;;) {
-        int tz = lmmp_tailing_zeros_(b);
-        b >>= tz;
-        if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
-        if (b == 1) return sign;
-        if (b < A) {
-            mp_limb_t s = b;
-            b = A;
-            A = s;
-            if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
-        }
-        b -= A;
-        if (b == 0) return 0;
-    }
-}
-
-/*
-    (±Dabs|n)：Dabs 奇（uint 范围），n 128 位奇。n 的 2 个 limb 逐个经模乘链对 A 取模
-    （r = (r*(B mod A) + limb) mod A，全程 64 位），再经二次互反律
-    (A|n) = (n|A)*(-1)^(((A-1)/2)((n-1)/2)) 归结到 jacobi_small；
-    D 为负时乘 (-1|n) 因子。gcd(|D|,n)>1 返回 0
-*/
-static inline int jacobi_D(mp_hlimb_t Dabs, int Dneg, u128 n) {
-    mp_limb_t A = Dabs;
-    mp_limb_t Bm = (mp_limb_t)-1 % A + 1;
-    mp_limb_t b;
-    int sign = 1;
-    if (Bm >= A) Bm -= A; /* Bm = 2^64 mod A */
-    b = _u128high(n) % A;
-    b = (b * Bm + _u128low(n) % A) % A;
-    if ((A & 3) == 3 && (_u128low(n) & 3) == 3) sign = -sign;
-    sign *= jacobi_small(b, A);
-    if (sign == 0) return 0;
-    if (Dneg && (_u128low(n) & 3) == 3) sign = -sign;
-    return sign;
-}
-
 /* 预计算 REDC 所需的逆元，并取 [nn,5] 除以 n 的余数作为 R2。 */
 void lmmp_ip2_mont_preinv_(u128* ninv, u128* R2, u128 n) {
     mp_limb_t i2[2], q[4], nn[5] = {0, 0, 0, 0, 1};
@@ -131,7 +90,10 @@ static void mont2_lucas_core_(
     Dabs = 5;
     Dneg = 0;
     for (;;) {
-        j = jacobi_D(Dabs, Dneg, n);
+        mp_limb_t ap_j[2] = {Dabs, 0};
+        mp_limb_t bp_j[2] = {_u128low(n), _u128high(n)};
+        j = lmmp_jacobi_22_(ap_j, bp_j);
+        if (Dneg && (bp_j[0] & 3) == 3) j = -j;
         if (j == 0) {
             *std_ok_out = 0;
             *bfw_ok_out = 0;

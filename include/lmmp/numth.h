@@ -463,6 +463,44 @@ LMMP_API mp_limb_t lmmp_modinv_ulong_(mp_limb_t u, mp_limb_t m);
 LMMP_API mp_size_t lmmp_modinv_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr mp, mp_size_t mn);
 
 /**
+ * @brief 计算单 limb 无符号整数的 Jacobi 符号 (a | b)
+ * @param a 分子（无符号单 limb）
+ * @param b 分母（正奇数）
+ * @warning b>1, b%2==1
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_11_(mp_limb_t a, mp_limb_t b);
+
+/**
+ * @brief 计算单 limb 有符号分子的 Jacobi 符号 (a | b)
+ * @param a 分子（有符号单 limb）
+ * @param b 分母（正奇数）
+ * @warning b>1, b%2==1
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_s11_(mp_slimb_t a, mp_limb_t b);
+
+/**
+ * @brief 计算双 limb 无符号整数的 Jacobi 符号 ([ap,2] | [bp,2])
+ * @param ap 分子指针（长度为 2 个 limb）
+ * @param bp 分母指针（长度为 2 个 limb）
+ * @warning ap!=NULL, bp!=NULL, bp[0]%2==1, (bp[1]|bp[0]>>1)!=0, (ap[1]|bp[1])!=0
+ * @note 支持一方高 limb 为 0 的混合形态，但两输入高 limb 不可同时为 0
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_22_(mp_srcptr ap, mp_srcptr bp);
+
+/**
+ * @brief 计算任意长度无符号整数对单 limb 正奇数的 Jacobi 符号 ([ap,an] | b)
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param b 分母（正奇数）
+ * @warning ap!=NULL, an>0, b>1, b%2==1
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_1_(mp_srcptr ap, mp_size_t an, mp_limb_t b);
+
+/**
  * @brief 计算两个无符号整数的乘积，对mod取模，商放入 q 中
  * @param a 第一个无符号整数
  * @param b 第二个无符号整数

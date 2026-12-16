@@ -535,38 +535,6 @@ bool lmmp_sprp_test_ulong_(mp_limb_t n, mp_limb_t base, lmmp_prime_ctx_t* ctx) {
     return pass;
 }
 
-/* (b|A) 二进制算法：A 为奇数，0 <= b < A */
-static inline int jacobi_small_u64(mp_limb_t b, mp_limb_t A) {
-    int sign = 1;
-    if (b == 0) return 0;
-    for (;;) {
-        int tz = lmmp_tailing_zeros_(b);
-        b >>= tz;
-        if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
-        if (b == 1) return sign;
-        if (b < A) {
-            mp_limb_t s = b;
-            b = A;
-            A = s;
-            if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
-        }
-        b -= A;
-        if (b == 0) return 0;
-    }
-}
-
-/* (±Dabs|n)：Dabs 为奇数，n 为 1 limb 奇数 */
-static inline int jacobi_D_u64(mp_hlimb_t Dabs, int Dneg, mp_limb_t n) {
-    mp_limb_t A = Dabs;
-    mp_limb_t b = n % A;
-    int sign = 1;
-    if ((A & 3) == 3 && (n & 3) == 3) sign = -sign;
-    sign *= jacobi_small_u64(b, A);
-    if (sign == 0) return 0;
-    if (Dneg && (n & 3) == 3) sign = -sign;
-    return sign;
-}
-
 bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
     lmmp_param_assert(n > 2);
     lmmp_param_assert((n & 1) == 1);
@@ -581,7 +549,8 @@ bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
     mp_hlimb_t Dabs = 5;
     int Dneg = 0;
     for (;;) {
-        int j = jacobi_D_u64(Dabs, Dneg, n);
+        mp_slimb_t D = Dneg ? -(mp_slimb_t)Dabs : (mp_slimb_t)Dabs;
+        int j = lmmp_jacobi_s11_(D, n);
         if (j == 0) {
             mp_limb_t g = lmmp_gcd_1_(&n, 1, (mp_limb_t)Dabs);
             if (g < n) {

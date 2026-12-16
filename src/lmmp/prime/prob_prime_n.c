@@ -250,42 +250,16 @@ static int ipn_sprp_1_(
     return ret;
 }
 
-/* (b|A) 二进制算法：A 奇，b < A（移位/比较/减法，几次迭代），
-   与 prob_prime_2.c 的 jacobi_small 同源 */
-static inline int ipn_jacobi_small_(mp_limb_t b, mp_limb_t A) {
-    int sign = 1;
-    if (b == 0) return 0;
-    for (;;) {
-        int tz = lmmp_tailing_zeros_(b);
-        b >>= tz;
-        if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
-        if (b == 1) return sign;
-        if (b < A) {
-            mp_limb_t s = b;
-            b = A;
-            A = s;
-            if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
-        }
-        b -= A;
-        if (b == 0) return 0;
-    }
-}
-
 /*
-    (±Dabs|n)：Dabs 奇（uint 范围），n 为 nn limb 奇数。[np,nn] 经
-    lmmp_mod_1_ 对 |D| 取余（预逆除法，O(nn)），再经二次互反律
-    (A|n) = (n|A)*(-1)^(((A-1)/2)((n-1)/2)) 归结到 (n mod A | A)；
-    D 为负时乘 (-1|n) 因子。gcd(|D|,n)>1 返回 0
+    (±Dabs|n)：Dabs 奇（uint 范围），n 为 nn limb 奇数。经 lmmp_jacobi_1_
+    计算 ([np,nn] | Dabs)，再经二次互反律与 D 负号因子 (-1|n) 得 (D|n)。
+    gcd(|D|,n)>1 返回 0
 */
-LMMP_NOINLINE static int ipn_jacobi_D_(mp_hlimb_t Dabs, int Dneg, mp_srcptr np, mp_size_t nn) {
-    mp_limb_t A = Dabs;
-    mp_limb_t b = lmmp_mod_1_(np, nn, A);
-    int sign = 1;
-    if ((A & 3) == 3 && (np[0] & 3) == 3) sign = -sign;
-    sign *= ipn_jacobi_small_(b, A);
-    if (sign == 0) return 0;
-    if (Dneg && (np[0] & 3) == 3) sign = -sign;
-    return sign;
+static inline int ipn_jacobi_D_(mp_hlimb_t Dabs, int Dneg, mp_srcptr np, mp_size_t nn) {
+    int j = lmmp_jacobi_1_(np, nn, (mp_limb_t)Dabs);
+    if (j == 0) return 0;
+    if ((np[0] & 3) == 3 && (((Dabs & 3) == 3) ^ (Dneg != 0))) j = -j;
+    return j;
 }
 
 /*
