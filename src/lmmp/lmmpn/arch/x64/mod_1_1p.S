@@ -30,8 +30,8 @@
 
 .text
 
-// 宏：执行无分支 2-by-1 预逆取余 udiv_rnnd_preinv(nh=rdx, nl=rax, d=r8, bi=[r9]) >> cl
-// 要求 nh < d (r8 >= 2^63), 破坏 r10, r11, rdx, rax
+// udiv_rnnd_preinv(nh=rdx, nl=rax, d=r8, bi=[r9]) >> cl
+// need nh < d (r8 >= 2^63), clobber r10, r11, rdx, rax
 .macro MOD1_UDIV_FIN
     mov     r10, [r9]               // bi
     lea     r11, [rdx + 1]          // nh + 1

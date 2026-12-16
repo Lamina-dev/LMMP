@@ -73,31 +73,75 @@ static trialdiv_table G = {
 LMMP_MUTEX_DEFINE(trialdiv_lock);
 
 /**
- * @brief 把开块落盘成 blks[bn] 里的一个新块，随后开块清空
- * @note 新块的块首下标接在上一块末尾之后，首块从下标 1 开始（素数 2 不打包）。
- *       需要的字节数超过已提交范围时，再提交覆盖新块的页。
+ * @brief 把已凑满的一批开块（1..8 块）写入 blks[*bn_io..]，并一次算齐全部预处理字段
+ * @note 满 8 块时用 lmmp_inv_1_x8_ 与 lmmp_binvert_ulong_x8_ 批量求逆，随后 2 路交错推进
+ *       _bpow_step_ 计算 base 与 r2（共用第一拍 r1 = B mod t）；本函数不更新原子游标 G.bn。
  */
-static void trialdiv_close(void) {
-    const mp_qlimb_t bn = lmmp_load_acquire(&G.bn);
-    lmmp_debug_assert(bn < TRIALDIV_BLK_MAX);
-    const size_t bytes = (bn + 1u) * sizeof(trialdiv_blk);
+static void trialdiv_flush_batch_(
+    mp_qlimb_t* bn_io, const mp_limb_t* ts, const mp_qlimb_t* p0s, const mp_qlimb_t* pns, int n
+) {
+    lmmp_debug_assert(n >= 1 && n <= 8);
+    const mp_qlimb_t bn = *bn_io;
+    lmmp_debug_assert(bn + (mp_qlimb_t)n <= TRIALDIV_BLK_MAX);
+    const size_t bytes = ((size_t)bn + (size_t)n) * sizeof(trialdiv_blk);
     trialdiv_blk* blks = lmmp_grow_hardware_buffer(&G.storage, bytes, TRIALDIV_BLK_MAX * sizeof(trialdiv_blk));
-    trialdiv_blk* b = &blks[bn];
-    mp_qlimb_t p0 = bn ? (mp_qlimb_t)(blks[bn - 1].p0 + blks[bn - 1].pn) : 1;
-    b->t = G.t;
-    b->p0 = p0;
-    b->pn = (mp_qlimb_t)(G.pi - p0);
-    /* 一次算齐 preinv 与 chunk 两组字段：已开放的块永不回填。 */
-    mp_limb_t m = G.t;
-    mp_bitcnt_t k = 0;
-    clz_shl_u64(m, m, k);
-    b->k = (mp_byte_t)k;
-    b->inv = lmmp_inv_1_(m);
-    b->dinv = lmmp_binvert_ulong_(G.t);
-    b->r2 = _bpow_preinv_(m, k, 2, b->inv);
-    b->base = _bpow_preinv_(m, k, 1, b->inv);
-    lmmp_store_release(&G.bn, (mp_qlimb_t)(bn + 1));
-    G.t = 1;
+
+    if (n == 8) {
+        mp_limb_t ms[8], invs[8], dinvs[8];
+        int ks[8];
+        for (int i = 0; i < 8; ++i) clz_shl_u64(ms[i], ts[i], ks[i]);
+        lmmp_inv_1_x8_(invs, ms);
+        lmmp_binvert_ulong_x8_(dinvs, ts);
+        for (int i = 0; i < 8; i += 2) {
+            mp_limb_t m0 = ms[i + 0], inv0 = invs[i + 0];
+            mp_limb_t m1 = ms[i + 1], inv1 = invs[i + 1];
+            int k0 = ks[i + 0], k1 = ks[i + 1];
+            mp_limb_t r1_0 = _bpow_step_((mp_limb_t)1 << k0, m0, inv0);
+            mp_limb_t r1_1 = _bpow_step_((mp_limb_t)1 << k1, m1, inv1);
+            mp_limb_t r2_0 = _bpow_step_(r1_0, m0, inv0);
+            mp_limb_t r2_1 = _bpow_step_(r1_1, m1, inv1);
+
+            trialdiv_blk* b0 = &blks[bn + (mp_qlimb_t)i + 0];
+            b0->t = ts[i + 0];
+            b0->inv = inv0;
+            b0->dinv = dinvs[i + 0];
+            b0->r2 = r2_0 >> k0;
+            b0->base = r1_0 >> k0;
+            b0->p0 = p0s[i + 0];
+            b0->pn = pns[i + 0];
+            b0->k = (mp_byte_t)k0;
+
+            trialdiv_blk* b1 = &blks[bn + (mp_qlimb_t)i + 1];
+            b1->t = ts[i + 1];
+            b1->inv = inv1;
+            b1->dinv = dinvs[i + 1];
+            b1->r2 = r2_1 >> k1;
+            b1->base = r1_1 >> k1;
+            b1->p0 = p0s[i + 1];
+            b1->pn = pns[i + 1];
+            b1->k = (mp_byte_t)k1;
+        }
+    } else {
+        for (int i = 0; i < n; ++i) {
+            mp_limb_t m;
+            int k = 0;
+            clz_shl_u64(m, ts[i], k);
+            mp_limb_t inv = lmmp_inv_1_(m);
+            mp_limb_t r1 = _bpow_step_((mp_limb_t)1 << k, m, inv);
+            mp_limb_t r2 = _bpow_step_(r1, m, inv);
+
+            trialdiv_blk* b = &blks[bn + (mp_qlimb_t)i];
+            b->t = ts[i];
+            b->inv = inv;
+            b->dinv = lmmp_binvert_ulong_(ts[i]);
+            b->r2 = r2 >> k;
+            b->base = r1 >> k;
+            b->p0 = p0s[i];
+            b->pn = pns[i];
+            b->k = (mp_byte_t)k;
+        }
+    }
+    *bn_io = (mp_qlimb_t)(bn + (mp_qlimb_t)n);
 }
 
 /**
@@ -109,17 +153,39 @@ static void trialdiv_close(void) {
  *       最后一块无法乘满，自动闭合。
  */
 static void trialdiv_extend_(mp_qlimb_t cnt) {
+    mp_qlimb_t bn = lmmp_load_acquire(&G.bn);
+    mp_qlimb_t cur_p0 = G.pi;
+    mp_limb_t ts[8];
+    mp_qlimb_t p0s[8], pns[8];
+    int batch_n = 0;
+
     while (G.pi < cnt || G.t > 1) {
         if (G.pi == PRIME_SHORT_TABLE_SIZE) {
-            trialdiv_close();
+            ts[batch_n] = G.t;
+            p0s[batch_n] = cur_p0;
+            pns[batch_n] = (mp_qlimb_t)(G.pi - cur_p0);
+            ++batch_n;
+            G.t = 1;
             break;
         }
         G.t *= prime_short_table[G.pi++];
-        if (G.t > MAX_T) trialdiv_close();
+        if (G.t > MAX_T) {
+            ts[batch_n] = G.t;
+            p0s[batch_n] = cur_p0;
+            pns[batch_n] = (mp_qlimb_t)(G.pi - cur_p0);
+            ++batch_n;
+            cur_p0 = G.pi;
+            G.t = 1;
+            if (batch_n == 8) {
+                trialdiv_flush_batch_(&bn, ts, p0s, pns, 8);
+                batch_n = 0;
+            }
+        }
     }
+    if (batch_n > 0) trialdiv_flush_batch_(&bn, ts, p0s, pns, batch_n);
     lmmp_debug_assert(G.t == 1);
-    /* 块乘满才闭，bn 滞后于实际覆盖；ready_cnt 记已打包到的素数计数，
-     * 读者据此判断能否无锁直读。pi 恒 >= 已覆盖计数。 */
+    /* 块乘满才闭并按批落盘，先发布 G.bn 再发布 G.ready_cnt，读者据此无锁直读。 */
+    lmmp_store_release(&G.bn, bn);
     lmmp_store_release(&G.ready_cnt, G.pi);
 }
 

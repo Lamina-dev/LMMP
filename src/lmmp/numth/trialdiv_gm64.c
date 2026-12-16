@@ -51,7 +51,17 @@ static void trialdiv_gm64_extend_(mp_qlimb_t cnt) {
         (size_t)cnt * sizeof(trialdiv_gm64),
         PRIME_SHORT_TABLE_SIZE * sizeof(trialdiv_gm64)
     );
-    for (mp_qlimb_t j = old_cnt; j < cnt; ++j) {
+    mp_qlimb_t j = old_cnt;
+    for (; j + 8 <= cnt; j += 8) {
+        mp_limb_t ps[8], invs[8];
+        for (int k = 0; k < 8; ++k) ps[k] = prime_short_table[j + k];
+        lmmp_binvert_ulong_x8_(invs, ps);
+        for (int k = 0; k < 8; ++k) {
+            gm[j + k].inv = invs[k];
+            gm[j + k].bound = LIMB_MAX / ps[k];
+        }
+    }
+    for (; j < cnt; ++j) {
         mp_limb_t p = prime_short_table[j];
         gm[j].inv = lmmp_binvert_ulong_(p);
         gm[j].bound = LIMB_MAX / p;

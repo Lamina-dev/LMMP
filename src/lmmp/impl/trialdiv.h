@@ -171,11 +171,11 @@ static inline int trial_div35711(mp_limb_t n) {
 void lmmp_binvert_ulong_x8_(mp_ptr dst, mp_srcptr src);
 
 /**
- * @brief 8 路批量计算归一化单 limb 2-by-1 倒数（占位：arm64 暂空缺，待补齐后取消注释）
+ * @brief 8 路批量计算归一化单 limb 2-by-1 倒数
  * @param dst 输出数组（长度 8 limb，允许与 src 重叠）
  * @param src 输入数组（长度 8 limb，每项均须满足 >= 2^63）
  * @warning dst != NULL, src != NULL, src[0..7] >= 2^63
  */
-// void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src);
+void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src);
 
 #endif /* __LMMP_TRIALDIV_H__ */

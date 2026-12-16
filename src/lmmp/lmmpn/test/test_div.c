@@ -22,8 +22,9 @@
 
 #if 0
 #include "impl/longlong.h"
-#include "impl/mod_1.h"
 #endif
+#include "impl/mod_1.h"
+#include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "cases.h"
@@ -128,8 +129,6 @@ TEST_CASE("div/single", mod_preinv_1_boundary) {
     }
 }
 
-#if 0
-// 占位：待 mod_1_* 接入后恢复
 static void check_mod_1_all_paths(const mp_limb_t* a, mp_size_t n, u64 x, u64 expected) {
     TEST_CHECK_EQ(lmmp_mod_1_(a, n, x), expected);
     mp_limb_t cps[LMMP_MOD_1S_8P_CPS_SIZE];
@@ -145,17 +144,19 @@ static void check_mod_1_all_paths(const mp_limb_t* a, mp_size_t n, u64 x, u64 ex
         lmmp_mod_1s_4p_cps_(cps, x);
         TEST_CHECK_EQ(lmmp_mod_1s_4p_(a, n, x, cps), expected);
     }
-    if (x & 1ull) {
-        lmmp_mod_1_4p_cps_(cps, x);
-        cps[7] = _lmmp_binvert_1_inline_(x);
-        TEST_CHECK_EQ(x * cps[7], 1ull);
-        TEST_CHECK_EQ(lmmp_mod_1_pre_4p_blk_(a, n, x, cps), expected);
-    }
     lmmp_mod_1_4p_cps_(cps, x);
     TEST_CHECK_EQ(lmmp_mod_1_4p_(a, n, x, cps), expected);
     if (x <= LIMB_MAX / 8) {
         lmmp_mod_1s_8p_cps_(cps, x);
         TEST_CHECK_EQ(lmmp_mod_1s_8p_(a, n, x, cps), expected);
+    }
+#if 0
+    // 占位：待 mod_1_chunk_ / mod_1_pre_4p_blk_ 接入后恢复
+    if (x & 1ull) {
+        lmmp_mod_1_4p_cps_(cps, x);
+        cps[7] = _lmmp_binvert_1_inline_(x);
+        TEST_CHECK_EQ(x * cps[7], 1ull);
+        TEST_CHECK_EQ(lmmp_mod_1_pre_4p_blk_(a, n, x, cps), expected);
     }
     TEST_CHECK_EQ(lmmp_mod_1_chunk_(a, n, x), expected);
     if (x & 1ull) {
@@ -164,14 +165,16 @@ static void check_mod_1_all_paths(const mp_limb_t* a, mp_size_t n, u64 x, u64 ex
         TEST_CHECK_EQ(lmmp_mod_4chunk_1_(a, n, x, dinv, cps[3], cps[2]), expected);
         TEST_CHECK_EQ(lmmp_mod_8chunk_1_(a, n, x, dinv, cps[3], cps[2]), expected);
     }
+#endif
 }
 
 TEST_CASE("div/single", mod_1_multi_path_relation) {
     const u64 divisors[] = {
         1, 2, 3, 5, 7, 65537, (1ull << 48) - 1,
         LIMB_MAX / 9, LIMB_MAX / 8, (1ull << 61) - 1, 1ull << 61, (1ull << 61) + 1,
-        LIMB_MAX / 4, (1ull << 62) - 1, 1ull << 62, (1ull << 62) + 1, LIMB_MAX / 3, LIMB_MAX / 3 + 1,
-        LIMB_MAX / 2, (1ull << 63) - 1, 1ull << 63, (1ull << 63) + 1,
+        0x3333333333333334ull, LIMB_MAX / 4, (1ull << 62) - 1, 1ull << 62, (1ull << 62) + 1,
+        LIMB_MAX / 3, LIMB_MAX / 3 + 1, 0x5555555555555556ull,
+        0x7fffffff00000001ull, LIMB_MAX / 2, (1ull << 63) - 1, 1ull << 63, (1ull << 63) + 1,
         ~0ull - 2ull, ~0ull - 1ull, ~0ull, 0x123456789ABCDEFFull,
     };
     const size_t lens[] = {
@@ -193,7 +196,7 @@ TEST_CASE("div/single", mod_1_multi_path_relation) {
             }
             for (size_t di = 0; di < ARRAY_SIZE(divisors); ++di) {
                 u64 x = divisors[di];
-                if (pat != 0 && (di % 4 != 0)) continue;
+                if (pat == 2 && (di % 4 != 0)) continue;
                 u64 rem = lmmp_div_1_(q, a, n, x);
                 u64 cy = lmmp_mul_1_(t, q, n, x);
                 t[n] = cy + lmmp_add_1_(t, t, n, rem);
@@ -206,7 +209,6 @@ TEST_CASE("div/single", mod_1_multi_path_relation) {
         lmmp_free(t);
     }
 }
-#endif
 
 TEST_CASE("div/general", div_general_relation) {
     u64 seed = 0x2718281828459045ull;
@@ -493,16 +495,53 @@ TEST_CASE("div/inv", inv_1_inv_2_1) {
     }
 }
 
+TEST_CASE("div/inv", inv_1_x8) {
+    const mp_limb_t edge[8] = {
+        LIMB_B_2, LIMB_B_2 + 1, ~0ull, ~0ull - 1,
+        0x80000000ffffffffull, 0xffffffff00000001ull, 0xc000000000000000ull, 0x9e3779b97f4a7c15ull
+    };
+    mp_limb_t out[8], inplace[8];
+    lmmp_inv_1_x8_(out, edge);
+    memcpy(inplace, edge, sizeof(edge));
+    lmmp_inv_1_x8_(inplace, inplace);
+    for (int i = 0; i < 8; ++i) {
+        u64 x = edge[i];
+        mp_limb_t prod[2];
+        prod[1] = lmmp_mul_1_(prod, &x, 1, out[i]);
+        TEST_CHECK_EQ(prod[1] + x, ~(u64)0);
+        TEST_CHECK(prod[0] >= (u64)(0 - x));
+        TEST_CHECK_EQ(out[i], lmmp_inv_1_(x));
+        TEST_CHECK_EQ(inplace[i], out[i]);
+    }
+
+    u64 seed = 0x13579bdf2468ace0ull;
+    for (int iter = 0; iter < 500; ++iter) {
+        mp_limb_t a[8];
+        for (int i = 0; i < 8; ++i) a[i] = xorshift64(&seed) | LIMB_B_2;
+        lmmp_inv_1_x8_(out, a);
+        memcpy(inplace, a, sizeof(a));
+        lmmp_inv_1_x8_(inplace, inplace);
+        for (int i = 0; i < 8; ++i) {
+            u64 x = a[i];
+            mp_limb_t prod[2];
+            prod[1] = lmmp_mul_1_(prod, &x, 1, out[i]);
+            TEST_CHECK_EQ(prod[1] + x, ~(u64)0);
+            TEST_CHECK(prod[0] >= (u64)(0 - x));
+            TEST_CHECK_EQ(out[i], lmmp_inv_1_(x));
+            TEST_CHECK_EQ(inplace[i], out[i]);
+        }
+    }
+}
+
 void test_div(void) {
     TEST_RUN("div/single", div_1_mod_1);
     TEST_RUN("div/single", mod_preinv_1_boundary);
-#if 0
     TEST_RUN("div/single", mod_1_multi_path_relation);
-#endif
     TEST_RUN("div/general", div_general_relation);
     TEST_RUN("div/normalized", div_s_normalized_relation);
     TEST_RUN("div/general", div_shortq_and_aliasing);
     TEST_RUN("div/mulinv", div_mulinv_paths);
     TEST_RUN("div/basecase_divide", div_basecase_vs_divide);
     TEST_RUN("div/inv", inv_1_inv_2_1);
+    TEST_RUN("div/inv", inv_1_x8);
 }
