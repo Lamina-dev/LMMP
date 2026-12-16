@@ -160,12 +160,13 @@ static inline mp_qlimb_t trialdiv_prepare_blocks_(
     return un;
 }
 
-bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, mp_qlimb_t N) {
+bool lmmp_trialdiv_range_(mp_srcptr restrict np, mp_size_t nn, mp_qlimb_t start_pi, mp_qlimb_t N) {
     lmmp_param_assert(np != NULL);
     lmmp_param_assert(nn > 0);
+    lmmp_param_assert(start_pi >= 1);
 
     mp_qlimb_t cnt = lmmp_prime_cnt16_(N);
-    if (cnt <= 1) return false; /* N<3：无奇素数可试除 */
+    if (cnt <= 1 || start_pi >= cnt) return false; /* 待测区间为空 */
 
     const trialdiv_blk* blks;
     const trialdiv_gm64* gm;
@@ -181,10 +182,13 @@ bool lmmp_trialdiv_(mp_srcptr restrict np, mp_size_t nn, mp_qlimb_t N) {
 
     for (mp_qlimb_t i = 0; i < un; ++i) {
         const trialdiv_blk* b = &blks[i];
+        mp_qlimb_t e = (mp_qlimb_t)(b->p0 + b->pn);
+        if (e <= start_pi) continue;
+        mp_qlimb_t j = b->p0 >= start_pi ? b->p0 : start_pi;
         mp_limb_t r = fn(np, nn, b);
         if (r == 0) return true;
         mp_limb_t hit = 0;
-        for (mp_qlimb_t j = b->p0, e = (mp_qlimb_t)(b->p0 + b->pn); j < e; ++j)
+        for (; j < e; ++j)
             hit |= (mp_limb_t)(r * gm[j].inv <= gm[j].bound);
         if (hit) return true;
     }

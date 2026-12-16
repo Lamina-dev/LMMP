@@ -1,0 +1,326 @@
+/**
+ *  Copyright (C) 2026 HJimmyK (Jericho Knox)
+ *
+ *  This file is part of LMMP.
+ *
+ *  LMMP is free software: you can redistribute it and/or modify it
+ *  under the terms of the GNU Lesser General Public License as
+ *  published by the Free Software Foundation; either version 3 of
+ *  the License, or (at your option) any later version.
+ *
+ *  This library is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU Lesser General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Lesser General Public
+ *  License along with this library.  If not, see
+ *  <https://www.gnu.org/licenses/>.
+ *
+ *  SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#ifndef __LMMP_PRIME_CTX_H__
+#define __LMMP_PRIME_CTX_H__
+
+#include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
+#include "impl/longlong.h"
+#include "impl/powmod.h"
+#include "lmmp/lmmpn.h"
+#include "prime/is_prime.h"
+
+/* 绑定或当前整数缓存中单 limb 基底 MR 记录表的最大槽位数（不含基底 2） */
+#define PRIME_CTX_SPRP1_CAP 32
+
+/**
+ * @brief 短除上下文：归一化除数顶 2 limb 及其 2/1 逆元（供 nn>=3 单 limb 基底路径共用）
+ */
+typedef struct {
+    mp_srcptr n;    /**< 模数 [n,nn]（奇，顶 limb 非零，nn>=3） */
+    mp_limb_t d1;   /**< [n,nn]<<sh 的顶 limb（MSB 置 1） */
+    mp_limb_t d0;   /**< [n,nn]<<sh 的次顶 limb */
+    mp_limb_t dinv; /**< (B^3-1)/(d1*B+d0) - B（_udiv_qr_3by2 的预计算逆元） */
+    mp_size_t nn;   /**< 模数 limb 长度 */
+    mp_bitcnt_t sh; /**< clz(n[nn-1])，归一化左移位数 */
+} ipn_sdiv_t;
+
+/**
+ * @brief 初始化短除上下文
+ * @param sd 待初始化的短除上下文
+ * @param np 模数指针（nn 个 limb）
+ * @param nn 模数 limb 长度
+ * @warning sd!=NULL, np!=NULL, nn>2, np[nn-1]>0, np[0]%2==1
+ */
+static inline void ipn_sdiv_init_(ipn_sdiv_t* sd, mp_srcptr np, mp_size_t nn) {
+    mp_bitcnt_t sh = lmmp_leading_zeros_(np[nn - 1]);
+    sd->n = np;
+    sd->nn = nn;
+    sd->sh = sh;
+    if (sh == 0) {
+        sd->d1 = np[nn - 1];
+        sd->d0 = np[nn - 2];
+    } else {
+        sd->d1 = (np[nn - 1] << sh) | (np[nn - 2] >> (LIMB_BITS - sh));
+        sd->d0 = (np[nn - 2] << sh) | (np[nn - 3] >> (LIMB_BITS - sh));
+    }
+    sd->dinv = lmmp_inv_2_1_(sd->d1, sd->d0);
+}
+
+/**
+ * @brief 蒙域内乘单 limb 裸标量：x <- x*a mod [sd->n,sd->nn]
+ * @param x 蒙域剩余（nn 个 limb，原地读写）
+ * @param a 裸标量（a < B）
+ * @param sd 已初始化的短除上下文
+ * @warning x!=NULL, sd!=NULL, x < [sd->n,sd->nn], sep(x,sd->n)
+ */
+static inline void ipn_sdiv_mul1_(mp_ptr x, mp_limb_t a, const ipn_sdiv_t* sd) {
+    mp_size_t nn = sd->nn;
+    mp_limb_t cy = lmmp_mul_1_(x, x, nn, a);
+
+    mp_limb_t u2, u1, u0;
+    if (sd->sh == 0) {
+        u2 = cy;
+        u1 = x[nn - 1];
+        u0 = x[nn - 2];
+    } else {
+        u2 = (cy << sd->sh) | (x[nn - 1] >> (LIMB_BITS - sd->sh));
+        u1 = (x[nn - 1] << sd->sh) | (x[nn - 2] >> (LIMB_BITS - sd->sh));
+        u0 = (x[nn - 2] << sd->sh) | (x[nn - 3] >> (LIMB_BITS - sd->sh));
+    }
+
+    mp_limb_t q, r1, r0;
+    if (u2 >= sd->d1) {
+        q = LIMB_MAX;
+    } else {
+        _udiv_qr_3by2(q, r1, r0, u2, u1, u0, sd->d1, sd->d0, sd->dinv);
+    }
+    (void)r1;
+    (void)r0;
+
+    mp_limb_t hi = cy - lmmp_submul_1_(x, sd->n, nn, q);
+    while (hi != 0)
+        hi += lmmp_add_n_(x, x, sd->n, nn);
+}
+
+/**
+ * @brief 单 limb 基底强可能素数测试结果条目
+ */
+typedef struct {
+    mp_limb_t base; /**< 已测的单 limb 基底（base != 2） */
+    mp_byte_t pass; /**< 测试真值：1 通过，0 拒绝 */
+} prime_ctx_sprp1_entry_t;
+
+/**
+ * @brief 当前整数的已验证数学事实与总体结论（清缓存后保留，换数或 reset 时清空）
+ */
+typedef struct {
+    int result;                          /**< 总体结论：LMMP_PRIME_UNKNOWN/COMPOSITE/PROVEN/PROBABLE */
+    bool has_probable;                   /**< 是否已完成至少一次概率性检验 */
+    lmmp_prime_effort_t prob_effort;     /**< 已达到的概率性检验最高预期档位 */
+    lmmp_prime_source_t prob_source;     /**< 已达到的概率性检验最高来源要求 */
+    bool uses_grh;                       /**< 当前素数结论是否使用了 GRH 条件 */
+    bool n_gt_u64;                       /**< 当前整数是否大于 2^64-1（用于基底 2 幂次推论边界检查） */
+    mp_limb_t n_lo;                      /**< 当前整数低 limb（nn==1 时即 n 本身） */
+    mp_limb_t sieved_verified;           /**< 库内部实测已排除全部不超过该值的小奇素因子 */
+    mp_limb_t sieved_premise;            /**< 调用者按契约保证的试除下界前提 */
+    mp_ssize_t v2_nm1;                   /**< n-1 的 2 进赋值 v2(n-1)，未知为 -1 */
+    int is_square;                       /**< 完全平方状态（LMMP_PRIME_TRUTH_*） */
+    int sprp2;                           /**< 基底 2 强测试状态（LMMP_PRIME_TRUTH_*） */
+    int sprp2_m1;                        /**< 是否检出 2^((n-1)/2) == -1 (mod n)（LMMP_PRIME_TRUTH_*） */
+    int lucas_std;                       /**< 标准强 Lucas-Selfridge 状态（LMMP_PRIME_TRUTH_*） */
+    int lucas_bfw;                       /**< 加强版 Lucas-Selfridge（BFW）状态（LMMP_PRIME_TRUTH_*） */
+    prime_ctx_sprp1_entry_t sprp1[PRIME_CTX_SPRP1_CAP]; /**< 其余单 limb 基底强测试记录表 */
+    mp_qlimb_t sprp1_cnt;                /**< sprp1 已使用槽位数 */
+} prime_ctx_info_t;
+
+/**
+ * @brief 1 limb 整数的 Montgomery 与指数分解可重算缓存
+ */
+typedef struct {
+    mp_limb_t n;    /**< 对应的模数 */
+    mp_limb_t ninv; /**< n 对 B 的正逆元 */
+    mp_limb_t R2;   /**< B^2 mod n */
+    mp_limb_t one;  /**< 蒙域 1（B mod n） */
+    mp_limb_t m1;   /**< 蒙域 -1（n - one） */
+    mp_limb_t d;    /**< n-1 的奇部 (n-1)>>t */
+    mp_limb_t t;    /**< v2(n-1) */
+    int ebits;      /**< d 的有效位数 */
+    bool loose;     /**< n < 2^62 宽松约减标志 */
+} prime_ctx_cache1_t;
+
+/**
+ * @brief 2 limb 整数的 Montgomery 与指数分解可重算缓存
+ */
+typedef struct {
+    u128 n;       /**< 对应的 128 位奇数模数 */
+    u128 ninv;    /**< n 对 B^2 的正逆元 */
+    u128 R2;      /**< B^4 mod n */
+    u128 one;     /**< 蒙域 1（B^2 mod n） */
+    u128 m1;      /**< 蒙域 -1（n - one） */
+    u128 d;       /**< n-1 的奇部 (n-1)>>t */
+    mp_slimb_t t; /**< v2(n-1) */
+    int ebits;    /**< d 的有效位数 */
+} prime_ctx_cache2_t;
+
+/**
+ * @brief 大整数（nn >= 3）的 Montgomery、短除与工作缓冲可重算缓存
+ * @note arena 与 pp 由 lmmp_alloc/lmmp_realloc 管理，严禁持有 TEMP 池指针。
+ */
+typedef struct {
+    mp_size_t nn;        /**< 当前缓存对应的模数 limb 长度 */
+    mp_size_t cap_limbs; /**< arena 已分配容量（limb 数） */
+    mp_size_t pp_cap;    /**< 全域滑窗奇次幂表 pp 的已分配容量（limb 数） */
+    mp_ptr arena;        /**< 主工作区首址，分片承载 mc/prod/nm1/d/u/bs/b2 */
+    mp_ptr prod;         /**< 平方与乘法全积工作区 [2*nn] */
+    mp_ptr nm1;          /**< n-1 缓冲 [nn] */
+    mp_ptr d;            /**< (n-1)>>t 缓冲 [dn] */
+    mp_ptr u;            /**< 蒙域幂梯子累加器 [nn] */
+    mp_ptr bs;           /**< 多 limb 基底缓冲 [nn] */
+    mp_ptr b2;           /**< 滑窗表生成暂存 [nn] */
+    mp_ptr pp;           /**< 全域模幂奇次幂表 [pp_cap] */
+    mp_size_t dn;        /**< d 的有效 limb 长度 */
+    mp_bitcnt_t t;       /**< v2(n-1) */
+    mp_bitcnt_t dbits;   /**< d 的有效位数 */
+    lmmp_mont_t mc;      /**< 蒙域上下文 */
+    ipn_sdiv_t sd;       /**< 1 limb 标量短除上下文 */
+    bool mc_ready;       /**< mc 是否已初始化（决定是否需调用 lmmp_mont_free_） */
+    bool sdiv_ready;     /**< sd 是否已初始化 */
+    bool nm1_ready;      /**< nm1/d/t/dbits 是否已就绪 */
+} prime_ctx_cachen_t;
+
+/**
+ * @brief 上下文可释放计算缓存聚合体
+ */
+typedef struct {
+    int tier;              /**< 当前有效缓存档位：0 无效，1=1 limb，2=2 limb，3=n limb */
+    prime_ctx_cache1_t c1; /**< 1 limb 缓存 */
+    prime_ctx_cache2_t c2; /**< 2 limb 缓存 */
+    prime_ctx_cachen_t cn; /**< nn>=3 大整数缓存 */
+} prime_ctx_cache_t;
+
+/**
+ * @brief 素性检验不透明上下文完整定义
+ */
+struct lmmp_prime_ctx_t {
+    mp_srcptr np;                        /**< 绑定整数指针；非绑定模式为 NULL */
+    mp_size_t nn;                        /**< 绑定整数 limb 长度；非绑定模式为 0 */
+    unsigned flags;                      /**< 初始化选项标志位 */
+
+    lmmp_prime_effort_t effort;          /**< 调用者期望的概率性检验强度 */
+    lmmp_prime_source_t source;          /**< 输入来源提示 */
+    lmmp_prime_lucas_mode_t lucas_mode;  /**< 单项强 Lucas 判据模式 */
+
+    mp_limb_t common_sieved_hint;        /**< 公共试除上界提示（仅跳过试除） */
+    mp_limb_t common_sieved_proven;      /**< 公共试除上界契约保证（跨非绑定候选继承） */
+
+    prime_ctx_info_t current;            /**< 当前整数的数学事实与结论 */
+    prime_ctx_cache_t cache;             /**< 可释放的计算缓存 */
+};
+
+/**
+ * @brief 进入 1 limb 检验入口：绑定时校验值与长度，非绑定时按方案 B 重置当前状态
+ */
+void prime_ctx_enter_1_(lmmp_prime_ctx_t* ctx, mp_limb_t n);
+
+/**
+ * @brief 进入 2 limb 检验入口：绑定时校验高低 limb 与长度，非绑定时按方案 B 重置当前状态
+ */
+void prime_ctx_enter_2_(lmmp_prime_ctx_t* ctx, mp_limb_t lo, mp_limb_t hi);
+
+/**
+ * @brief 进入 nn>=3 检验入口：绑定时校验指针与长度，非绑定时按方案 B 重置当前状态
+ */
+void prime_ctx_enter_n_(lmmp_prime_ctx_t* ctx, mp_srcptr np, mp_size_t nn);
+
+/**
+ * @brief 记录合数结论并清除 GRH 标注（保留已有单项数学性质）
+ */
+void prime_ctx_record_composite_(lmmp_prime_ctx_t* ctx);
+
+/**
+ * @brief 记录已证素数结论（已存在无条件证明时不降级为 GRH）
+ */
+void prime_ctx_record_proven_(lmmp_prime_ctx_t* ctx, bool used_grh);
+
+/**
+ * @brief 记录概率性素数结论及已满足的期望与来源级别
+ */
+void prime_ctx_record_probable_(
+    lmmp_prime_ctx_t* ctx, lmmp_prime_effort_t effort, lmmp_prime_source_t source
+);
+
+/**
+ * @brief 更新库内部实测已通过的试除上界
+ */
+void prime_ctx_record_sieved_verified_(lmmp_prime_ctx_t* ctx, mp_limb_t bound);
+
+/**
+ * @brief 记录当前整数是否为完全平方数
+ */
+void prime_ctx_record_square_(lmmp_prime_ctx_t* ctx, bool is_sq);
+
+/**
+ * @brief 记录 v2(n-1)
+ */
+void prime_ctx_record_v2_nm1_(lmmp_prime_ctx_t* ctx, mp_bitcnt_t v2);
+
+/**
+ * @brief 记录基底 2 强测试结果及 2^((n-1)/2) == -1 (mod n) 标志
+ */
+void prime_ctx_record_sprp2_(lmmp_prime_ctx_t* ctx, bool pass, int m1);
+
+/**
+ * @brief 记录单 limb 基底强测试结果（失败时同步记为合数，不覆盖其余性质）
+ */
+void prime_ctx_record_sprp_1_(lmmp_prime_ctx_t* ctx, mp_limb_t base, bool pass);
+
+/**
+ * @brief 记录强 Lucas 标准版与 BFW 加强版结果（传 -1 表示该项本次未确定）
+ */
+void prime_ctx_record_lucas_(lmmp_prime_ctx_t* ctx, int std_ok, int bfw_ok);
+
+/**
+ * @brief 计算当前有效试除上界（取公共提示、保证前提与已实测上界三者最大值）
+ */
+static inline mp_limb_t prime_ctx_effective_sieved_(const lmmp_prime_ctx_t* ctx) {
+    if (ctx == NULL) return 0;
+    mp_limb_t b = ctx->common_sieved_hint;
+    if (ctx->current.sieved_premise > b) b = ctx->current.sieved_premise;
+    if (ctx->current.sieved_verified > b) b = ctx->current.sieved_verified;
+    return b;
+}
+
+/**
+ * @brief 判断当前上下文是否选择 BFW 加强版强 Lucas（NULL 默认返回 false 即标准版）
+ */
+static inline bool prime_ctx_want_bfw_(const lmmp_prime_ctx_t* ctx) {
+    return ctx != NULL && ctx->lucas_mode == LMMP_PRIME_LUCAS_BFW;
+}
+
+/**
+ * @brief 准备 nn>=3 上下文的蒙域、短除与 n-1 分解缓存
+ */
+void prime_ctx_prepare_n_(lmmp_prime_ctx_t* ctx, mp_srcptr np, mp_size_t nn);
+
+/**
+ * @brief 确保全域滑窗奇次幂表缓存至少可容纳 ppn 个 limb
+ */
+mp_ptr prime_ctx_ensure_pp_(lmmp_prime_ctx_t* ctx, mp_size_t ppn);
+
+/**
+ * @brief 准备 1 limb 上下文的蒙域与 n-1 分解缓存
+ */
+void prime_ctx_prepare_1_(lmmp_prime_ctx_t* ctx, mp_limb_t n);
+
+/**
+ * @brief 准备 2 limb 上下文的蒙域与 n-1 分解缓存
+ */
+void prime_ctx_prepare_2_(lmmp_prime_ctx_t* ctx, mp_limb_t lo, mp_limb_t hi);
+
+/**
+ * @brief 已完成 prime_ctx_enter_n_ 的 1 limb 基底强测试内部入口（供 prove_prime_n_ 复用）
+ */
+bool lmmp_ipn_sprp_1_entered_(mp_srcptr np, mp_size_t nn, mp_limb_t base, lmmp_prime_ctx_t* ctx);
+
+#endif /* __LMMP_PRIME_CTX_H__ */

@@ -81,6 +81,14 @@ extern const mp_limb_t lmmp_ip2_trial_primes_[32][4];
 LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(mp_hlimb_t n);
 
 /**
+ * @brief u64 档免试除确定性素性内核
+ * @param n 待判断的数
+ * @warning n>2, n%2==1
+ * @return 若 n 为素数，返回 true，否则返回 false
+ */
+LMMP_NOINLINE bool lmmp_is_prime_ulong_notrial_(mp_limb_t n);
+
+/**
  * @brief SW-MR 无条件确定性素性测试（仅覆盖 [2^64, LMMP_IP2_SWBOUND)）
  * @param lo 待测奇数低 64 位
  * @param hi 待测奇数高 64 位

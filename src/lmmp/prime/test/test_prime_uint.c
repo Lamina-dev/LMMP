@@ -28,6 +28,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "lmmp/prime.h"
+#include "prime/is_prime.h"
 #include "cases.h"
 #include "prime_ref.h"
 
@@ -121,6 +122,8 @@ TEST_CASE("prime/prime", is_prime_u32_tiers) {
     }
 
     /* 随机 u32 大样本 + 档界邻域加密 */
+    lmmp_prime_ctx_t* ctx_nt = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
     for (int i = 0; i < 20000; ++i) {
         u32 m = (u32)(xorshift64(&seed) >> (i % 2 ? 32 : 0));
         if (i % 3 == 0) m = 0x7fffffffu - (m & 0xffffu);
@@ -129,9 +132,12 @@ TEST_CASE("prime/prime", is_prime_u32_tiers) {
         if (m < 3) m = 3;
         bool expect = ref_is_prime32(m);
         TEST_CHECK_MSG(lmmp_is_prime_uint_(m) == expect, "is_prime_uint random u32");
+        TEST_CHECK_MSG(lmmp_is_prime_uint_ctx_(m, ctx_nt) == expect, "is_prime_uint_ctx random u32");
         TEST_CHECK_MSG(lmmp_is_prime_ulong_(m) == expect, "is_prime_ulong random u32");
+        TEST_CHECK_MSG(lmmp_is_prime_ulong_ctx_(m, ctx_nt) == expect, "is_prime_ulong_ctx random u32");
         TEST_CHECK_MSG(lmmp_is_prime_ulong_notrial_(m) == expect, "notrial random u32");
     }
+    lmmp_prime_ctx_free_(ctx_nt);
 
     /* next_prime u32 区段拐角：返回值与间隔无素数 */
     const u32 starts[] = {65521, 65522, 0x7ffffff0u, 0xfffff000u};

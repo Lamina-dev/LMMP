@@ -28,6 +28,19 @@
 
 
 /**
+ * @brief 区间试除法：判定 [np,nn] 是否存在 prime_short_table[start_pi ..] 中 <= N 档位的奇素数因子
+ * @param np 被除数（长度为 nn 个limb）
+ * @param nn 被除数的 limb 长度
+ * @param start_pi 起始素数下标（>=1，跳过已试除的素数前缀，素数2即下标0）
+ * @param N 试除上界提示
+ * @warning np!=NULL, nn>0, start_pi>=1
+ * @note 同 lmmp_trialdiv_，跳过末尾下标 <= start_pi 的整块；边界块从 max(b->p0, start_pi)
+ *       开始检查。若 start_pi >= lmmp_prime_cnt16_(N)（待测区间为空），直接返回 false
+ * @return 存在整除素数则返回 true，否则返回 false
+ */
+bool lmmp_trialdiv_range_(mp_srcptr np, mp_size_t nn, mp_qlimb_t start_pi, mp_qlimb_t N);
+
+/**
  * @brief 试除法：判定 [np,nn] 是否存在小奇素数因子
  * @param np 被除数（长度为 nn 个limb）
  * @param nn 被除数的 limb 长度
@@ -38,7 +51,9 @@
  *       素数）
  * @return 存在能整除 [np,nn] 的试除素数则返回true，否则返回false
  */
-bool lmmp_trialdiv_(mp_srcptr np, mp_size_t nn, mp_qlimb_t N);
+static inline bool lmmp_trialdiv_(mp_srcptr np, mp_size_t nn, mp_qlimb_t N) {
+    return lmmp_trialdiv_range_(np, nn, 1, N);
+}
 
 /**
  * @brief 双 limb 试除法：判定 [lo|hi] 是否存在 prime_short_table[start_pi ..] 中 <= N 档位的奇素数因子

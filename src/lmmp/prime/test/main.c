@@ -30,6 +30,7 @@ int main(void) {
     test_prime_n();
     test_prime_uint();
     test_proth();
+    test_prime_ctx();
     lmmp_global_deinit();
     return lmmp_test_finish();
 }

@@ -41,6 +41,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "prime/is_prime.h"
+#include "prime/prime_ctx.h"
 
 
 #define K2N_RIESEL_WITNESS_MAX 65535u
@@ -671,28 +672,103 @@ static int ipn_riesel_i(mp_limb_t kk, mp_bitcnt_t ne) {
     return ret;
 }
 
-int lmmp_is_proth_prime_(mp_hlimb_t k, mp_bitcnt_t n) {
-    lmmp_param_assert(k > 0 && n > 0);
+#if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
+/* 核对 [np,nn] 是否精确等于 kk * 2^ne + sign（用于绑定上下文参数断言） */
+static bool k2n_matches_ctx_(
+    mp_srcptr np, mp_size_t nn, mp_limb_t kk, mp_bitcnt_t ne, int sign
+) {
+    mp_limb_t hi_val = (sign > 0) ? kk : (kk - 1);
+    mp_size_t w = (mp_size_t)(ne / LIMB_BITS);
+    mp_bitcnt_t sh = ne % LIMB_BITS;
+    mp_limb_t lo_part = hi_val << sh;
+    mp_limb_t hi_part = (sh != 0) ? (hi_val >> (LIMB_BITS - sh)) : 0;
+
+    mp_size_t expected_nn = w + (hi_part != 0 ? 2 : 1);
+    if (lo_part == 0 && hi_part == 0) {
+        /* 仅当 kk == 1 && sign == -1（即 2^ne - 1）时发生 */
+        expected_nn = (w > 0 && sh == 0) ? w : (w + 1);
+    }
+    if (nn != expected_nn) return false;
+
+    for (mp_size_t i = 0; i < nn; i++) {
+        mp_limb_t v = (sign > 0) ? (i == 0 ? 1ULL : 0ULL) : LIMB_MAX;
+        if (i == w) {
+            if (sign > 0) v |= lo_part;
+            else v = ((sh == 0) ? 0ULL : (LIMB_MAX >> (LIMB_BITS - sh))) | lo_part;
+        } else if (i == w + 1) {
+            v = hi_part;
+        } else if (i > w + 1) {
+            v = 0;
+        }
+        if (np[i] != v) return false;
+    }
+    return true;
+}
+#endif
+
+int lmmp_is_proth_prime_(mp_hlimb_t k, mp_bitcnt_t n, lmmp_prime_ctx_t* ctx) {
+    lmmp_param_assert(k > 0);
+    lmmp_param_assert(n > 0);
     lmmp_param_assert((k & 1) == 1);
     mp_limb_t kk = k;
     mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
 
-    if (n <= 64 - bk) return lmmp_is_prime_ulong_((kk << n) + 1) ? 1 : 0;
-    if (n <= 128 - bk) return ip2_proth_i_(kk, n);
-    return ipn_proth_i(kk, n);
+    if (ctx != NULL) {
+        if (ctx->np != NULL) {
+#if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
+            lmmp_param_assert(k2n_matches_ctx_(ctx->np, ctx->nn, kk, n, 1));
+#endif
+        } else {
+            lmmp_prime_ctx_reset_(ctx);
+            ctx->current.n_gt_u64 = (n > 64 - bk);
+            ctx->current.n_lo = (n <= 64 - bk) ? ((kk << n) + 1) : 1;
+        }
+        if (ctx->current.result == LMMP_PRIME_COMPOSITE) return LMMP_PRIME_COMPOSITE;
+        if (ctx->current.result == LMMP_PRIME_PROVEN) return LMMP_PRIME_PROVEN;
+    }
+
+    if (n <= 64 - bk) {
+        bool ok = lmmp_is_prime_ulong_ctx_((kk << n) + 1, ctx);
+        return ok ? LMMP_PRIME_PROVEN : LMMP_PRIME_COMPOSITE;
+    }
+    int r = (n <= 128 - bk) ? ip2_proth_i_(kk, n) : ipn_proth_i(kk, n);
+    if (r == 1) prime_ctx_record_proven_(ctx, false);
+    else if (r == 0) prime_ctx_record_composite_(ctx);
+    return r;
 }
 
-int lmmp_is_riesel_prime_(mp_hlimb_t k, mp_bitcnt_t n) {
-    lmmp_param_assert(k > 0 && n > 0);
+int lmmp_is_riesel_prime_(mp_hlimb_t k, mp_bitcnt_t n, lmmp_prime_ctx_t* ctx) {
+    lmmp_param_assert(k > 0);
+    lmmp_param_assert(n > 0);
     lmmp_param_assert((k & 1) == 1);
     mp_limb_t kk = k;
-    if (kk == 1 && (n == 64 || n == 128))
-        return 0;
     mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
 
-    if (n <= 64 - bk)
-        return lmmp_is_prime_ulong_((kk << n) - 1) ? 1 : 0;
-    if (n <= 128 - bk)
-        return ip2_riesel_i_(kk, n);
-    return ipn_riesel_i(kk, n);
+    if (ctx != NULL) {
+        if (ctx->np != NULL) {
+#if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
+            lmmp_param_assert(k2n_matches_ctx_(ctx->np, ctx->nn, kk, n, -1));
+#endif
+        } else {
+            lmmp_prime_ctx_reset_(ctx);
+            ctx->current.n_gt_u64 = (n > 64 - bk) && !(kk == 1 && n == 64);
+            ctx->current.n_lo = (n <= 64 - bk) ? ((kk << n) - 1) : LIMB_MAX;
+        }
+        if (ctx->current.result == LMMP_PRIME_COMPOSITE) return LMMP_PRIME_COMPOSITE;
+        if (ctx->current.result == LMMP_PRIME_PROVEN) return LMMP_PRIME_PROVEN;
+    }
+
+    if (kk == 1 && (n == 64 || n == 128)) {
+        prime_ctx_record_composite_(ctx);
+        return LMMP_PRIME_COMPOSITE;
+    }
+
+    if (n <= 64 - bk) {
+        bool ok = lmmp_is_prime_ulong_ctx_((kk << n) - 1, ctx);
+        return ok ? LMMP_PRIME_PROVEN : LMMP_PRIME_COMPOSITE;
+    }
+    int r = (n <= 128 - bk) ? ip2_riesel_i_(kk, n) : ipn_riesel_i(kk, n);
+    if (r == 1) prime_ctx_record_proven_(ctx, false);
+    else if (r == 0) prime_ctx_record_composite_(ctx);
+    return r;
 }

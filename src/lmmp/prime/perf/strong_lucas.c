@@ -27,7 +27,7 @@ static double bench_strong_lucas_test(mp_size_t n, PrimePool kind, const bench_o
     mp_ptr a = pool_n(n, cnt, 0x51ce77ac02ull + n, kind);
     size_t idx = 0;
     double us;
-    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_strong_lucas_test_(a + n * (idx++ % cnt), n););
+    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_strong_lucas_test_n_(a + n * (idx++ % cnt), n, NULL););
     lmmp_free(a);
     return us;
 }
