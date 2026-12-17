@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_not_
 // ======================================
-.globl ASM_GSYM(lmmp_not_)
+ASM_FUNC(lmmp_not_)
 .p2align 2
 ASM_GSYM(lmmp_not_):
     lsr     x17, x2, #3             // 8-limbs size

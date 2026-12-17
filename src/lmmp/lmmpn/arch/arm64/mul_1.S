@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_mul_1_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_1_)
+ASM_FUNC(lmmp_mul_1_)
 .p2align 2
 ASM_GSYM(lmmp_mul_1_):
     adds    x4, xzr, xzr                // carry = 0, C = 0

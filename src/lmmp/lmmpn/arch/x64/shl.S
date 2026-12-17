@@ -33,7 +33,7 @@
 // ======================================
 // lmmp_shl_c_
 // ======================================
-.globl ASM_GSYM(lmmp_shl_c_)
+ASM_FUNC(lmmp_shl_c_)
 .p2align 4
 ASM_GSYM(lmmp_shl_c_):
 #ifdef LMMP_WINDOWS
@@ -50,7 +50,7 @@ ASM_GSYM(lmmp_shl_c_):
 // ======================================
 // lmmp_shl_
 // ======================================
-.globl ASM_GSYM(lmmp_shl_)
+ASM_FUNC(lmmp_shl_)
 .p2align 4
 ASM_GSYM(lmmp_shl_):
     xor     rax, rax                // c = 0

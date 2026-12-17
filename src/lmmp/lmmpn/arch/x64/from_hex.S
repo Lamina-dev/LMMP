@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_from_hex_
 // ======================================
-.globl ASM_GSYM(lmmp_from_hex_)
+ASM_FUNC(lmmp_from_hex_)
 .p2align 4
 ASM_GSYM(lmmp_from_hex_):
     // strip leading zeros: rax = len-1
@@ -108,7 +108,11 @@ ASM_GSYM(lmmp_from_hex_):
     xor          eax, eax
     ret
 
+#ifdef LMMP_MACOS
+.const
+#else
 .section .rodata
+#endif
 .p2align 4
 .Lc48:  .byte 48,48,48,48,48,48,48,48,48,48,48,48,48,48,48,48
 .Lc9:   .byte 9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9

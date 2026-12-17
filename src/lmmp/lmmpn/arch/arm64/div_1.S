@@ -32,7 +32,7 @@
 // ======================================
 // lmmp_div_1_
 // ======================================
-.globl ASM_GSYM(lmmp_div_1_)
+ASM_FUNC(lmmp_div_1_)
 .p2align 2
 ASM_GSYM(lmmp_div_1_):
 // x1=extra(0), x2=numa, x3=na, x4=x
@@ -215,7 +215,7 @@ Ldiv1_to_mod:                       // remap: mod_1_(numa, na, x)
 // ======================================
 // lmmp_div_1_s_
 // ======================================
-.globl ASM_GSYM(lmmp_div_1_s_)
+ASM_FUNC(lmmp_div_1_s_)
 .p2align 2
 ASM_GSYM(lmmp_div_1_s_):
     stp     x29, x30, [sp, #-80]!

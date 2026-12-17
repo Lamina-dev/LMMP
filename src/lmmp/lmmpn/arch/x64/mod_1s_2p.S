@@ -52,7 +52,7 @@
 // ======================================
 // lmmp_mod_1s_2p_
 // ======================================
-.globl ASM_GSYM(lmmp_mod_1s_2p_)
+ASM_FUNC(lmmp_mod_1s_2p_)
 .p2align 4
 ASM_GSYM(lmmp_mod_1s_2p_):
     push    rbp

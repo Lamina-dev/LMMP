@@ -41,7 +41,7 @@
 // ======================================
 // rdi=numc, rsi=numa, rbx=numb, rcx=groups, r8=shr, r9=64-shr,
 // r10/r11=CUR/NEXT, rbp=T1/~t, r12=T2, r13=t, r14=sum(adcx), r15=diff(adox)
-.globl ASM_GSYM(lmmp_ifft_bfy_fused_)
+ASM_FUNC(lmmp_ifft_bfy_fused_)
 .p2align 4
 ASM_GSYM(lmmp_ifft_bfy_fused_):
 #ifdef LMMP_WINDOWS
@@ -490,7 +490,7 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
 // ======================================
 // rdi=numc, rsi=numa, rbx=numb, rbp=out, rcx=groups, r8=shl, r9=64-shl,
 // r10=X/D, r11=XS/sum, r12=Y/T1, r13=~Y, r14=OUT, r15=PD
-.globl ASM_GSYM(lmmp_fft_bfy_fused_)
+ASM_FUNC(lmmp_fft_bfy_fused_)
 .p2align 4
 ASM_GSYM(lmmp_fft_bfy_fused_):
 #ifdef LMMP_WINDOWS

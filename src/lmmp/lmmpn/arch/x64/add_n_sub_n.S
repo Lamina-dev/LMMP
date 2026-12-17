@@ -32,7 +32,7 @@
 // ======================================
 // lmmp_add_n_sub_n_
 // ======================================
-.globl ASM_GSYM(lmmp_add_n_sub_n_)
+ASM_FUNC(lmmp_add_n_sub_n_)
 .p2align 4
 ASM_GSYM(lmmp_add_n_sub_n_):
 #ifdef LMMP_WINDOWS

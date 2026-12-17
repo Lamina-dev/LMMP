@@ -32,7 +32,7 @@
 // ======================================
 // x19=numb, x20=&numa[i], x21=cnt, x22=bl, x23=bh
 // x24=m, x25=r_hi, x26=r_lo, x27=k, x28=64-k, x8=lo<<k
-.globl ASM_GSYM(lmmp_mod_2_)
+ASM_FUNC(lmmp_mod_2_)
 .p2align 2
 ASM_GSYM(lmmp_mod_2_):
     stp     x29, x30, [sp, #-96]!

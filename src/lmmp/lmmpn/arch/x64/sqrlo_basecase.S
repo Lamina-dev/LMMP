@@ -74,7 +74,7 @@
 // ======================================
 // lmmp_sqrlo_basecase_
 // ======================================
-.globl ASM_GSYM(lmmp_sqrlo_basecase_)
+ASM_FUNC(lmmp_sqrlo_basecase_)
 .p2align 4
 ASM_GSYM(lmmp_sqrlo_basecase_):
     test    P_N, P_N

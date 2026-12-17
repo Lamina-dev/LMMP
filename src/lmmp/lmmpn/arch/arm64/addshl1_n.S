@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_addshl1_n_
 // ======================================
-.globl ASM_GSYM(lmmp_addshl1_n_)
+ASM_FUNC(lmmp_addshl1_n_)
 .p2align 2
 ASM_GSYM(lmmp_addshl1_n_):
     lsr     x6, x3, #2              // 4-limbs size

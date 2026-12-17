@@ -34,7 +34,7 @@
 // x25=numb walker (pairs), x26=dst walker (pairs)
 // kernel temps: x4=v0, x5=v1, x12=cy0, x13=cy1, x6/x7/x16/x17=u,
 // x8/x9/x10/x11/x14=prod+sums, x0/x1/x2=rp/up/n walkers
-.globl ASM_GSYM(lmmp_mul_basecase_)
+ASM_FUNC(lmmp_mul_basecase_)
 .p2align 2
 ASM_GSYM(lmmp_mul_basecase_):
     stp     x29, x30, [sp, #-96]!       // save regs

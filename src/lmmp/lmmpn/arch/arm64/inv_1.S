@@ -32,7 +32,7 @@
 // ======================================
 // lmmp_inv_1_
 // ======================================
-.globl ASM_GSYM(lmmp_inv_1_)
+ASM_FUNC(lmmp_inv_1_)
 .p2align 2
 ASM_GSYM(lmmp_inv_1_):
     lsr     x2, x0, #54             // bits 55..62 of x
@@ -111,7 +111,7 @@ Linv1_table:
 // ======================================
 // lmmp_inv_2_1_
 // ======================================
-.globl ASM_GSYM(lmmp_inv_2_1_)
+ASM_FUNC(lmmp_inv_2_1_)
 .p2align 2
 ASM_GSYM(lmmp_inv_2_1_):
     stp     x29, x30, [sp, #-32]!
@@ -161,7 +161,7 @@ Lv21_done:
 // ======================================
 // lmmp_inv_1_x8_
 // ======================================
-.globl ASM_GSYM(lmmp_inv_1_x8_)
+ASM_FUNC(lmmp_inv_1_x8_)
 .p2align 2
 ASM_GSYM(lmmp_inv_1_x8_):
     stp     x19, x20, [sp, #-32]!

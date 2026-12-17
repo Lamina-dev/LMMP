@@ -76,7 +76,7 @@
 // ======================================
 // lmmp_mullo_basecase_
 // ======================================
-.globl ASM_GSYM(lmmp_mullo_basecase_)
+ASM_FUNC(lmmp_mullo_basecase_)
 .p2align 4
 ASM_GSYM(lmmp_mullo_basecase_):
     PUSH_ALL

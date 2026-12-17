@@ -46,7 +46,7 @@
 // ======================================
 // lmmp_sqr_hard_1_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_1_)
+ASM_FUNC(lmmp_sqr_hard_1_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_1_):
     mov     rax, [rx1]
@@ -58,7 +58,7 @@ ASM_GSYM(lmmp_sqr_hard_1_):
 // ======================================
 // lmmp_sqr_hard_2_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_2_)
+ASM_FUNC(lmmp_sqr_hard_2_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_2_):
     mov     rax, [rx1]
@@ -88,7 +88,7 @@ ASM_GSYM(lmmp_sqr_hard_2_):
 // ======================================
 // lmmp_sqr_hard_3_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_3_)
+ASM_FUNC(lmmp_sqr_hard_3_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_3_):
     PUSH_RSI
@@ -141,7 +141,7 @@ ASM_GSYM(lmmp_sqr_hard_3_):
 // ======================================
 // lmmp_sqr_hard_4_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_4_)
+ASM_FUNC(lmmp_sqr_hard_4_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_4_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -242,7 +242,7 @@ ASM_GSYM(lmmp_sqr_hard_4_):
 // ======================================
 // lmmp_sqr_hard_5_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_5_)
+ASM_FUNC(lmmp_sqr_hard_5_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_5_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -375,7 +375,7 @@ ASM_GSYM(lmmp_sqr_hard_5_):
 // ======================================
 // lmmp_sqr_hard_6_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_6_)
+ASM_FUNC(lmmp_sqr_hard_6_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_6_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -571,7 +571,7 @@ ASM_GSYM(lmmp_sqr_hard_6_):
 // ======================================
 // lmmp_sqr_hard_7_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_7_)
+ASM_FUNC(lmmp_sqr_hard_7_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_7_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -807,7 +807,7 @@ ASM_GSYM(lmmp_sqr_hard_7_):
 // ======================================
 // lmmp_sqr_hard_8_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_8_)
+ASM_FUNC(lmmp_sqr_hard_8_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_8_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -1089,7 +1089,7 @@ ASM_GSYM(lmmp_sqr_hard_8_):
 // ======================================
 // lmmp_sqr_hard_9_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_9_)
+ASM_FUNC(lmmp_sqr_hard_9_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_9_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -1423,7 +1423,7 @@ ASM_GSYM(lmmp_sqr_hard_9_):
 // ======================================
 // lmmp_sqr_hard_10_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_10_)
+ASM_FUNC(lmmp_sqr_hard_10_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_10_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -1815,7 +1815,7 @@ ASM_GSYM(lmmp_sqr_hard_10_):
 // ======================================
 // lmmp_sqr_hard_11_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_11_)
+ASM_FUNC(lmmp_sqr_hard_11_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_11_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -2270,7 +2270,7 @@ ASM_GSYM(lmmp_sqr_hard_11_):
 // ======================================
 // lmmp_sqr_hard_12_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_12_)
+ASM_FUNC(lmmp_sqr_hard_12_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_12_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -2764,7 +2764,7 @@ ASM_GSYM(lmmp_sqr_hard_12_):
 // ======================================
 // lmmp_sqr_hard_13_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_13_)
+ASM_FUNC(lmmp_sqr_hard_13_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_13_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -3326,7 +3326,7 @@ ASM_GSYM(lmmp_sqr_hard_13_):
 // ======================================
 // lmmp_sqr_hard_14_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_14_)
+ASM_FUNC(lmmp_sqr_hard_14_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_14_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -3965,7 +3965,7 @@ ASM_GSYM(lmmp_sqr_hard_14_):
 // ======================================
 // lmmp_sqr_hard_15_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_15_)
+ASM_FUNC(lmmp_sqr_hard_15_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_15_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -4682,7 +4682,7 @@ ASM_GSYM(lmmp_sqr_hard_15_):
 // ======================================
 // lmmp_sqr_hard_16_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_16_)
+ASM_FUNC(lmmp_sqr_hard_16_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_16_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -5486,7 +5486,7 @@ ASM_GSYM(lmmp_sqr_hard_16_):
 // ======================================
 // lmmp_sqr_hard_17_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_17_)
+ASM_FUNC(lmmp_sqr_hard_17_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_17_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -6378,7 +6378,7 @@ ASM_GSYM(lmmp_sqr_hard_17_):
 // ======================================
 // lmmp_sqr_hard_18_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_18_)
+ASM_FUNC(lmmp_sqr_hard_18_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_18_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0
@@ -7367,7 +7367,7 @@ ASM_GSYM(lmmp_sqr_hard_18_):
 // ======================================
 // lmmp_sqr_hard_19_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_hard_19_)
+ASM_FUNC(lmmp_sqr_hard_19_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_hard_19_):
     // win[c%8]=[rbx,rbp,r8,r9,r10,r12,r13,r14] rdx=v rax/rcx=t r11=0

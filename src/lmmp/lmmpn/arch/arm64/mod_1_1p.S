@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_mod_1_1p_
 // ======================================
-.globl ASM_GSYM(lmmp_mod_1_1p_)
+ASM_FUNC(lmmp_mod_1_1p_)
 .p2align 2
 ASM_GSYM(lmmp_mod_1_1p_):
     add     x4, x0, x1, lsl #3      // &numa[na]

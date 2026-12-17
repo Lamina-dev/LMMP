@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_not_
 // ======================================
-.globl ASM_GSYM(lmmp_not_)
+ASM_FUNC(lmmp_not_)
 .p2align 4
 ASM_GSYM(lmmp_not_):
     vpcmpeqd ymm0, ymm0, ymm0       // ymm0 = ~0

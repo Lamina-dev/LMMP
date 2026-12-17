@@ -33,7 +33,7 @@
 // ======================================
 // lmmp_shr1add_nc_
 // ======================================
-.globl ASM_GSYM(lmmp_shr1add_nc_)
+ASM_FUNC(lmmp_shr1add_nc_)
 .p2align 4
 ASM_GSYM(lmmp_shr1add_nc_):
 #ifdef LMMP_WINDOWS
@@ -61,7 +61,7 @@ ASM_GSYM(lmmp_shr1add_nc_):
 // ======================================
 // lmmp_shr1add_n_
 // ======================================
-.globl ASM_GSYM(lmmp_shr1add_n_)
+ASM_FUNC(lmmp_shr1add_n_)
 .p2align 4
 ASM_GSYM(lmmp_shr1add_n_):
 #ifdef LMMP_WINDOWS

@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_mod_preinv_1_
 // ======================================
-.globl ASM_GSYM(lmmp_mod_preinv_1_)
+ASM_FUNC(lmmp_mod_preinv_1_)
 .p2align 2
 ASM_GSYM(lmmp_mod_preinv_1_):
 // x20=&numa[na-1], x21=na-1, x22=d, x23=k, x0=m

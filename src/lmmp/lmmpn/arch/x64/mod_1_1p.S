@@ -52,7 +52,7 @@
 // ======================================
 // lmmp_mod_1_1p_ (na >= 2)
 // ======================================
-.globl ASM_GSYM(lmmp_mod_1_1p_)
+ASM_FUNC(lmmp_mod_1_1p_)
 .p2align 4
 ASM_GSYM(lmmp_mod_1_1p_):
     push    rbx

@@ -32,7 +32,7 @@
 // ======================================
 // x19=&dstq[i], x20=&numa[i], x21=cnt, x22=bl, x23=bh
 // x24=m, x25=r_hi, x26=r_lo, x27=k, x28=64-k, x8=lo<<k
-.globl ASM_GSYM(lmmp_div_2_)
+ASM_FUNC(lmmp_div_2_)
 .p2align 2
 ASM_GSYM(lmmp_div_2_):
     cbz     x0, Ldiv2_to_mod        // dstq==NULL -> mod_2_
@@ -208,7 +208,7 @@ Ldiv2_to_mod:                       // remap: mod_2_(numa, na, numb)
 // ======================================
 // x19=&dstq[i], x20=&numa[i], x21=cnt, x22=bl, x23=bh
 // x24=m, x25=r_hi, x26=r_lo, x27=qh
-.globl ASM_GSYM(lmmp_div_2_s_)
+ASM_FUNC(lmmp_div_2_s_)
 .p2align 2
 ASM_GSYM(lmmp_div_2_s_):
     stp     x29, x30, [sp, #-96]!

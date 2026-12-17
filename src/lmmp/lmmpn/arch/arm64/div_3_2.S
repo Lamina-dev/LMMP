@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_div_3_2_
 // ======================================
-.globl ASM_GSYM(lmmp_div_3_2_)
+ASM_FUNC(lmmp_div_3_2_)
 .p2align 2
 ASM_GSYM(lmmp_div_3_2_):
     ldp     x8, x9, [x0]           // x8 = a0, x9 = a1

@@ -32,7 +32,7 @@
 // ======================================
 // x4=v0, x5=v1, x12=cy0, x13=cy1, x6/x7/x16/x17=u window,
 // x8/x9/x10/x11=lo0/hi0/lo1/hi1 (+ x14 second-pair hi1), x14/x15=rp
-.globl ASM_GSYM(lmmp_addmul_2_)
+ASM_FUNC(lmmp_addmul_2_)
 .p2align 2
 ASM_GSYM(lmmp_addmul_2_):
     ldp     x4, x5, [x3]                // v0, v1

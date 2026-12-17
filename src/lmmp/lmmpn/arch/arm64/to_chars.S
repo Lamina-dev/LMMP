@@ -34,7 +34,7 @@
 // ======================================
 // lmmp_dec_to_chars_
 // ======================================
-.globl ASM_GSYM(lmmp_dec_to_chars_)
+ASM_FUNC(lmmp_dec_to_chars_)
 .p2align 2
 ASM_GSYM(lmmp_dec_to_chars_):
     movi    v0.16b, #48               // v0 = '0'
@@ -70,7 +70,7 @@ Ldec_done:
 // ======================================
 // lmmp_b36_to_chars_
 // ======================================
-.globl ASM_GSYM(lmmp_b36_to_chars_)
+ASM_FUNC(lmmp_b36_to_chars_)
 .p2align 2
 ASM_GSYM(lmmp_b36_to_chars_):
     mov     w3, #39                   // adj: lower 39

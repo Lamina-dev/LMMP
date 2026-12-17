@@ -58,7 +58,7 @@
 // ======================================
 // lmmp_shlnot_
 // ======================================
-.globl ASM_GSYM(lmmp_shlnot_)
+ASM_FUNC(lmmp_shlnot_)
 .p2align 4
 ASM_GSYM(lmmp_shlnot_):
     xor     rax, rax

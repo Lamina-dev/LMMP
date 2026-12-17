@@ -45,7 +45,7 @@
 // ======================================
 // lmmp_sqr_basecase_
 // ======================================
-.globl ASM_GSYM(lmmp_sqr_basecase_)
+ASM_FUNC(lmmp_sqr_basecase_)
 .p2align 4
 ASM_GSYM(lmmp_sqr_basecase_):
     cmp     rx2, 2

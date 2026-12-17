@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_shlnot_
 // ======================================
-.globl ASM_GSYM(lmmp_shlnot_)
+ASM_FUNC(lmmp_shlnot_)
 .p2align 2
 ASM_GSYM(lmmp_shlnot_):
     cbz     x3, Lsln_copy0          // shl == 0, not copy

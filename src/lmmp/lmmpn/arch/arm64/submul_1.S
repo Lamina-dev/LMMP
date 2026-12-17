@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_submul_1_
 // ======================================
-.globl ASM_GSYM(lmmp_submul_1_)
+ASM_FUNC(lmmp_submul_1_)
 .p2align 2
 ASM_GSYM(lmmp_submul_1_):
     cmp     x2, #28

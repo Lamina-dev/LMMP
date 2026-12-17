@@ -35,7 +35,7 @@
 // ======================================
 // lmmp_sub_nc_
 // ======================================
-.globl ASM_GSYM(lmmp_sub_nc_)
+ASM_FUNC(lmmp_sub_nc_)
 .p2align 4
 ASM_GSYM(lmmp_sub_nc_):
 #ifdef LMMP_WINDOWS
@@ -48,7 +48,7 @@ ASM_GSYM(lmmp_sub_nc_):
 // ======================================
 // lmmp_sub_n_
 // ======================================
-.globl ASM_GSYM(lmmp_sub_n_)
+ASM_FUNC(lmmp_sub_n_)
 .p2align 4
 ASM_GSYM(lmmp_sub_n_):
     xor     r10, r10               // borrow = 0

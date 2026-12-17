@@ -36,7 +36,7 @@
 // ======================================
 // lmmp_limb_bits_
 // ======================================
-.globl ASM_GSYM(lmmp_limb_bits_)
+ASM_FUNC(lmmp_limb_bits_)
 .p2align 2
 ASM_GSYM(lmmp_limb_bits_):
     clz     x8, x0                  // clz(x), 64 if 0
@@ -49,7 +49,7 @@ ASM_GSYM(lmmp_limb_bits_):
 // ======================================
 // lmmp_limb_popcnt_
 // ======================================
-.globl ASM_GSYM(lmmp_limb_popcnt_)
+ASM_FUNC(lmmp_limb_popcnt_)
 .p2align 2
 ASM_GSYM(lmmp_limb_popcnt_):
     fmov    d0, x0                  // x to vector
@@ -61,7 +61,7 @@ ASM_GSYM(lmmp_limb_popcnt_):
 // ======================================
 // lmmp_leading_zeros_
 // ======================================
-.globl ASM_GSYM(lmmp_leading_zeros_)
+ASM_FUNC(lmmp_leading_zeros_)
 .p2align 2
 ASM_GSYM(lmmp_leading_zeros_):
     clz     x0, x0
@@ -70,7 +70,7 @@ ASM_GSYM(lmmp_leading_zeros_):
 // ======================================
 // lmmp_tailing_zeros_
 // ======================================
-.globl ASM_GSYM(lmmp_tailing_zeros_)
+ASM_FUNC(lmmp_tailing_zeros_)
 .p2align 2
 ASM_GSYM(lmmp_tailing_zeros_):
     rbit    x8, x0                  // clz of reversed = ctz
@@ -80,7 +80,7 @@ ASM_GSYM(lmmp_tailing_zeros_):
 // ======================================
 // lmmp_mulh_
 // ======================================
-.globl ASM_GSYM(lmmp_mulh_)
+ASM_FUNC(lmmp_mulh_)
 .p2align 2
 ASM_GSYM(lmmp_mulh_):
     umulh   x0, x1, x0
@@ -90,7 +90,7 @@ ASM_GSYM(lmmp_mulh_):
 // lmmp_mullh_
 // ======================================
 // dst[0] = lo(a*b), dst[1] = hi(a*b)
-.globl ASM_GSYM(lmmp_mullh_)
+ASM_FUNC(lmmp_mullh_)
 .p2align 2
 ASM_GSYM(lmmp_mullh_):
     mul     x8, x1, x0              // lo 64
@@ -101,7 +101,7 @@ ASM_GSYM(lmmp_mullh_):
 // ======================================
 // lmmp_mulmod_ulong_
 // ======================================
-.globl ASM_GSYM(lmmp_mulmod_ulong_)
+ASM_FUNC(lmmp_mulmod_ulong_)
 .p2align 2
 ASM_GSYM(lmmp_mulmod_ulong_):
     stp     x24, x23, [sp, #-64]!   // save regs

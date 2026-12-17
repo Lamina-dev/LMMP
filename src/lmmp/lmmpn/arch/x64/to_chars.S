@@ -39,7 +39,7 @@
 // ======================================
 // lmmp_dec_to_chars_
 // ======================================
-.globl ASM_GSYM(lmmp_dec_to_chars_)
+ASM_FUNC(lmmp_dec_to_chars_)
 .p2align 4
 ASM_GSYM(lmmp_dec_to_chars_):
     mov          eax, 48
@@ -78,7 +78,7 @@ ASM_GSYM(lmmp_dec_to_chars_):
 // ======================================
 // lmmp_b36_to_chars_
 // ======================================
-.globl ASM_GSYM(lmmp_b36_to_chars_)
+ASM_FUNC(lmmp_b36_to_chars_)
 .p2align 4
 ASM_GSYM(lmmp_b36_to_chars_):
     xor          eax, eax

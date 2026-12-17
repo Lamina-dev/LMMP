@@ -47,7 +47,7 @@
 // ======================================
 // lmmp_divexact_residue_odd_1_
 // ======================================
-.globl ASM_GSYM(lmmp_divexact_residue_odd_1_)
+ASM_FUNC(lmmp_divexact_residue_odd_1_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_residue_odd_1_):
     mov     x7, xzr
@@ -96,7 +96,7 @@ Lodd_done:
 // ======================================
 // lmmp_divexact_residue_1_
 // ======================================
-.globl ASM_GSYM(lmmp_divexact_residue_1_)
+ASM_FUNC(lmmp_divexact_residue_1_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_residue_1_):
     neg     w14, w6

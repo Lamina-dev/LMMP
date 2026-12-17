@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_to_hex_
 // ======================================
-.globl ASM_GSYM(lmmp_to_hex_)
+ASM_FUNC(lmmp_to_hex_)
 .p2align 4
 ASM_GSYM(lmmp_to_hex_):
     // strip leading zeros: x9 = na-1

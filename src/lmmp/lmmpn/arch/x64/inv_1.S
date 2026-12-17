@@ -56,7 +56,7 @@ ASM_GSYM(lmmp_inv_1_table_):
 // ======================================
 // lmmp_inv_1_
 // ======================================
-.globl ASM_GSYM(lmmp_inv_1_)
+ASM_FUNC(lmmp_inv_1_)
 .p2align 4
 ASM_GSYM(lmmp_inv_1_):
 #ifdef LMMP_WINDOWS
@@ -113,7 +113,7 @@ ASM_GSYM(lmmp_inv_1_):
 // ======================================
 // lmmp_inv_2_1_
 // ======================================
-.globl ASM_GSYM(lmmp_inv_2_1_)
+ASM_FUNC(lmmp_inv_2_1_)
 .p2align 4
 ASM_GSYM(lmmp_inv_2_1_):
 #ifdef LMMP_WINDOWS
@@ -169,7 +169,7 @@ ASM_GSYM(lmmp_inv_2_1_):
 // ======================================
 // lmmp_inv_1_x8_
 // ======================================
-.globl ASM_GSYM(lmmp_inv_1_x8_)
+ASM_FUNC(lmmp_inv_1_x8_)
 .p2align 4
 ASM_GSYM(lmmp_inv_1_x8_):
     push    rbx
