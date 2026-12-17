@@ -20,10 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/longlong.h"
 #include "impl/mod_1.h"
+#include "impl/longlong.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
+
 
 static inline void mod_1_cps_fill(mp_ptr cps, mp_limb_t x, int n_pows) {
     lmmp_param_assert(x > 0);
@@ -33,7 +34,7 @@ static inline void mod_1_cps_fill(mp_ptr cps, mp_limb_t x, int n_pows) {
     mp_limb_t bi = lmmp_inv_1_(d);
     cps[0] = bi;
     cps[1] = (mp_limb_t)k;
-    mp_limb_t cur = _bpow_step_((mp_limb_t)1 << k, d, bi);
+    mp_limb_t cur = x == 1 ? 0 : _bpow_step_((mp_limb_t)1 << k, d, bi);
     cps[2] = cur >> k;
     for (int i = 1; i < n_pows; ++i) {
         cur = _bpow_step_(cur, d, bi);
@@ -46,12 +47,12 @@ void lmmp_mod_1_1p_cps_(mp_ptr cps, mp_limb_t x) {
 }
 
 void lmmp_mod_1s_2p_cps_(mp_ptr cps, mp_limb_t x) {
-    lmmp_param_assert(x <= LIMB_MAX / 2);
+    lmmp_param_assert(x < LIMB_B_2);
     mod_1_cps_fill(cps, x, 3);
 }
 
 void lmmp_mod_1s_4p_cps_(mp_ptr cps, mp_limb_t x) {
-    lmmp_param_assert(x <= LIMB_MAX / 4);
+    lmmp_param_assert(x < LIMB_B_4);
     mod_1_cps_fill(cps, x, 5);
 }
 
@@ -60,14 +61,14 @@ void lmmp_mod_1_4p_cps_(mp_ptr cps, mp_limb_t x) {
 }
 
 void lmmp_mod_1s_8p_cps_(mp_ptr cps, mp_limb_t x) {
-    lmmp_param_assert(x <= LIMB_MAX / 8);
+    lmmp_param_assert(x < LIMB_B_8);
     mod_1_cps_fill(cps, x, 9);
 }
 
 mp_limb_t lmmp_mod_1s_8p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps) {
     lmmp_param_assert(na >= 1);
     lmmp_param_assert(numa != NULL);
-    lmmp_param_assert(x > 0 && x <= LIMB_MAX / 8);
+    lmmp_param_assert(x > 0 && x < LIMB_B_8);
     lmmp_param_assert(cps != NULL);
 
     const int k = (int)cps[1];
@@ -147,70 +148,57 @@ mp_limb_t lmmp_mod_1s_8p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr c
     return rem >> k;
 }
 
-#if 0
-// 占位：x64/arm64 内核齐备后再接入，届时退役 arch/*/mod_1.S 和 generic/div.c 里的 lmmp_mod_1_
-mp_limb_t lmmp_mod_1_pre_4p_blk_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps) {
-    lmmp_param_assert(na > 0);
-    lmmp_param_assert(numa != NULL);
-    lmmp_param_assert(x > 0);
-    lmmp_param_assert(cps != NULL);
+mp_limb_t lmmp_mod_1_pre_4p_blk_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps, mp_limb_t dinv) {
+    lmmp_param_assert(na > 0 && numa != NULL && cps != NULL);
+    lmmp_param_assert(x * dinv == 1);
 
-    if (na == 1) return numa[0] % x;
-    if (na < MOD_1_PRE_4P_THRESHOLD) return lmmp_mod_preinv_1_(numa, na, x, cps[0], cps[1]);
-    if (na >= MOD_1_PRE_CHUNK_THRESHOLD) {
-        return lmmp_mod_8chunk_1_(numa, na, x, cps[7], cps[3], cps[2]);
+    if (na == 1 || na < MOD_1_PRE_4P_THRESHOLD)
+        return lmmp_mod_preinv_1_(numa, na, x, cps[0], cps[1]);
+    if (x < LIMB_B_4) {
+        if (na < MOD_1_PRE_SMALL_CHUNK_THRESHOLD) return lmmp_mod_1s_4p_(numa, na, x, cps);
+    } else if (x < LIMB_B_2) {
+        if (na < MOD_1_PRE_MID_CHUNK_THRESHOLD) return lmmp_mod_1s_2p_(numa, na, x, cps);
+    } else if (na < MOD_1_PRE_CHUNK_THRESHOLD) {
+        return lmmp_mod_1_1p_(numa, na, x, cps);
     }
-    if (x <= LIMB_MAX / 4) return lmmp_mod_1s_4p_(numa, na, x, cps);
-    if (x <= LIMB_MAX / 2) return lmmp_mod_1s_2p_(numa, na, x, cps);
-    return lmmp_mod_1_1p_(numa, na, x, cps);
+    return lmmp_mod_8chunk_1_(numa, na, x, dinv, cps[3], cps[2]);
+}
+
+static inline mp_limb_t mod_1_short(mp_srcptr numa, mp_size_t na, mp_limb_t x) {
+    int k;
+    mp_limb_t d;
+    clz_shl_u64(d, x, k);
+    return lmmp_mod_preinv_1_(numa, na, x, lmmp_inv_1_(d), (mp_limb_t)k);
 }
 
 mp_limb_t lmmp_mod_1_(mp_srcptr numa, mp_size_t na, mp_limb_t x) {
-    lmmp_param_assert(na > 0);
-    lmmp_param_assert(numa != NULL);
-    lmmp_param_assert(x > 0);
+    lmmp_param_assert(na > 0 && numa != NULL && x > 0);
 
     if (na == 1) return numa[0] % x;
     if ((x & (x - 1)) == 0) return numa[0] & (x - 1);
 
-    if (x <= LIMB_MAX / 4) {
-        if (na < MOD_1S_4P_THRESHOLD) {
-            int k = 0;
-            mp_limb_t d;
-            clz_shl_u64(d, x, k);
-            return lmmp_mod_preinv_1_(numa, na, x, lmmp_inv_1_(d), (mp_limb_t)k);
-        }
+    mp_limb_t cps[LMMP_MOD_1_4P_CPS_SIZE];
+    if (x < LIMB_B_4) {
+        if (na < MOD_1S_4P_THRESHOLD) return mod_1_short(numa, na, x);
         if (na >= MOD_1_SMALL_CHUNK_THRESHOLD) return lmmp_mod_1_chunk_(numa, na, x);
-        mp_limb_t cps[LMMP_MOD_1S_4P_CPS_SIZE];
         lmmp_mod_1s_4p_cps_(cps, x);
         return lmmp_mod_1s_4p_(numa, na, x, cps);
     }
-
-    if (na >= MOD_1_CHUNK_THRESHOLD) return lmmp_mod_1_chunk_(numa, na, x);
-
-    if (x <= LIMB_MAX / 2) {
-        if (na < MOD_1S_2P_THRESHOLD) {
-            int k = 0;
-            mp_limb_t d;
-            clz_shl_u64(d, x, k);
-            return lmmp_mod_preinv_1_(numa, na, x, lmmp_inv_1_(d), (mp_limb_t)k);
+    if (x < LIMB_B_2) {
+        if (na < MOD_1S_2P_THRESHOLD) return mod_1_short(numa, na, x);
+        if (na >= MOD_1_MID_CHUNK_THRESHOLD) return lmmp_mod_1_chunk_(numa, na, x);
+        if (na < MOD_1_MID_4P_THRESHOLD) {
+            lmmp_mod_1s_2p_cps_(cps, x);
+            return lmmp_mod_1s_2p_(numa, na, x, cps);
         }
-        mp_limb_t cps[LMMP_MOD_1S_2P_CPS_SIZE];
-        lmmp_mod_1s_2p_cps_(cps, x);
-        return lmmp_mod_1s_2p_(numa, na, x, cps);
+    } else {
+        if (na < MOD_1_1P_THRESHOLD) return lmmp_mod_preinv_1_(numa, na, x, lmmp_inv_1_(x), 0);
+        if (na >= MOD_1_CHUNK_THRESHOLD) return lmmp_mod_1_chunk_(numa, na, x);
+        if (na < MOD_1_4P_THRESHOLD) {
+            lmmp_mod_1_1p_cps_(cps, x);
+            return lmmp_mod_1_1p_(numa, na, x, cps);
+        }
     }
-
-    // x >= B / 2 (MSB == 1, k == 0)
-    if (na >= MOD_1_4P_THRESHOLD) {
-        mp_limb_t cps[LMMP_MOD_1_4P_CPS_SIZE];
-        lmmp_mod_1_4p_cps_(cps, x);
-        return lmmp_mod_1_4p_(numa, na, x, cps);
-    }
-    if (na >= MOD_1_1P_THRESHOLD) {
-        mp_limb_t cps[LMMP_MOD_1_1P_CPS_SIZE];
-        lmmp_mod_1_1p_cps_(cps, x);
-        return lmmp_mod_1_1p_(numa, na, x, cps);
-    }
-    return lmmp_mod_preinv_1_(numa, na, x, lmmp_inv_1_(x), 0);
+    lmmp_mod_1_4p_cps_(cps, x);
+    return lmmp_mod_1_4p_(numa, na, x, cps);
 }
-#endif

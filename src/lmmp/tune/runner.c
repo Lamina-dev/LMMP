@@ -25,13 +25,9 @@
 #include <stdlib.h>
 
 static void print_info_param_(const lmmp_tune_param_value* param) {
-    const char* role = param->fixed ? " role=fixed" : "";
-    if (param->is_double)
-        printf("parameter=%s default=%.10g current=%.10g%s\n", param->name, param->default_value, param->current_value,
-               role);
-    else
-        printf("parameter=%s default=%.0f current=%.0f%s\n", param->name, param->default_value, param->current_value,
-               role);
+    printf("parameter=%s", param->name);
+    lmmp_tune_print_param_values(stdout, param);
+    puts(param->fixed ? " role=fixed" : "");
 }
 
 static void print_info_(const lmmp_tune_run_spec* spec, const lmmp_tune_app* app) {
@@ -55,11 +51,9 @@ static void print_current_(const lmmp_tune_run_spec* spec) {
     for (unsigned i = 0; i < spec->param_count; ++i) {
         const lmmp_tune_param_value* param = &spec->params[i];
         if (param->fixed) continue;
-        if (param->is_double)
-            lmmp_tune_print_current_double(param->name, param->default_value, param->current_value);
-        else
-            lmmp_tune_print_current(param->name, (unsigned long long)param->default_value,
-                                    (unsigned long long)param->current_value);
+        fputs(param->name, stdout);
+        lmmp_tune_print_param_values(stdout, param);
+        putchar('\n');
     }
 }
 

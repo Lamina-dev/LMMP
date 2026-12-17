@@ -120,34 +120,20 @@ const trialdiv_gm64* lmmp_trialdiv_gm64_get_(mp_qlimb_t cnt);
 void lmmp_trialdiv_gm64_free_(void);
 
 /**
- * @brief 4 条链并行的取模：r = [numa,na] mod d。[numa,na] 去掉最低 na mod 4 个 limb 后
- *        分成连续的 4 段，每段用一条互不依赖的链各自累加，最后按各段位置加权合并
- * @param numa 被除数（长度为 na 个limb）
- * @param na 被除数的 limb 长度
- * @param d 除数（单个 limb）
- * @param dinv 除数的逆元（d*dinv==1 mod 2^64）
- * @param r2 蒙域预处理（r2=B^2 mod d）
- * @param base 蒙域预处理（base=B mod d）
- * @warning na>0, numa!=NULL, d%2==1, d*dinv==1 mod 2^64, r2=B^2 mod d, base=B mod d
- * @return [numa,na] mod d
+ * @brief 8 路批量求模 2^64 逆元（dst[i] * src[i] == 1 mod 2^64，i = 0..7）
+ * @param dst 输出数组 [dst, 8]（允许与 src 重叠）
+ * @param src 输入数组 [src, 8]（每项均须为奇数）
+ * @warning dst!=NULL, src!=NULL, src[i]%2==1
  */
-mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv,
-                             mp_limb_t r2, mp_limb_t base);
+void lmmp_binvert_ulong_x8_(mp_ptr dst, mp_srcptr src);
 
 /**
- * @brief 8 条链并行的取模：r = [numa,na] mod d。[numa,na] 去掉最低 na mod 8 个 limb 后
- *        分成连续的 8 段，每段用一条互不依赖的链各自累加，最后按各段位置加权合并
- * @param numa 被除数（长度为 na 个limb）
- * @param na 被除数的 limb 长度
- * @param d 除数（单个 limb）
- * @param dinv 除数的逆元（d*dinv==1 mod 2^64）
- * @param r2 蒙域预处理（r2=B^2 mod d）
- * @param base 蒙域预处理（base=B mod d）
- * @warning na>0, numa!=NULL, d%2==1, d*dinv==1 mod 2^64, r2=B^2 mod d, base=B mod d
- * @return [numa,na] mod d
+ * @brief 8 路批量计算归一化单 limb 2-by-1 倒数
+ * @param dst 输出数组 [dst, 8]（允许与 src 重叠）
+ * @param src 输入数组 [src, 8]（每项均须满足 >= B/2）
+ * @warning dst!=NULL, src!=NULL, src[i]>=B/2
  */
-mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv,
-                             mp_limb_t r2, mp_limb_t base);
+void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src);
 
 // 3,5,7,11的余数掩码表
 extern const mp_limb_t r35711_mask_map[19];
@@ -161,21 +147,5 @@ static inline int trial_div35711(mp_limb_t n) {
     mp_hlimb_t bit = rem % LIMB_BITS;
     return (r35711_mask_map[idx] >> bit) & 1ULL;
 }
-
-/**
- * @brief 8 路批量求模 2^64 逆元（dst[i] * src[i] == 1 mod 2^64，i = 0..7）
- * @param dst 输出数组（长度 8 limb，允许与 src 重叠）
- * @param src 输入数组（长度 8 limb，每项均须为奇数）
- * @warning dst != NULL, src != NULL, src[0..7] 均为奇数
- */
-void lmmp_binvert_ulong_x8_(mp_ptr dst, mp_srcptr src);
-
-/**
- * @brief 8 路批量计算归一化单 limb 2-by-1 倒数
- * @param dst 输出数组（长度 8 limb，允许与 src 重叠）
- * @param src 输入数组（长度 8 limb，每项均须满足 >= 2^63）
- * @warning dst != NULL, src != NULL, src[0..7] >= 2^63
- */
-void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src);
 
 #endif /* __LMMP_TRIALDIV_H__ */

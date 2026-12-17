@@ -159,6 +159,25 @@ static inline void __lmmp_sqr_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_
         lmmp_sqr_fft_(dst, numa, na);
 }
 
+extern const mp_byte_t lmmp_binv_tab_[128];
+
+/**
+ * @brief 计算奇数 a 模 B 的逆元，查表后将精度从 8 bit 逐次加倍至 64 bit
+ */
+static inline mp_limb_t lmmp_binvert_1_inline_(mp_limb_t a) {
+    lmmp_param_assert(a % 2 == 1);
+    mp_limb_t r, y;
+
+    r = lmmp_binv_tab_[(a / 2) & 0x7F]; /* 8 bits */
+    y = 1 - a * r;
+    r = r * (1 + y); /* 16 bits */
+    y *= y;
+    r = r * (1 + y); /* 32 bits */
+    y *= y;
+    r = r * (1 + y); /* 64 bits */
+    return r;
+}
+
 #define lmmp_leading_zeros_ __lmmp_leading_zeros_
 #define lmmp_tailing_zeros_ __lmmp_tailing_zeros_
 #define lmmp_limb_bits_ __lmmp_limb_bits_

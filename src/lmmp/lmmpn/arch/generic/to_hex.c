@@ -21,11 +21,9 @@
  */
 
 #include "impl/str_conv.h"
-#include "mparam.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
 
-
-// 查表取值为离散访问。
 
 /*
  * 字节对 -> 双字符打包表：ptab[i] 的值为字节 i 的两个 nibble 字符对

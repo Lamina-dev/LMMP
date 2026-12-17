@@ -47,13 +47,26 @@ static void print_value_(bool is_double, double value) {
         printf("%.0f", value);
 }
 
-static void print_param_(const lmmp_tune_param_value* param) {
-    const char* role = param->fixed ? " (fixed)" : "";
-    printf("  ");
-    if (param->is_double)
-        printf("%-36s default=%.10g current=%.10g%s\n", param->name, param->default_value, param->current_value, role);
+// 阈值存入 double 时 MP_SIZE_MAX 会被舍入为 2^64，报告中保留禁用标记。
+static void print_param_value_(FILE* out, bool is_double, double value) {
+    if (!is_double && value == (double)((mp_size_t)-1))
+        fprintf(out, "%llu", (unsigned long long)((mp_size_t)-1));
     else
-        printf("%-36s default=%.0f current=%.0f%s\n", param->name, param->default_value, param->current_value, role);
+        fprintf(out, is_double ? "%.10g" : "%.0f", value);
+}
+
+void lmmp_tune_print_param_values(FILE* out, const lmmp_tune_param_value* param) {
+    fputs(" default=", out);
+    print_param_value_(out, param->is_double, param->default_value);
+    fputs(" current=", out);
+    print_param_value_(out, param->is_double, param->current_value);
+}
+
+static void print_param_(FILE* out, const lmmp_tune_param_value* param, bool verbose) {
+    fprintf(out, verbose ? "# parameter %s" : "  %-36s", param->name);
+    lmmp_tune_print_param_values(out, param);
+    if (param->fixed) fputs(verbose ? " fixed" : " (fixed)", out);
+    fputc('\n', out);
 }
 
 static void progress_render_(lmmp_tune_progress* progress, const char* detail, bool final) {
@@ -101,7 +114,7 @@ bool lmmp_tune_run_begin(lmmp_tune_options* options, const lmmp_tune_run_spec* s
     printf("== LMMP tune: %s ==\n", spec->program);
     printf("binding      %s\n", spec->binding_mode != NULL ? spec->binding_mode : "runtime-branch");
     if (spec->consumer != NULL) printf("consumer     %s\n", spec->consumer);
-    for (unsigned i = 0; i < spec->param_count; ++i) print_param_(&spec->params[i]);
+    for (unsigned i = 0; i < spec->param_count; ++i) print_param_(stdout, &spec->params[i], false);
     if (spec->candidates != NULL) printf("candidates   %s\n", spec->candidates);
     if (spec->inputs != NULL) printf("inputs       %s\n", spec->inputs);
     if (spec->limitation != NULL) printf("limitation   %s\n", spec->limitation);
@@ -127,13 +140,7 @@ bool lmmp_tune_run_begin(lmmp_tune_options* options, const lmmp_tune_run_spec* s
         fprintf(options->verbose, "# binding_mode=%s\n",
                 spec->binding_mode != NULL ? spec->binding_mode : "runtime-branch");
         for (unsigned i = 0; i < spec->param_count; ++i) {
-            const char* role = spec->params[i].fixed ? " fixed" : "";
-            if (spec->params[i].is_double)
-                fprintf(options->verbose, "# parameter %s default=%.10g current=%.10g%s\n", spec->params[i].name,
-                        spec->params[i].default_value, spec->params[i].current_value, role);
-            else
-                fprintf(options->verbose, "# parameter %s default=%.0f current=%.0f%s\n", spec->params[i].name,
-                        spec->params[i].default_value, spec->params[i].current_value, role);
+            print_param_(options->verbose, &spec->params[i], true);
         }
         if (spec->candidates != NULL) fprintf(options->verbose, "# candidates %s\n", spec->candidates);
         if (spec->inputs != NULL) fprintf(options->verbose, "# inputs %s\n", spec->inputs);

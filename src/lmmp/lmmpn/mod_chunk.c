@@ -20,12 +20,12 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
+#include "impl/mod_1.h"
 #include "impl/redc.h"
-#include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
 
 
 LMMP_VECT_CONSERVATIVE
@@ -37,63 +37,9 @@ static inline mp_limb_t add_mod(mp_limb_t acc, mp_limb_t x, mp_limb_t d) {
     return (s < acc || s >= d) ? s - d : s;
 }
 
-mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv, mp_limb_t r2, mp_limb_t base) {
-    lmmp_param_assert(na > 0);
-    lmmp_param_assert(numa != NULL);
-    lmmp_param_assert(d % 2 == 1);
-    lmmp_param_assert(dinv * d == 1);
-    lmmp_param_assert(base < d);
-    lmmp_param_assert(r2 < d);
-
-    mp_size_t L = na >> 2, t = na & 3;
-    mp_limb_t bw = r2, wm = base;
-    for (mp_size_t ee = L; ee; ee >>= 1) {
-        if (ee & 1) wm = mont1_mul(wm, bw, d, dinv);
-        bw = mont1_mul(bw, bw, d, dinv);
-    }
-    mp_limb_t bt = r2;
-    for (mp_size_t k = 1; k < t; ++k) bt = mont1_mul(bt, r2, d, dinv);
-
-    const mp_limb_t *p0 = numa + t,         *p1 = numa + t + L, *p2 = numa + t + 2 * L,
-                    *p3 = numa + t + 3 * L,  *e = numa + t + L;
-    mp_limb_t c0 = 0, c1 = 0, c2 = 0, c3 = 0;
-    while (p0 < e) {
-        mp_limb_t s, l, q;
-        s = *p0++;
-        l = s - c0;
-        q = l * dinv;
-        c0 = _u128high((u128)q * d) + (s < c0);
-        s = *p1++;
-        l = s - c1;
-        q = l * dinv;
-        c1 = _u128high((u128)q * d) + (s < c1);
-        s = *p2++;
-        l = s - c2;
-        q = l * dinv;
-        c2 = _u128high((u128)q * d) + (s < c2);
-        s = *p3++;
-        l = s - c3;
-        q = l * dinv;
-        c3 = _u128high((u128)q * d) + (s < c3);
-    }
-    mp_limb_t cb = 0;
-    for (mp_size_t i = 0; i < t; ++i) {
-        mp_limb_t s = numa[i], l = s - cb;
-        mp_limb_t q = l * dinv;
-        cb = _u128high((u128)q * d) + (s < cb);
-    }
-    mp_limb_t cj[4] = {c0, c1, c2, c3}, wT = wm, acc = 0;
-    for (int j = 0; j < 3; ++j) {
-        acc = add_mod(acc, mont1_mul(cj[j], wm, d, dinv), d);
-        wm = mont1_mul(wm, wT, d, dinv);
-    }
-    acc = add_mod(acc, mont1_mul(cj[3], wm, d, dinv), d);
-    acc = add_mod(acc, cb, d);
-    if (t) acc = mont1_mul(acc, bt, d, dinv);
-    return acc ? d - acc : 0;
-}
-
-mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv, mp_limb_t r2, mp_limb_t base) {
+LMMP_NOINLINE mp_limb_t lmmp_mod_8chunk_1_(
+    mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv, mp_limb_t r2, mp_limb_t base
+) {
     lmmp_param_assert(na > 0);
     lmmp_param_assert(numa != NULL);
     lmmp_param_assert(d % 2 == 1);
@@ -164,4 +110,23 @@ mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
     acc = add_mod(acc, cb, d);
     if (t) acc = mont1_mul(acc, bt, d, dinv);
     return acc ? d - acc : 0;
+}
+
+mp_limb_t lmmp_mod_1_chunk_(mp_srcptr numa, mp_size_t na, mp_limb_t x) {
+    lmmp_param_assert(na > 0 && numa != NULL && x > 0);
+
+    int shift;
+    mp_limb_t d;
+    ctz_shr_u64(d, x, shift);
+    const mp_limb_t mask = ((mp_limb_t)1 << shift) - 1;
+    if (d == 1) return numa[0] & mask;
+
+    mp_limb_t cps[LMMP_MOD_1_1P_CPS_SIZE];
+    lmmp_mod_1_1p_cps_(cps, d);
+    const mp_limb_t dinv = lmmp_binvert_1_inline_(d);
+    const mp_limb_t r = lmmp_mod_8chunk_1_(numa, na, d, dinv, cps[3], cps[2]);
+
+    // x = d*2^shift。取 0 <= q < 2^shift 使 r+q*d 与 numa[0] 的低 shift 位相同。
+    const mp_limb_t q = ((numa[0] - r) * dinv) & mask;
+    return r + q * d;
 }

@@ -20,6 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <mparam.h>
+
 #include "impl/longlong.h"
 #include "impl/mod_1.h"
 #include "lmmp/lmmpn.h"
@@ -34,7 +36,7 @@ static inline mp_limb_t udiv_rnnd_preinv(mp_limb_t nh, mp_limb_t nl, mp_limb_t d
 mp_limb_t lmmp_mod_1s_4p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps) {
     lmmp_param_assert(na >= 1);
     lmmp_param_assert(numa != NULL);
-    lmmp_param_assert(x > 0 && x <= LIMB_MAX / 4);
+    lmmp_param_assert(x > 0 && x < LIMB_B_4);
     lmmp_param_assert(cps != NULL);
 
     const int k = (int)cps[1];

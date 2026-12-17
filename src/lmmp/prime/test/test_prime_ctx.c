@@ -216,6 +216,26 @@ TEST_CASE("prime/ctx", lucas_standard_vs_bfw_and_grh) {
     lmmp_prime_ctx_free_(ctx_g);
 }
 
+TEST_CASE("prime/ctx", trialdiv_block_ranges) {
+    // p*B^(n-1) 只有一个奇素因子，分别覆盖三种块积范围及末块。
+    const mp_qlimb_t primes[] = {3, 46327, 55127, 65521};
+    const mp_size_t lengths[] = {1, 2, 3, 7, 8, 19, 64, 129, 385, 514, 1027};
+    mp_limb_t a[1027] = {0};
+    for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
+        mp_size_t n = lengths[i];
+        a[n - 1] = 1;
+        TEST_CHECK(!lmmp_trialdiv_range_(a, n, 1, 65535));
+        for (size_t j = 0; j < sizeof(primes) / sizeof(primes[0]); ++j) {
+            mp_qlimb_t p = primes[j];
+            mp_qlimb_t pi = lmmp_prime_cnt16_(p);
+            a[n - 1] = p;
+            TEST_CHECK(lmmp_trialdiv_range_(a, n, pi - 1, 65535));
+            TEST_CHECK(!lmmp_trialdiv_range_(a, n, pi, 65535));
+        }
+        a[n - 1] = 0;
+    }
+}
+
 TEST_CASE("prime/ctx", sprp_and_trialdiv_range_crosscheck) {
     /* 1.5/2-limb 与多 limb 多基底 SPRP 与 lmmp_powmod_ 独立对拍 */
     mp_limb_t n2[2] = {0xffffffffffffff61ull, 0xffffffffffffffffull};
@@ -287,5 +307,6 @@ void test_prime_ctx(void) {
     TEST_RUN("prime/ctx", unbound_scheme_b_same_address);
     TEST_RUN("prime/ctx", single_predicate_order_invariance);
     TEST_RUN("prime/ctx", lucas_standard_vs_bfw_and_grh);
+    TEST_RUN("prime/ctx", trialdiv_block_ranges);
     TEST_RUN("prime/ctx", sprp_and_trialdiv_range_crosscheck);
 }
