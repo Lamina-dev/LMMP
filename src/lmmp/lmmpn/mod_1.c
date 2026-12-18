@@ -34,8 +34,11 @@ static inline void mod_1_cps_fill(mp_ptr cps, mp_limb_t x, int n_pows) {
     mp_limb_t bi = lmmp_inv_1_(d);
     cps[0] = bi;
     cps[1] = (mp_limb_t)k;
-    mp_limb_t cur = x == 1 ? 0 : _bpow_step_((mp_limb_t)1 << k, d, bi);
-    cps[2] = cur >> k;
+    /* q = floor((B-1)/x)。x 整除 B 时，低字 -q*x 等于 x，需归零。 */
+    const mp_limb_t q = ((mp_limb_t)1 << k) + _u128high((u128)bi << k);
+    const mp_limb_t r = 0 - q * x;
+    cps[2] = r == x ? 0 : r;
+    mp_limb_t cur = cps[2] << k;
     for (int i = 1; i < n_pows; ++i) {
         cur = _bpow_step_(cur, d, bi);
         cps[2 + i] = cur >> k;

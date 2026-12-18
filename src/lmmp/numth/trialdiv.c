@@ -42,6 +42,7 @@
    块数上限按“满块积 >= 2^48、奇素数总积 < 2^94548”推导（见上注），
    且 bn 以 ushort 存储。 */
 LMMP_STATIC_ASSERT((u128)MAX_T * 0xffffu < ((u128)1 << 64), "block product must not overflow before close");
+LMMP_STATIC_ASSERT((mp_limb_t)0xffff * 0xffff * 0xffff <= MAX_T, "a full block needs at least four primes");
 LMMP_STATIC_ASSERT((mp_limb_t)TRIALDIV_BLK_MAX * 48 >= 94548, "block capacity must cover all odd primes < 2^16");
 LMMP_STATIC_ASSERT(TRIALDIV_BLK_MAX <= 0xffff, "block count is stored in ushort");
 
@@ -60,8 +61,8 @@ LMMP_MUTEX_DEFINE(trialdiv_lock);
 
 /**
  * @brief 把已凑满的一批开块（1..8 块）写入 blks[*bn_io..]，并一次算齐全部预处理字段
- * @note 满 8 块时用 lmmp_inv_1_x8_ 与 lmmp_binvert_ulong_x8_ 批量求逆，随后 2 路交错推进
- *       _bpow_step_ 计算幂表；本函数不更新原子游标 G.bn。
+ * @note 满 8 块时用 lmmp_inv_1_x8_ 与 lmmp_binvert_ulong_x8_ 批量求逆，随后逐块写入幂余数。
+ *       本函数不更新原子游标 G.bn。
  */
 static void trialdiv_flush_batch_(
     mp_qlimb_t* bn_io, const mp_limb_t* ts, const mp_qlimb_t* p0s, const mp_qlimb_t* pns, int n
@@ -69,8 +70,8 @@ static void trialdiv_flush_batch_(
     lmmp_debug_assert(n >= 1 && n <= 8);
     const mp_qlimb_t bn = *bn_io;
     lmmp_debug_assert(bn + (mp_qlimb_t)n <= TRIALDIV_BLK_MAX);
-    const size_t bytes = ((size_t)bn + (size_t)n) * sizeof(trialdiv_blk);
-    trialdiv_blk* blks = lmmp_grow_hardware_buffer(&G.storage, bytes, TRIALDIV_BLK_MAX * sizeof(trialdiv_blk));
+    lmmp_debug_assert(((size_t)bn + (size_t)n) * sizeof(trialdiv_blk) <= G.storage.available);
+    trialdiv_blk* blks = G.storage.data;
 
     mp_limb_t ms[8], invs[8], dinvs[8];
     int ks[8];
@@ -95,23 +96,10 @@ static void trialdiv_flush_batch_(
         // t 是大于 1 的奇数。将 floor((B^2-1)/(t*2^k)) 右移 64-k 位即得 floor(B/t)。
         mp_limb_t q = ((mp_limb_t)1 << ks[i]) + _u128high((u128)invs[i] << ks[i]);
         b->cps[2] = 0 - q * ts[i];
-    }
-    int i = 0;
-    for (; i + 1 < n; i += 2) {
-        mp_limb_t r0 = blks[bn + i].cps[2] << ks[i];
-        mp_limb_t r1 = blks[bn + i + 1].cps[2] << ks[i + 1];
-        for (int j = 3; j < LMMP_MOD_1S_4P_CPS_SIZE; ++j) {
-            r0 = _bpow_step_(r0, ms[i], invs[i]);
-            r1 = _bpow_step_(r1, ms[i + 1], invs[i + 1]);
-            blks[bn + i].cps[j] = r0 >> ks[i];
-            blks[bn + i + 1].cps[j] = r1 >> ks[i + 1];
-        }
-    }
-    if (i < n) {
-        mp_limb_t r = blks[bn + i].cps[2] << ks[i];
+        mp_limb_t r = b->cps[2] << ks[i];
         for (int j = 3; j < LMMP_MOD_1S_4P_CPS_SIZE; ++j) {
             r = _bpow_step_(r, ms[i], invs[i]);
-            blks[bn + i].cps[j] = r >> ks[i];
+            b->cps[j] = r >> ks[i];
         }
     }
     *bn_io = (mp_qlimb_t)(bn + (mp_qlimb_t)n);
@@ -125,8 +113,15 @@ static void trialdiv_flush_batch_(
  *       划分与 N 无关，扩容永远是纯追加，开块也从不跨调用留存。素数表用尽时
  *       最后一块无法乘满，自动闭合。
  */
-static void trialdiv_extend_(mp_qlimb_t cnt) {
+static void trialdiv_extend_locked_(mp_qlimb_t cnt) {
     mp_qlimb_t bn = lmmp_load_acquire(&G.bn);
+    lmmp_debug_assert(G.pi < cnt);
+    /* 三个 16 bit 素数的积小于 2^48，每个满块至少含四个素数。
+       只有最后一块可能不足四个，向上取整后可一次提交本次扩容所需的页。 */
+    size_t cap = bn + ((size_t)cnt - G.pi + 3) / 4;
+    if (cap > TRIALDIV_BLK_MAX) cap = TRIALDIV_BLK_MAX;
+    lmmp_grow_hardware_buffer(&G.storage, cap * sizeof(trialdiv_blk), TRIALDIV_BLK_MAX * sizeof(trialdiv_blk));
+
     mp_qlimb_t cur_p0 = G.pi;
     mp_limb_t ts[8];
     mp_qlimb_t p0s[8], pns[8];
@@ -162,25 +157,38 @@ static void trialdiv_extend_(mp_qlimb_t cnt) {
     lmmp_store_release(&G.ready_cnt, G.pi);
 }
 
-mp_qlimb_t lmmp_trialdiv_prepare_blocks_(
-    mp_qlimb_t cnt, const trialdiv_blk** blks_out, const trialdiv_gm64** gm_out
-) {
+void lmmp_trialdiv_extend_(mp_qlimb_t cnt) {
     lmmp_param_assert(cnt <= PRIME_SHORT_TABLE_SIZE);
-    lmmp_param_assert(blks_out != NULL && gm_out != NULL);
+    lmmp_param_assert(cnt > 1);
     if (lmmp_load_acquire(&G.ready_cnt) < cnt) {
         lmmp_mutex_lock(&trialdiv_lock);
         if (lmmp_load_acquire(&G.ready_cnt) < cnt)
-            trialdiv_extend_(cnt);
+            trialdiv_extend_locked_(cnt);
         lmmp_mutex_unlock(&trialdiv_lock);
     }
+}
+
+mp_qlimb_t lmmp_trialdiv_prepare_blocks_(
+    mp_qlimb_t cnt, const trialdiv_blk** blks_out, const trialdiv_gm64** gm_out
+) {
+    lmmp_param_assert(cnt > 1 && cnt <= PRIME_SHORT_TABLE_SIZE);
+    lmmp_param_assert(blks_out != NULL && gm_out != NULL);
+    lmmp_trialdiv_extend_(cnt);
     const trialdiv_blk* blks = G.storage.data;
     const mp_qlimb_t bn = lmmp_load_acquire(&G.bn);
 
-    /* 用满块前缀：块含 <=N 素数 ⟺ p0 < cnt（p0 升序，首块越界即停） */
-    mp_qlimb_t un = 0;
-    /* FIXME: 未来若拓展至更宽素数试除，使用二分搜索可能更好 */
-    while (un < bn && blks[un].p0 < cnt) ++un;
-    const mp_qlimb_t gm_cnt = un ? (mp_qlimb_t)(blks[un - 1].p0 + blks[un - 1].pn) : cnt;
+    /* 末块包含下标小于 cnt 的素数时直接用 bn。请求较短前缀时二分找首个越界块。 */
+    mp_qlimb_t un = bn;
+    if (blks[bn - 1].p0 >= cnt) {
+        mp_qlimb_t hi = (mp_qlimb_t)(bn - 1);
+        un = 0;
+        while (un < hi) {
+            const mp_qlimb_t mid = (mp_qlimb_t)((un + hi) / 2);
+            if (blks[mid].p0 < cnt) un = (mp_qlimb_t)(mid + 1);
+            else hi = mid;
+        }
+    }
+    const mp_qlimb_t gm_cnt = (mp_qlimb_t)(blks[un - 1].p0 + blks[un - 1].pn);
     *blks_out = blks;
     *gm_out = lmmp_trialdiv_gm64_get_(gm_cnt);
     return un;
@@ -190,9 +198,10 @@ bool lmmp_trialdiv_range_(mp_srcptr restrict np, mp_size_t nn, mp_qlimb_t start_
     lmmp_param_assert(np != NULL);
     lmmp_param_assert(nn > 0);
     lmmp_param_assert(start_pi >= 1);
+    lmmp_param_assert(N >= 3);
 
     mp_qlimb_t cnt = lmmp_prime_cnt16_(N);
-    if (cnt <= 1 || start_pi >= cnt) return false; /* 待测区间为空 */
+    if (start_pi >= cnt) return false; /* 待测区间为空 */
 
     const trialdiv_blk* blks;
     const trialdiv_gm64* gm;

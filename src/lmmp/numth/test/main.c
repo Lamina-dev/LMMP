@@ -42,6 +42,7 @@ int main(void) {
     test_pow();
     test_powmod();
     test_sqrt();
+    test_trialdiv();
     lmmp_global_deinit();
     return lmmp_test_finish();
 }

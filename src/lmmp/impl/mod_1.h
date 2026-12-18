@@ -175,7 +175,7 @@ mp_limb_t lmmp_mod_1_chunk_(mp_srcptr numa, mp_size_t na, mp_limb_t x);
  * @param x 奇除数（单个 limb）
  * @param cps 预计算表 [cps, LMMP_MOD_1S_4P_CPS_SIZE]，依次存放 bi、k 及 B^1 mod x 至 B^5 mod x
  * @param dinv 除数模 B 的逆元（x * dinv == 1 mod B）
- * @warning numa != NULL, na > 0, x % 2 == 1, cps != NULL, x * dinv == 1 mod B
+ * @warning numa!=NULL, na>0, x%2==1, cps!=NULL, x*dinv==1 mod B
  * @note 按 na 与 x 的值域分派至 lmmp_mod_preinv_1_、lmmp_mod_1s_4p_、lmmp_mod_1s_2p_、
  *       lmmp_mod_1_1p_ 或 lmmp_mod_8chunk_1_，无需额外存储全范围 4 路所需的 B^6 mod x
  * @return [numa,na] mod x

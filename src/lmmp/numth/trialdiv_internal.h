@@ -41,8 +41,8 @@ typedef struct trialdiv_blk {
  * @param cnt 目标素数计数（含素数 2，即 lmmp_prime_cnt16_(N)）
  * @param blks_out 输出只读块表首地址
  * @param gm_out 输出只读 64 位 GM 表首地址
- * @warning cnt <= PRIME_SHORT_TABLE_SIZE, blks_out != NULL, gm_out != NULL
- * @return 覆盖 [1, cnt) 所需的前缀块数 un
+ * @warning cnt > 1, cnt <= PRIME_SHORT_TABLE_SIZE, blks_out != NULL, gm_out != NULL
+ * @return 覆盖 [1, cnt) 所需的前缀块数 un（un >= 1）
  */
 mp_qlimb_t lmmp_trialdiv_prepare_blocks_(
     mp_qlimb_t cnt, const trialdiv_blk** blks_out, const trialdiv_gm64** gm_out

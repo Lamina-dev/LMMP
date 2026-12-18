@@ -33,7 +33,7 @@
  * @param nn 被除数的 limb 长度
  * @param start_pi 起始素数下标（>=1，跳过已试除的素数前缀，素数2即下标0）
  * @param N 试除上界提示
- * @warning np!=NULL, nn>0, start_pi>=1
+ * @warning np!=NULL, nn>0, start_pi>=1, N>=3
  * @note 同 lmmp_trialdiv_，跳过末尾下标 <= start_pi 的整块；边界块从 max(b->p0, start_pi)
  *       开始检查。若 start_pi >= lmmp_prime_cnt16_(N)（待测区间为空），直接返回 false
  * @return 存在整除素数则返回 true，否则返回 false
@@ -45,7 +45,7 @@ bool lmmp_trialdiv_range_(mp_srcptr np, mp_size_t nn, mp_qlimb_t start_pi, mp_ql
  * @param np 被除数（长度为 nn 个limb）
  * @param nn 被除数的 limb 长度
  * @param N 试除上界提示
- * @warning np!=NULL, nn>0
+ * @warning np!=NULL, nn>0, N>=3
  * @note 试除素数自 3 起（因子 2 由调用方自理）；N 仅为上界提示——实际试除
  *       范围为所有含 <=N 素数的块之并（块粒度向上取整，可能试除 N 之后的
  *       素数）
@@ -94,6 +94,14 @@ void lmmp_trialdiv_2_extract_(mp_ptr q, mp_ptr F, mp_qlimb_t N);
 bool lmmp_trialdiv_k2n_pm1_(mp_limb_t k, mp_bitcnt_t n, int sign, mp_qlimb_t N);
 
 /**
+ * @brief 将全局试除块表扩展至至少覆盖前 cnt 个素数
+ * @param cnt 目标素数计数（含素数 2，即 lmmp_prime_cnt16_(N)）
+ * @warning 1 < cnt <= PRIME_SHORT_TABLE_SIZE
+ * @note 若块表已覆盖至 cnt 则直接返回
+ */
+void lmmp_trialdiv_extend_(mp_qlimb_t cnt);
+
+/**
  * @brief 释放全局试除块表
  */
 void lmmp_trialdiv_table_free_(void);
@@ -105,6 +113,14 @@ typedef struct trialdiv_gm64 {
     mp_limb_t inv;    // p^(-1) mod 2^64
     mp_limb_t bound;  // floor((2^64 - 1) / p)
 } trialdiv_gm64;
+
+/**
+ * @brief 将全局 64 位 GM 试除表扩展至至少覆盖前 cnt 个素数
+ * @param cnt 目标素数计数（含素数 2，下标 [1, cnt) 保证已就绪）
+ * @warning 1 < cnt <= PRIME_SHORT_TABLE_SIZE
+ * @note 若表已覆盖至 cnt 则直接返回
+ */
+void lmmp_trialdiv_gm64_extend_(mp_qlimb_t cnt);
 
 /**
  * @brief 获取至少覆盖前 cnt 个素数的 64 位 GM 试除表

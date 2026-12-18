@@ -127,6 +127,28 @@ TEST_CASE("div/single", mod_preinv_1_boundary) {
     }
 }
 
+TEST_CASE("div/single", mod_1_cps_powers) {
+    /* 检查所有归一化移位量，特别是首项恰好需要归零的 2 的幂。 */
+    for (int bit = 0; bit < LIMB_BITS; ++bit) {
+        const mp_limb_t d = (mp_limb_t)1 << bit;
+        const mp_limb_t divisors[] = {d - 1, d, d + 1, d | (d - 1)};
+        for (size_t i = 0; i < ARRAY_SIZE(divisors); ++i) {
+            const mp_limb_t x = divisors[i];
+            if (!x) continue;
+            mp_limb_t cps[LMMP_MOD_1S_8P_CPS_SIZE];
+            mp_limb_t a[LMMP_MOD_1S_8P_CPS_SIZE] = {0}, q[LMMP_MOD_1S_8P_CPS_SIZE];
+            if (x < LIMB_B_8) lmmp_mod_1s_8p_cps_(cps, x);
+            else lmmp_mod_1_4p_cps_(cps, x);
+            const int size = x < LIMB_B_8 ? LMMP_MOD_1S_8P_CPS_SIZE : LMMP_MOD_1_4P_CPS_SIZE;
+            for (int j = 2; j < size; ++j) {
+                a[j - 1] = 1;
+                TEST_CHECK_EQ(cps[j], lmmp_div_1_(q, a, (mp_size_t)j, x));
+                a[j - 1] = 0;
+            }
+        }
+    }
+}
+
 static void check_mod_1_all_paths(const mp_limb_t* a, mp_size_t n, u64 x, u64 expected) {
     TEST_CHECK_EQ(lmmp_mod_1_(a, n, x), expected);
     TEST_CHECK_EQ(lmmp_div_1_(NULL, a, n, x), expected);
@@ -539,6 +561,7 @@ TEST_CASE("div/inv", inv_1_x8) {
 void test_div(void) {
     TEST_RUN("div/single", div_1_mod_1);
     TEST_RUN("div/single", mod_preinv_1_boundary);
+    TEST_RUN("div/single", mod_1_cps_powers);
     TEST_RUN("div/single", mod_1_multi_path_relation);
     TEST_RUN("div/general", div_general_relation);
     TEST_RUN("div/normalized", div_s_normalized_relation);

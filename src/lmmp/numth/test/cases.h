@@ -41,5 +41,6 @@ void test_nthroot(void);
 void test_pow(void);
 void test_powmod(void);
 void test_sqrt(void);
+void test_trialdiv(void);
 
 #endif
