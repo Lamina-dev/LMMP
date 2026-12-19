@@ -155,7 +155,7 @@ static bool reach6h(mp_size_t na, mp_size_t nb) {
         }
     }
     /* eval_pm1 k>=4（q==3 走 dgr3 合法）；couple off<n */
-    return s > 0 && s <= n && t > 0 && t <= n && s + t + 3 * (mp_size_t)half > 3 && n > 2 &&
+    return s > 0 && s <= n && t > 0 && t <= n && (half || s + t > 3) && n > 2 &&
            2 * (1 + (mp_size_t)half) < n && p >= 4 && q >= 3 && na < 3 * nb;
 }
 
@@ -190,7 +190,7 @@ static bool reach8h(mp_size_t na, mp_size_t nb) {
         }
     }
     /* eval_pm1 k>=4（q==3 走 dgr3 合法）；couple off<n */
-    return s > 0 && s <= n && t > 0 && t <= n && s + t + 3 * (mp_size_t)half > 3 && n > 2 &&
+    return s > 0 && s <= n && t > 0 && t <= n && (half || s + t > 3) && n > 2 &&
            3 * (1 + (mp_size_t)half) < n && p >= 4 && q >= 3;
 }
 

@@ -153,21 +153,19 @@ typedef uint64_t mp_bitcnt_t;        // 表示bit数量的无符号整数类型
     #endif
 #endif
 
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+#if defined(__GNUC__) && !defined(__clang__)
+    #if __GNUC__ >= 15
+        #define LMMP_ASSUME(expr) do { __attribute__((assume(expr))); } while(0)
+    #else
+        /* GCC 13/14 的部分版本会误编译含 || 的 assume。expr 不得有副作用。 */
+        #define LMMP_ASSUME(expr) do { if (!(expr)) __builtin_unreachable(); } while(0)
+    #endif
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
     /* C23 std */
     #define LMMP_ASSUME(expr) do { [[assume(expr)]]; } while(0)
 #elif defined(__clang__)
     /* Clang */
     #define LMMP_ASSUME(expr) __builtin_assume(expr)
-#elif defined(__GNUC__)
-    /* GCC */
-    #if __GNUC__ >= 13
-        /* GCC 13+ */
-        #define LMMP_ASSUME(expr) do { __attribute__((assume(expr))); } while(0)
-    #else
-        /* GCC 13 lower */
-        #define LMMP_ASSUME(expr) do { if (!(expr)) __builtin_unreachable(); } while(0)
-    #endif
 #else
     /* fallback noassume */
     #define LMMP_ASSUME(expr) ((void)(expr))
@@ -296,8 +294,7 @@ LMMP_API void lmmp_free(void* ptr);
 // 内存置零宏：将n个limb置零（每个8字节）
 #define lmmp_zero(dst, n) memset((dst), 0, ((size_t)(n) << 3))
 
-// 断言宏：检查条件x是否成立，不成立则触发段错误（严格的错误检查）
-// RELEASE 版本也会检查
+// 断言宏：无检查条件x是否成立，不成立则触发段错误（严格的错误检查）
 // 不可使用有副作用的表达式
 #define lmmp_assert(x)                                                     \
     do {                                                                   \
@@ -307,7 +304,8 @@ LMMP_API void lmmp_free(void* ptr);
     } while (0)
 
 #if LMMP_DEBUG_ASSERT_CHECK == 1
-// 调试断言宏：检查条件x是否成立，不成立则触发段错误（调试版本）
+// 调试断言宏：检查条件x是否成立，不成立则触发段错误（当前编译分支：定义了LMMP_DEBUG_ASSERT_CHECK为1）
+// 不可以使用带有副作用的表达式
 #define lmmp_debug_assert(x)                                                     \
     do {                                                                         \
         if (!(x)) {                                                              \
@@ -315,11 +313,14 @@ LMMP_API void lmmp_free(void* ptr);
         }                                                                        \
     } while (0)
 #else
-// 调试断言宏：检查条件x是否成立，不成立则触发段错误（调试版本）
+// 调试断言宏：假定条件x一定成立，不成立则触发未定义行为（当前编译分支：未定义LMMP_DEBUG_ASSERT_CHECK为1）
+// 不可以使用带有副作用的表达式
 #define lmmp_debug_assert(x) LMMP_ASSUME(x)
 #endif
 
 #if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
+// 参数入口断言宏：检查入口条件x是否成立，不成立则触发段错误（当前编译分支：定义了LMMP_PARAM_ASSERT_CHECK为1）
+// 不可以使用带有副作用的表达式
 #define lmmp_param_assert(x)                                                     \
     do {                                                                         \
         if (!(x)) {                                                              \
@@ -327,6 +328,8 @@ LMMP_API void lmmp_free(void* ptr);
         }                                                                        \
     } while (0)
 #else
+// 参数入口断言宏：假定入口条件x一定成立，不成立则触发未定义行为（当前编译分支：未定义LMMP_PARAM_ASSERT_CHECK为1）
+// 不可以使用带有副作用的表达式
 #define lmmp_param_assert(x) LMMP_ASSUME(x)
 #endif
 
@@ -360,7 +363,7 @@ LMMP_API void lmmp_global_init(void);
 
 /**
  * @brief 释放当前线程的库内持久资源，并注销一个进程引用。
- * @note 释放本线程的 TEMP 缓冲池。三张共享表仅在进程引用归零（最后一个线程
+ * @note 释放本线程的 TEMP 缓冲池。进程共享表仅在进程引用归零（最后一个线程
  *       注销）时释放，归零后再次 init 可重建。再次建立缓冲池时调用 lmmp_global_init。
  * @warning 当前线程须无活动 TEMP 分配。线程退出前应调用此函数以归还线程资源。
  *          最后一次 deinit 不得与任何库调用并发；使用共享表期间须持有 init 引用。
