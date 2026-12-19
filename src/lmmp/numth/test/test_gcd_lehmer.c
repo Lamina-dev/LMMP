@@ -23,6 +23,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "numth/gcd.h"
+#include "mparam.h"
 #include "cases.h"
 #include "support/lmmp_test_utils.h"
 
@@ -35,7 +36,7 @@
          b=1 / a=b+1 / 相邻 fib → gcd=1、a=k*b → gcd=b、u=v*B^d → gcd=v
       2. 恒等式：乘法消去律 gcd(k*u, k*v) == k*gcd(u,v)、整除性 g|u、g|v
       3. 库内交叉：lehmer（矩阵路径）× hgcd（分治归约）× 分发器三路径
-         同输入一致——三条路径的归约序列互不相同，错一则失一致
+         同输入一致，另以已知结果与恒等式覆盖共用的归约逻辑
       4. hgcd 结构：矩阵行关系 (a;b)==M*(a';b')、det==±1、规范序
 */
 
@@ -282,7 +283,7 @@ TEST_CASE("numth/gcd", hgcd_apply_mod_borrow) {
     for (int detsign = 1; detsign >= -1; detsign -= 2) {
         for (int use_cache = 0; use_cache <= 1; ++use_cache) {
             mp_size_t blen;
-            mp_size_t rn = lmmp_test_hgcd_apply_mod_(&M, detsign, dap, dbp, &blen, a, b, ARRAY_SIZE(a), use_cache, &sc);
+            mp_size_t rn = lmmp_hgcd_apply_mod_(&M, detsign, dap, dbp, &blen, a, b, ARRAY_SIZE(a), use_cache, sc);
             TEST_CHECK(rn == 2);
             TEST_CHECK(blen == (detsign > 0 ? 1 : 2));
             TEST_CHECK(rn == 2 && lmmp_cmp_(dap, detsign > 0 ? x : y, rn) == 0);
@@ -391,8 +392,7 @@ TEST_CASE("numth/gcd", gcd_hgcd_correctness) {
 }
 
 TEST_CASE("numth/gcd", gcd_dispatch) {
-    // 通用分发入口：随机输入与 Lehmer 交叉 + 整除性（<GCD_HGCD_THRESHOLD 分发
-    // 到 lehmer/gcd_1/gcd_2，交叉覆盖各档一致性；>=86 走 hgcd 与 lehmer 独立）
+    // 通用分派与 Lehmer 交叉检查，同时验证整除性。
     u64 seed = 0x853c49e6748fea9bull;
     const mp_size_t n_values[] = {1, 2, 3, 5, 9, 17, 33, 60};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
@@ -413,7 +413,8 @@ TEST_CASE("numth/gcd", gcd_dispatch) {
     }
 
     // 大尺寸（Lehmer 与 hgcd 两条路径）交叉一致 + 整除性
-    const mp_size_t n_values2[] = {700, 900, 1300};
+    const mp_size_t T = GCD_HGCD_THRESHOLD;
+    const mp_size_t n_values2[] = {700, 900, 1300, T > 1 ? T - 1 : 1, T, T + 1};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values2); ++n_index) {
         mp_size_t n = n_values2[n_index];
         mp_ptr u = alloc_limbs(n);
@@ -427,7 +428,9 @@ TEST_CASE("numth/gcd", gcd_dispatch) {
         mp_size_t g1 = lmmp_gcd_lehmer_(d1, u, n, v, n);
         mp_size_t g2 = lmmp_gcd_(d2, u, n, v, n);
         TEST_CHECK_MSG(mpn_eq(d1, g1, d2, g2), "gcd_ matches lehmer");
-        TEST_CHECK_MSG(divides_all(d2, g2, u, n), "gcd_ divides u");
+        mp_size_t g3 = lmmp_gcd_hgcd_(d2, u, n, v, n);
+        TEST_CHECK(mpn_eq(d1, g1, d2, g3));
+        TEST_CHECK_MSG(divides_all(d2, g3, u, n), "gcd_ divides u");
         lmmp_free(u); lmmp_free(v); lmmp_free(d1); lmmp_free(d2);
     }
 }

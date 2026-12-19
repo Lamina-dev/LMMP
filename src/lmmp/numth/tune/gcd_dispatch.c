@@ -27,7 +27,7 @@
 #include "tune/runner.h"
 
 /*
-Tune target: GCD_HGCD_THRESHOLD。
+Tune target: GCD_HGCD_THRESHOLD, GCDEXT_HGCD_THRESHOLD。
 Dispatch: 普通与扩展最大公约数按各自的分派规模选择 Lehmer 或 HGCD。
 Forced paths: 直接比较两路，实现以分派规模对齐。
 Equivalence: 对照路径使用相同输入。
@@ -37,10 +37,10 @@ Oracle: 校验两路与公开入口的结果。
 
 enum { GCD, GCDEXT, ENTRY_COUNT };
 enum { BALANCED, NEAR_BALANCED, UNEVEN, SHAPE_COUNT };
-enum { MIN_N = 24, MAX_N = 768 };
+enum { MIN_N = 24, MAX_N = 2048 };
 
 static const char program[] = "tune_numth_gcd_dispatch";
-static const char parameter[] = "GCD_HGCD_THRESHOLD";
+static const char* const parameter[] = {"GCD_HGCD_THRESHOLD", "GCDEXT_HGCD_THRESHOLD"};
 static const char* const entry_name[] = {"gcd", "gcdext"};
 static const char* const shape_name[] = {"equal", "5:4", "2:1"};
 
@@ -145,11 +145,13 @@ static bool run_point(point* row, unsigned round, bool measure, const lmmp_tune_
 
 static void recommend(const lmmp_tune_options* options, const point* rows, unsigned count, unsigned rounds, int entry, int shape) {
     double loss[MAX_N + 2] = {0};
-    unsigned points = 0;
+    int current = entry == GCD ? GCD_HGCD_THRESHOLD : GCDEXT_HGCD_THRESHOLD;
+    unsigned points = 0, total = 0;
     for (unsigned i = 0; i < count; ++i) {
         const point* row = &rows[i];
-        if ((entry != ENTRY_COUNT && row->entry != entry) || (shape != SHAPE_COUNT && row->shape != shape))
+        if (row->entry != entry || (shape != SHAPE_COUNT && row->shape != shape))
             continue;
+        ++total;
         double ratio = gcd_tune_median(row->ratios, rounds);
         if (ratio <= 0)
             continue;
@@ -159,12 +161,12 @@ static void recommend(const lmmp_tune_options* options, const point* rows, unsig
         ++points;
     }
 
-    const char* entry_label = entry == ENTRY_COUNT ? "joint" : entry_name[entry];
+    const char* entry_label = entry_name[entry];
     const char* shape_label = shape == SHAPE_COUNT ? "all" : shape_name[shape];
     if (!points) {
         lmmp_tune_verbosef(options, "entry=%s shape=%s no stable points\n", entry_label, shape_label);
-        if (entry == ENTRY_COUNT)
-            lmmp_tune_print_unavailable("no stable GCD measurements", points, count);
+        if (shape == SHAPE_COUNT)
+            lmmp_tune_print_unavailable("no stable GCD measurements", points, total);
         return;
     }
 
@@ -178,12 +180,12 @@ static void recommend(const lmmp_tune_options* options, const point* rows, unsig
     while (first > MIN_N && loss[first - 1] <= loss[best] + 0.1) --first;
     while (last < MAX_N + 1 && loss[last + 1] <= loss[best] + 0.1) ++last;
     lmmp_tune_verbosef(options, "# entry=%s shape=%s points=%u best=%d loss_pct=%.5f within_0.1pp=%d..%d current=%d current_loss_pct=%.5f\n",
-           entry_label, shape_label, points, best, loss[best], first, last, GCD_HGCD_THRESHOLD, loss[GCD_HGCD_THRESHOLD]);
-    if (entry == ENTRY_COUNT) {
+           entry_label, shape_label, points, best, loss[best], first, last, current, loss[current]);
+    if (shape == SHAPE_COUNT) {
         const lmmp_tune_result_1d report = {
-            .name = parameter, .recommended = best, .current = GCD_HGCD_THRESHOLD,
+            .name = parameter[entry], .recommended = best, .current = current,
             .flat_low = first, .flat_high = last, .flat_metric = "average loss <= best + 0.10 pp",
-            .stable_points = points, .total_points = count, .at_boundary = best == MIN_N || best == MAX_N + 1,
+            .stable_points = points, .total_points = total, .at_boundary = best == MIN_N || best == MAX_N + 1,
             .available = true,
         };
         lmmp_tune_print_result_1d(&report);
@@ -198,16 +200,17 @@ static void configure_options(lmmp_tune_options* options, void* opaque) {
 
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
     const unsigned rounds = *(const unsigned*)opaque;
-    if (GCD_HGCD_THRESHOLD < MIN_N || GCD_HGCD_THRESHOLD > MAX_N + 1) {
-        fputs("GCD_HGCD_THRESHOLD is outside the candidate grid\n", stderr);
+    if (GCD_HGCD_THRESHOLD < MIN_N || GCD_HGCD_THRESHOLD > MAX_N + 1 ||
+        GCDEXT_HGCD_THRESHOLD < MIN_N || GCDEXT_HGCD_THRESHOLD > MAX_N + 1) {
+        fputs("GCD or extended GCD threshold is outside the candidate grid\n", stderr);
         return EXIT_FAILURE;
     }
 
     point* rows = lmmp_alloc((MAX_N - MIN_N + 1) * SHAPE_COUNT * ENTRY_COUNT * sizeof(*rows));
     unsigned count = 0;
     for (int n = MIN_N; n <= MAX_N; ++n) {
-        int step = n < 48 ? 4 : n <= 144 ? 1 : n <= 192 ? 4 : n <= 256 ? 8 : n <= 512 ? 16 : 32;
-        if (n % step != 0 && abs(n - GCD_HGCD_THRESHOLD) > 1)
+        int step = n < 128 ? 8 : n <= 512 ? 16 : n <= 1024 ? 32 : 64;
+        if (n % step != 0 && abs(n - GCD_HGCD_THRESHOLD) > 1 && abs(n - GCDEXT_HGCD_THRESHOLD) > 1)
             continue;
         for (int entry = GCD; entry < ENTRY_COUNT; ++entry)
             for (int shape = BALANCED; shape < SHAPE_COUNT; ++shape)
@@ -230,7 +233,6 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
             for (int entry = GCD; entry < ENTRY_COUNT; ++entry)
                 for (int shape = BALANCED; shape <= SHAPE_COUNT; ++shape)
                     recommend(options, rows, count, rounds, entry, shape);
-            recommend(options, rows, count, rounds, ENTRY_COUNT, SHAPE_COUNT);
         } else {
             lmmp_tune_print_unavailable("correctness checks passed in --rounds 0 mode", 0, 0);
         }
@@ -244,12 +246,13 @@ int main(int argc, char** argv) {
     static const char* const help[] = {"  --rounds N        odd scan count, default 5; 0 checks results only"};
     const lmmp_tune_param_value parameters[] = {
         {"GCD_HGCD_THRESHOLD", (double)GCD_HGCD_THRESHOLD, (double)GCD_HGCD_THRESHOLD, false, false},
+        {"GCDEXT_HGCD_THRESHOLD", (double)GCDEXT_HGCD_THRESHOLD, (double)GCDEXT_HGCD_THRESHOLD, false, false},
     };
     const lmmp_tune_run_spec spec = {
         .program = program, .consumer = "GCD and extended GCD Lehmer/HGCD dispatch",
         .params = parameters, .param_count = ARRAY_SIZE(parameters),
-        .candidates = "24..769 step 1",
-        .inputs = "24..768 limb segmented grid and current +/-1; equal, 5:4, 2:1",
+        .candidates = "24..2049 step 1",
+        .inputs = "24..2048 limb segmented grid and current +/-1; equal, 5:4, 2:1",
     };
     const lmmp_tune_app app = {
         .spec = &spec, .run = run_tuning,

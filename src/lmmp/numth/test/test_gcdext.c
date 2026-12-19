@@ -22,6 +22,7 @@
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 #include "cases.h"
 #include "support/lmmp_test_utils.h"
 
@@ -285,8 +286,7 @@ static void run_gcdext_pair(u64 *seed, mp_size_t un, mp_size_t vn, int mode) {
         TEST_CHECK_MSG(gn == 1 && g[0] == 1, "neighbor-1 gcd");
         TEST_CHECK_MSG(check_gcdext(g, gn, s, sn, t, tn, u, un, v, vn), "neighbor-1 identity");
     } else {
-        // g 与 gcd_lehmer_ 独立路径交叉（gcdext_lehmer/gcdext_hgcd 的 g 计算
-        // 与 gcd_lehmer 分属不同实现文件，归约序列不同）
+        // 两路共用窗口，另以贝祖恒等式及极小系数界验证。
         mp_ptr gr = alloc_limbs(un + vn);
         mp_size_t en = lmmp_gcd_lehmer_(gr, u, un, v, vn);
         TEST_CHECK_MSG(mpn_eq(g, gn, gr, en), "g vs gcd_lehmer_");
@@ -325,9 +325,10 @@ static void run_gcdext_pair(u64 *seed, mp_size_t un, mp_size_t vn, int mode) {
 
 TEST_CASE("numth/gcdext", gcdext_lehmer_and_dispatch) {
     u64 seed = 0x5ac635d8aa3a93e7ull;
-    // 尺寸矩阵：跨 1/2/多 limb、GCD_HGCD_THRESHOLD=86 两侧、平衡与悬殊
+    // 尺寸矩阵：跨 1/2/多 limb、GCDEXT_HGCD_THRESHOLD 两侧、平衡与悬殊
+    const mp_size_t T = GCDEXT_HGCD_THRESHOLD, lo = T > 1 ? T - 1 : 1;
     struct operand_sizes { mp_size_t un, vn; } sizes[] = {
-        {1, 1},   {2, 1},   {2, 2},   {3, 1},   {3, 2},   {3, 3},   {5, 2},   {5, 4},
+        {lo, lo}, {T, T}, {T + 1, T + 1}, {1, 1},   {2, 1},   {2, 2},   {3, 1},   {3, 2},   {3, 3},   {5, 2},   {5, 4},
         {9, 3},   {9, 8},   {17, 5},  {17, 16}, {33, 7},  {33, 32}, {60, 3},  {60, 59},
         {85, 85}, {86, 43}, {87, 2},  {87, 86}, {120, 61}, {200, 3}, {200, 100},
     };  // 大尺寸 gcdext 由 gcd 三路径交叉 + 贝祖恒等式覆盖
@@ -393,7 +394,52 @@ TEST_CASE("numth/gcdext", gcdext_large_cross) {
     }
 }
 
+TEST_CASE("numth/gcdext", gcdext_rejected_reduction) {
+    // X = B^(n-1)，a = 3X+1，b = 2X+1。高位归约成功，修补后公共长度却不变。
+    // -2a + 3b = 1 同时给出极小系数与 b 模 a 的逆元。
+    const mp_size_t sizes[] = {65, 66, 67, 68, 100, 128, 256, GCDEXT_HGCD_THRESHOLD, GCDEXT_HGCD_THRESHOLD + 1};
+    for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {
+        mp_size_t n = sizes[i];
+        mp_ptr a = alloc_limbs(5 * n), b = a + n, g = b + n, s = g + n, t = s + n;
+        lmmp_zero(a, 2 * n);
+        a[0] = b[0] = 1;
+        mp_ssize_t sn, tn;
+        a[n - 1] = 3;
+        b[n - 1] = 2;
+        mp_size_t gn = lmmp_gcdext_hgcd_(g, s, &sn, t, &tn, a, n, b, n);
+        TEST_CHECK_MSG(gn == 1 && g[0] == 1 && sn == -1 && s[0] == 2 && tn == 1 && t[0] == 3,
+                       "hgcd must preserve both inputs on rejection");
+        // -2a ≡ 1 (mod b)，b ≡ 1 (mod 8)，故 (a|b) = (-2|b) = 1。
+        TEST_CHECK_EQ(lmmp_jacobi_hgcd_(a, n, b, n), 1);
+        gn = lmmp_gcdext_(g, s, &sn, t, &tn, b, n, a, n);
+        TEST_CHECK_MSG(gn == 1 && g[0] == 1 && sn == 1 && s[0] == 3 && tn == -1 && t[0] == 2,
+                       "swapped Bezout coefficients");
+        TEST_CHECK_MSG(lmmp_modinv_(g, b, n, a, n) == 1 && g[0] == 3, "inverse after rejected reduction");
+        // 换低位使 2a - 3b = 1 且 b ≡ 3 (mod 8)，此时 (a|b) = -1。
+        a[0] = 5;
+        b[0] = 3;
+        TEST_CHECK_EQ(lmmp_jacobi_hgcd_(a, n, b, n), -1);
+        lmmp_free(a);
+    }
+}
+
+TEST_CASE("numth/gcdext", gcdext_large_window_quotient) {
+    // b = 7*B^2+1，a = q*b+1。对齐后 b 的窗口高半仅为 3，
+    // 直接以高半估商会严重低估。验证精确除法及恰好容量的输出。
+    const mp_limb_t q = (mp_limb_t)1 << 61;
+    mp_limb_t a[] = {q + 1, 0, 7 * q}, b[] = {1, 0, 7};
+    mp_limb_t g[4] = {0, 0, 0, 17}, s[4] = {0, 0, 0, 19}, t[4] = {0, 0, 0, 23};
+    mp_ssize_t sn, tn;
+    mp_size_t gn = lmmp_gcdext_lehmer_(g, s, &sn, t, &tn, a, 3, b, 3);
+    TEST_CHECK(gn == 1 && g[0] == 1 && sn == 1 && s[0] == 1 && tn == -1 && t[0] == q);
+    TEST_CHECK(g[3] == 17 && s[3] == 19 && t[3] == 23);
+    TEST_CHECK_EQ(lmmp_jacobi_lehmer_(a, 3, b, 3), 1);
+    TEST_CHECK(lmmp_gcd_lehmer_(b, a, 3, b, 3) == 1 && b[0] == 1);
+}
+
 void test_gcdext(void) {
+    TEST_RUN("numth/gcdext", gcdext_large_window_quotient);
+    TEST_RUN("numth/gcdext", gcdext_rejected_reduction);
     TEST_RUN("numth/gcdext", gcdext_11);
     TEST_RUN("numth/gcdext", gcdext_1);
     TEST_RUN("numth/gcdext", gcdext_2);

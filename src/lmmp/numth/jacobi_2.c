@@ -20,9 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/jacobi.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "numth/gcd.h"
+
 
 int lmmp_jacobi_22_(mp_srcptr ap, mp_srcptr bp) {
     lmmp_param_assert(ap != NULL);

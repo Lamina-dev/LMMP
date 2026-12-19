@@ -21,7 +21,7 @@
  */
 
 #include "cases.h"
-#include "impl/jacobi.h"
+#include "numth/gcd.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
@@ -378,6 +378,14 @@ TEST_CASE("numth/jacobi", jacobi_small_num_and_2) {
     }
 }
 
+TEST_CASE("numth/jacobi", jacobi_multi_denominator) {
+    /* b = 2^128+3, a = b+3。(a|b) = (3|b) = -1，截断分母则 (a|3) = 0。 */
+    const mp_limb_t a[] = {6, 0, 1}, b[] = {3, 0, 1};
+    TEST_CHECK_EQ(lmmp_jacobi_(a, 3, b, 3), -1);
+    TEST_CHECK_EQ(lmmp_jacobi_lehmer_(a, 3, b, 3), -1);
+    TEST_CHECK_EQ(lmmp_jacobi_hgcd_(a, 3, b, 3), -1);
+}
+
 TEST_CASE("numth/jacobi", jacobi_multi_cross_and_identities) {
     u64 seed = 0x2468ace13579bdf0ull;
     const mp_size_t T = JACOBI_HGCD_THRESHOLD;
@@ -657,6 +665,7 @@ void test_jacobi(void) {
     TEST_RUN("numth/jacobi", jacobi_22_shapes_and_cross);
     TEST_RUN("numth/jacobi", jacobi_1_multi_limb);
     TEST_RUN("numth/jacobi", jacobi_small_num_and_2);
+    TEST_RUN("numth/jacobi", jacobi_multi_denominator);
     TEST_RUN("numth/jacobi", jacobi_multi_cross_and_identities);
     TEST_RUN("numth/jacobi", jacobi_adversarial_directed);
 }
