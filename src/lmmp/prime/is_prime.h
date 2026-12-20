@@ -81,6 +81,14 @@ extern const mp_limb_t lmmp_ip2_trial_primes_[32][4];
 LMMP_NOINLINE bool lmmp_is_prime_uint_notrial_(mp_hlimb_t n);
 
 /**
+ * @brief u64 档免试除确定性素性内核
+ * @param n 待判断的数
+ * @warning n>2, n%2==1
+ * @return 若 n 为素数，返回 true，否则返回 false
+ */
+LMMP_NOINLINE bool lmmp_is_prime_ulong_notrial_(mp_limb_t n);
+
+/**
  * @brief SW-MR 无条件确定性素性测试（仅覆盖 [2^64, LMMP_IP2_SWBOUND)）
  * @param lo 待测奇数低 64 位
  * @param hi 待测奇数高 64 位
@@ -393,11 +401,18 @@ int lmmp_ip2_psquare_ll_(mp_limb_t lo, mp_limb_t hi);
 int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1);
 
 /**
+ * @brief 伪平方测试用完短表后，继续核对半指数幂为 -1 的见证
+ * @warning hi>0, lo%8==1，判素时须已通过对应范围的全部必测基底
+ * @return 找到见证或已排除所有可能的小素因子时返回 true，确认合数时返回 false
+ */
+bool lmmp_ip2_psquare_m1_(mp_limb_t lo, mp_limb_t hi);
+
+/**
  * @brief 复用基底 2 SPRP 蒙域预计算的 GRH-MR 确定性测试
  * @param n 待测 2-limb 奇数（须满足 hi >= LMMP_IP2_GRH_MIN_HI）
  * @param ninv n 对 B^2 的正逆元
  * @param R2 B^4 mod n
- * @return 0 = 合数；1 = GRH 条件下素数
+ * @return 0 = 合数；1 = 素数
  */
 int lmmp_ip2_grhmr_from_sprp2_(u128 n, u128 ninv, u128 R2);
 
@@ -441,8 +456,7 @@ static inline u128 ip2_mul_plain_small_(u128 v, mp_limb_t k, const ip2_small_ctx
     u128 p_lo = ((u128)qp1 << 64) | qp0;
     u128 r = t_lo - p_lo;
     mp_limb_t r2 = t2 - qp2 - (t_lo < p_lo);
-    lmmp_debug_assert(r2 <= 1);
-    lmmp_debug_assert(r2 + (mp_limb_t)(r >= ctx->n) <= 1);
+    lmmp_debug_assert(r2 <= 1 && (r2 == 0 || r < ctx->n));
     if (r2 || r >= ctx->n) r -= ctx->n;
     return r;
 }

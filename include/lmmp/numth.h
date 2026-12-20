@@ -31,7 +31,6 @@
 extern "C" {
 #endif // __cplusplus
 
-
 /**
  * @brief 计算 a 在2^32下的逆元
  * @param a 待求逆元
@@ -245,17 +244,10 @@ LMMP_API mp_size_t lmmp_gcd_2_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr
 LMMP_API mp_size_t lmmp_gcd_lehmer_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
 
 /**
- * @brief hgcd 变换矩阵
- * @note  / a \   / m00  m01 \   / a' \
- *        |   | = |          | * |    |
- *        \ b /   \ m10  m11 /   \ b' /
- *       其中 (a;b) 为 hgcd 入口数对，(a';b') 为归约后数对。矩阵元素均非负，
- *       det(M) = ±1，元素值不超过入口较大分量的规模。
- *       每个元素显式存储真实长度 n[i][j]（归一化，顶 limb 非零；
- *       n[i][j]==0 表示零元素），不做零填充：元素缓冲 [0, n[i][j]) 之外
- *       的内容无效，一切访问以长度为准。长度由库内计算过程显式维护
- *       （乘法进位/最高位），不做前导零扫描。
- *       各元素长度 <= alloc。
+ * @brief HGCD 变换矩阵 M，满足 (a, b)^T = M * (a', b')^T。
+ * @note 矩阵元素均为非负整数，行列式 det(M) 取值 [1|-1]，且各元素不超过入口较大分量的规模。
+ *       每个元素 [m[i][j],n[i][j]] 显式维护去除高位零后的真实长度，不超过 alloc；
+ *       零元素的长度 n[i][j] 为 0，数组 [m[i][j]+n[i][j], alloc-n[i][j]] 的内容未定义。
  */
 typedef struct {
     mp_ptr m[2][2];     /* 元素指针，各指向 alloc limbs 的连续区域 */
@@ -280,32 +272,29 @@ LMMP_API void lmmp_hgcd_matrix_init_(lmmp_hgcd_matrix_t* M, mp_size_t alloc);
 LMMP_API void lmmp_hgcd_matrix_free_(lmmp_hgcd_matrix_t* M);
 
 /**
- * @brief 半扩展欧几里得：将数对原地归约至约一半规模，并累积变换矩阵
- * @param M 变换矩阵（入口应为单位矩阵，出口满足 (a;b) = M*(a';b')）
- * @param ap 较大分量输入兼输出数组（长度为 n 个limb，出口保证较大者位于 ap）
- * @param bp 较小分量输入兼输出数组（长度为 n 个limb，允许高位零填充）
- * @param n ap,bp 的公共长度
+ * @brief 半扩展欧几里得（HGCD）：将数对原地归约至约一半规模，并累积变换矩阵 M。
+ * @param M 变换矩阵（入口应为单位矩阵，出口满足 (a, b)^T = M * (a', b')^T）
+ * @param ap 较大分量输入兼输出数组（长度为 n 个 limb，出口保证较大者位于 ap）
+ * @param bp 较小分量输入兼输出数组（长度为 n 个 limb，允许高位零填充）
+ * @param n ap 与 bp 的公共 limb 长度
  * @warning M!=NULL, ap!=NULL, bp!=NULL, sep(ap,bp), n>0, M->alloc>=n+2,
- *          ap[n-1]!=0（a 须归一化；bp 非全零，允许高位零填充），[ap,n]>[bp,n]（值序）
- * @return 归约后公共长度（成功时一般 <= n/2+2；若归约中遇到整除完成态会提前返回，
- *         此时 [bp,*] 可能已为 0，由调用者检查）；0 表示未做任何归约（M 保持单位矩阵）
- * @note gcd(a,b) = gcd(a',b')。渐进复杂度 O(M(n) log n)，M 为乘法复杂度。
- *       长输入下经由 lmmp_gcd_hgcd_ 使用；直接调用时注意 ap/bp 需要各自 n limbs 容量。
+ *          ap[n-1]!=0, bp 非全零（允许高位零填充）, [ap,n]>[bp,n]
+ * @return 归约后的公共长度（成功时一般不超过 n/2+2）；若未做任何归约则返回 0 并保持单位矩阵
+ * @note 归约保持 gcd(a, b) = gcd(a', b')。若归约过程中遇到整除则提前返回，
+ *       调用者应检查出口时第二分量是否为零。
  */
 LMMP_API mp_size_t lmmp_hgcd_(lmmp_hgcd_matrix_t* M, mp_ptr ap, mp_ptr bp, mp_size_t n);
 
 /**
- * @brief 计算两个无符号整数的最大公约数（hgcd 分治，长输入优选）
- * @param dst 结果指针（长度至少为 bn）
- * @param up 第一个无符号整数数组（长度为 un 个limb）
+ * @brief 计算两个无符号整数的最大公约数（HGCD 分治，适合长输入）
+ * @param dst 结果指针（容量至少为 vn 个 limb）
+ * @param up 第一个无符号整数数组（长度为 un 个 limb）
  * @param un 第一个无符号整数的 limb 长度
- * @param vp 第二个无符号整数数组（长度为 vn 个limb）
+ * @param vp 第二个无符号整数数组（长度为 vn 个 limb）
  * @param vn 第二个无符号整数的 limb 长度
- * @warning up!=NULL, un>=vn>0, vp!=NULL, dst!=NULL, eqsep(dst,[up|vp]), up[un-1]!=0, vp[vn-1]!=0
- * @return dst 的实际 limb 长度
- * @note 不平衡输入（un >= 2*vn）先做取模预归约将两数长度拉近，再进入
- *       分治主路径：不平衡时 hgcd 的阶段 A 递归失效，预归约普遍更快
- *      （越悬殊收益越大，见 hgcd.c 实现注）
+ * @warning up!=NULL, vp!=NULL, dst!=NULL, un>=vn>0, eqsep(dst,[up|vp]), up[un-1]!=0, vp[vn-1]!=0
+ * @return dst 的实际 limb 长度（去除高位零后的长度，至少为 1）
+ * @note 当 un >= 2*vn 时先做取余预归约，缩短两个操作数的长度差后再进入分治主路径。
  */
 LMMP_API mp_size_t lmmp_gcd_hgcd_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
 
@@ -322,122 +311,125 @@ LMMP_API mp_size_t lmmp_gcd_hgcd_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_src
 LMMP_API mp_size_t lmmp_gcd_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
 
 /**
- * @brief 扩展欧几里得（双 limb 标量）：g = gcd(u,v)，s*u + t*v = g
+ * @brief 求两个单 limb 无符号整数的最大公约数 g 及满足 s*u + t*v = g 的贝祖系数。
  * @param u 第一个无符号整数
  * @param v 第二个无符号整数
  * @param s 输出 u 的贝祖系数（带符号）
- * @param t 输出 v 的贝祖系数（带符号，可为 NULL 表示不需要）
- * @warning u!=0, v!=0, s!=NULL
+ * @param t 输出 v 的贝祖系数（带符号；可为 NULL 表示不需要该系数）
+ * @warning u!=0, v!=0, s!=NULL, sep(s,t)
  * @return 最大公约数 g
- * @note 取极小系数：|s| <= v/(2g)、|t| <= u/(2g)（由此唯一）。v|u 时 s=0、t=1
+ * @note 当 u != v 时，返回满足 |s| <= v/(2*g) 且 |t| <= u/(2*g) 的唯一极小系数
+ *       （若某项等号成立则平局取正）；当 u == v 时，取 s = 0, t = 1。
  */
 LMMP_API mp_limb_t lmmp_gcdext_11_(mp_limb_t u, mp_limb_t v, mp_slimb_t* s, mp_slimb_t* t);
 
 /**
- * @brief 扩展欧几里得（任意长度对单 limb）：g = gcd([up,un],v)，s*u + t*v = g
- * @param dstg 结果指针（长度为 1 个limb）
- * @param dsts u 的贝祖系数幅度（长度为 1 个limb，s==0 时写 0）
- * @param sn 输出 s 的带符号 limb 长度（[1|-1|0]）
- * @param dstt v 的贝祖系数幅度（长度至少为 un 个limb，可为 NULL 表示不需要）
- * @param tn 输出 t 的带符号 limb 长度（dstt==NULL 时忽略，可为 NULL）
- * @param up 第一个无符号整数指针
+ * @brief 扩展欧几里得（任意长度对单 limb）：求 g = gcd([up,un], v) 及满足 s*u + t*v = g 的极小贝祖系数。
+ * @param dstg 结果指针（长度为 1 个 limb）
+ * @param dsts u 的贝祖系数幅度（长度为 1 个 limb；s == 0 时写入 0）
+ * @param sn 输出 s 的带符号 limb 长度，取值 [1|-1|0]
+ * @param dstt v 的贝祖系数幅度（容量至少为 un 个 limb；可为 NULL 表示不需要该系数）
+ * @param tn 输出 t 的带符号 limb 长度（dstt == NULL 时忽略，可为 NULL）
+ * @param up 第一个无符号整数指针（长度为 un 个 limb）
  * @param un 第一个无符号整数的 limb 长度
  * @param v 第二个无符号整数（单 limb）
- * @warning up!=NULL, un>0, v!=0, dstg!=NULL, dsts!=NULL, sn!=NULL, sep([dsts|dstt],dstg)
- * @return g 的 limb 长度（恒 1）
- * @note 取极小系数 |s| <= v/(2g)（单 limb）、|t| <= u/(2g)。v|[up,un] 时 s=0、t=1。
- *       dstg 允许与 up 别名（eqsep）；dsts/dstt 在 up 的所有读取完成后才写入
+ * @warning up!=NULL, un>0, v!=0, dstg!=NULL, dsts!=NULL, sn!=NULL,
+ *          (dstt==NULL || tn!=NULL), sep(dstg,dsts,dstt), sep(sn,tn),
+ *          sep([sn|tn],[dstg|dsts|dstt|up]), eqsep([dstg|dsts|dstt],up)
+ * @return g 的 limb 长度（恒为 1）
+ * @note 极小系数选取规则见 lmmp_gcdext_11_。当 v 整除 [up,un] 时取 s = 0, t = 1。
+ *       所有输出缓冲都在读取完 up 之后才写入，因此 dstg、dsts、dstt 允许与 up 为同一块内存，
+ *       但三个输出缓冲区之间以及 sn 与 tn 之间必须完全分离。
  */
 LMMP_API mp_size_t lmmp_gcdext_1_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp_ssize_t* tn,
-                                  mp_srcptr up, mp_size_t un, mp_limb_t v);
+    mp_srcptr up, mp_size_t un, mp_limb_t v);
 
 /**
- * @brief 扩展欧几里得（任意长度对双 limb）：g = gcd([up,un],[vp,2])，s*u + t*v = g
- * @param dstg 结果指针（长度至少为 2 个limb）
- * @param dsts u 的贝祖系数幅度（长度至少为 2 个limb，s==0 时写 0）
- * @param sn 输出 s 的带符号 limb 长度
- * @param dstt v 的贝祖系数幅度（长度至少为 un 个limb，可为 NULL）
- * @param tn 输出 t 的带符号 limb 长度（dstt==NULL 时忽略）
- * @param up 第一个无符号整数指针
+ * @brief 扩展欧几里得（任意长度对双 limb）：求 g = gcd([up,un], [vp,2]) 及满足 s*u + t*v = g 的极小贝祖系数。
+ * @param dstg 结果指针（容量至少为 2 个 limb）
+ * @param dsts u 的贝祖系数幅度（容量至少为 2 个 limb；s == 0 时写入 0）
+ * @param sn 输出 s 的带符号 limb 长度（符号表示 s 的正负，绝对值为幅度长度）
+ * @param dstt v 的贝祖系数幅度（容量至少为 un 个 limb；可为 NULL 表示不需要该系数）
+ * @param tn 输出 t 的带符号 limb 长度（dstt == NULL 时忽略，可为 NULL）
+ * @param up 第一个无符号整数指针（长度为 un 个 limb）
  * @param un 第一个无符号整数的 limb 长度
- * @param vp 第二个无符号整数指针（长度为 2）
+ * @param vp 第二个无符号整数指针（长度为 2 个 limb）
  * @warning up!=NULL, un>2, vp!=NULL, vp[1]!=0, dstg!=NULL, dsts!=NULL, sn!=NULL,
- *          sep([dsts|dstt],dstg)
- * @return g 的实际 limb 长度
- * @note 取极小系数（同 lmmp_gcdext_11_ 注）。经 lmmp_mod_2_ 预归约后转
- *       lmmp_gcdext_lehmer_（无独立 2x2 核）。dstg 允许与 [up|vp] 别名
+ *          (dstt==NULL || tn!=NULL), sep(dstg,dsts,dstt), sep(sn,tn),
+ *          sep([sn|tn],[dstg|dsts|dstt|up|vp]), eqsep([dstg|dsts|dstt],[up|vp])
+ * @return g 的实际 limb 长度（1 或 2）
+ * @note 极小系数选取规则见 lmmp_gcdext_11_。当 [vp,2] 整除 [up,un] 时取 s = 0, t = 1。
+ *       所有输出缓冲都在读取完 up 与 vp 之后才写入，三个输出缓冲区之间以及 sn 与 tn 之间必须完全分离。
  */
 LMMP_API mp_size_t lmmp_gcdext_2_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp_ssize_t* tn,
-                                  mp_srcptr up, mp_size_t un, mp_srcptr vp);
+    mp_srcptr up, mp_size_t un, mp_srcptr vp);
 
 /**
- * @brief 扩展欧几里得（Lehmer 算法）：g = gcd(u,v)，s*u + t*v = g
- * @param dstg 结果指针（长度至少为 min(un,vn)）
- * @param dsts u 的贝祖系数幅度（长度至少为 vn 个limb，s==0 时写 0）
- * @param sn 输出 s 的带符号 limb 长度（[1|-1|0]）
- * @param dstt v 的贝祖系数幅度（长度至少为 un 个limb，可为 NULL 表示不需要）
- * @param tn 输出 t 的带符号 limb 长度（dstt==NULL 时忽略，可为 NULL）
- * @param up 第一个无符号整数指针
+ * @brief 扩展欧几里得（Lehmer 算法）：求 g = gcd([up,un], [vp,vn]) 及满足 s*u + t*v = g 的极小贝祖系数。
+ * @param dstg 结果指针（容量至少为 min(un,vn) 个 limb）
+ * @param dsts u 的贝祖系数幅度（容量至少为 vn 个 limb；s == 0 时写入 0）
+ * @param sn 输出 s 的带符号 limb 长度（符号表示 s 的正负，绝对值为幅度长度）
+ * @param dstt v 的贝祖系数幅度（容量至少为 un 个 limb；可为 NULL 表示不需要该系数）
+ * @param tn 输出 t 的带符号 limb 长度（dstt == NULL 时忽略，可为 NULL）
+ * @param up 第一个无符号整数指针（长度为 un 个 limb）
  * @param un 第一个无符号整数的 limb 长度
- * @param vp 第二个无符号整数指针
+ * @param vp 第二个无符号整数指针（长度为 vn 个 limb）
  * @param vn 第二个无符号整数的 limb 长度
  * @warning up!=NULL, un>0, vp!=NULL, vn>0, dstg!=NULL, dsts!=NULL, sn!=NULL,
- *          up[un-1]!=0, vp[vn-1]!=0, sep([dsts|dstt],dstg)
- * @return g 的实际 limb 长度
- * @note 取极小系数（同 lmmp_gcdext_11_ 注）。un/vn 任意大小关系（内部值序
- *       归一化，系数按原参数序输出）。归约骨架与 gcd_lehmer.c 同构，共因子
- *       走单行跟踪（GMP 行向量思想）：全程保持 V = u0*a + u1*b（行元素非负，
- *       a;b 为当前数对），t 在输出相位经恒等式导出（dstt==NULL 时跳过）。
- *       dstg 允许与 [up|vp] 别名（eqsep）；dsts/dstt 在 up/vp 的所有读取
- *       完成后才写入
+ *          (dstt==NULL || tn!=NULL), up[un-1]!=0, vp[vn-1]!=0,
+ *          sep(dstg,dsts,dstt), sep(sn,tn),
+ *          sep([sn|tn],[dstg|dsts|dstt|up|vp]), eqsep([dstg|dsts|dstt],[up|vp])
+ * @return g 的实际 limb 长度（去除高位零后的长度，至少为 1）
+ * @note 极小系数选取规则见 lmmp_gcdext_11_，且按原参数顺序 (u, v) 输出；
+ *       un 与 vn 的大小关系任意。所有输出缓冲都在读取完 up 与 vp 之后才写入。
  */
 LMMP_API mp_size_t lmmp_gcdext_lehmer_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp_ssize_t* tn,
-                                       mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
+    mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
 
 /**
- * @brief 扩展欧几里得（hgcd 分治，长输入优选）：g = gcd(u,v)，s*u + t*v = g
- * @param dstg 结果指针（长度至少为 min(un,vn)）
- * @param dsts u 的贝祖系数幅度（长度至少为 vn 个limb，s==0 时写 0）
- * @param sn 输出 s 的带符号 limb 长度（[1|-1|0]）
- * @param dstt v 的贝祖系数幅度（长度至少为 un 个limb，可为 NULL）
- * @param tn 输出 t 的带符号 limb 长度（dstt==NULL 时忽略）
- * @param up 第一个无符号整数指针
+ * @brief 扩展欧几里得（HGCD 分治，适合长输入）：求 g = gcd([up,un], [vp,vn]) 及满足 s*u + t*v = g 的极小贝祖系数。
+ * @param dstg 结果指针（容量至少为 min(un,vn) 个 limb）
+ * @param dsts u 的贝祖系数幅度（容量至少为 vn 个 limb；s == 0 时写入 0）
+ * @param sn 输出 s 的带符号 limb 长度（符号表示 s 的正负，绝对值为幅度长度）
+ * @param dstt v 的贝祖系数幅度（容量至少为 un 个 limb；可为 NULL 表示不需要该系数）
+ * @param tn 输出 t 的带符号 limb 长度（dstt == NULL 时忽略，可为 NULL）
+ * @param up 第一个无符号整数指针（长度为 un 个 limb）
  * @param un 第一个无符号整数的 limb 长度
- * @param vp 第二个无符号整数指针
+ * @param vp 第二个无符号整数指针（长度为 vn 个 limb）
  * @param vn 第二个无符号整数的 limb 长度
  * @warning up!=NULL, un>0, vp!=NULL, vn>0, dstg!=NULL, dsts!=NULL, sn!=NULL,
- *          up[un-1]!=0, vp[vn-1]!=0, sep([dsts|dstt],dstg)
- * @return g 的实际 limb 长度
- * @note 取极小系数（同 lmmp_gcdext_11_ 注）。un/vn 任意大小关系（内部值序
- *       归一化，系数按原参数序输出）。GMP mpn_gcdext 结构：初始一次取模
- *       （商丢弃，共因子无损），主循环对高位片调库内 hgcd 核 + 低位修补，
- *       单行 (u0,u1) 共因子跟踪（V = u0*a + u1*b，每轮 4 次行乘），降至
- *       阈值下转 lmmp_gcdext_lehmer_；t 在输出相位经恒等式导出。
- *       dstg 允许与 [up|vp] 别名（eqsep）
+ *          (dstt==NULL || tn!=NULL), up[un-1]!=0, vp[vn-1]!=0,
+ *          sep(dstg,dsts,dstt), sep(sn,tn),
+ *          sep([sn|tn],[dstg|dsts|dstt|up|vp]), eqsep([dstg|dsts|dstt],[up|vp])
+ * @return g 的实际 limb 长度（去除高位零后的长度，至少为 1）
+ * @note 极小系数选取规则见 lmmp_gcdext_11_，且按原参数顺序 (u, v) 输出；
+ *       un 与 vn 的大小关系任意。所有输出缓冲都在读取完 up 与 vp 之后才写入。
  */
 LMMP_API mp_size_t lmmp_gcdext_hgcd_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp_ssize_t* tn,
-                                     mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
+    mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
 
 /**
- * @brief 扩展欧几里得（通用分发入口）：g = gcd(u,v)，s*u + t*v = g
- * @param dstg 结果指针（长度至少为 min(un,vn)）
- * @param dsts u 的贝祖系数幅度（长度至少为 vn 个limb）
- * @param sn 输出 s 的带符号 limb 长度
- * @param dstt v 的贝祖系数幅度（长度至少为 un 个limb，可为 NULL）
- * @param tn 输出 t 的带符号 limb 长度（dstt==NULL 时忽略）
- * @param up 第一个无符号整数指针
+ * @brief 扩展欧几里得（通用分发入口）：求 g = gcd([up,un], [vp,vn]) 及满足 s*u + t*v = g 的极小贝祖系数。
+ * @param dstg 结果指针（容量至少为 min(un,vn) 个 limb）
+ * @param dsts u 的贝祖系数幅度（容量至少为 vn 个 limb；s == 0 时写入 0）
+ * @param sn 输出 s 的带符号 limb 长度（符号表示 s 的正负，绝对值为幅度长度）
+ * @param dstt v 的贝祖系数幅度（容量至少为 un 个 limb；可为 NULL 表示不需要该系数）
+ * @param tn 输出 t 的带符号 limb 长度（dstt == NULL 时忽略，可为 NULL）
+ * @param up 第一个无符号整数指针（长度为 un 个 limb）
  * @param un 第一个无符号整数的 limb 长度
- * @param vp 第二个无符号整数指针
+ * @param vp 第二个无符号整数指针（长度为 vn 个 limb）
  * @param vn 第二个无符号整数的 limb 长度
  * @warning up!=NULL, un>0, vp!=NULL, vn>0, dstg!=NULL, dsts!=NULL, sn!=NULL,
- *          up[un-1]!=0, vp[vn-1]!=0, sep([dsts|dstt],dstg)
- * @return g 的实际 limb 长度
- * @note vn==1 转 lmmp_gcdext_1_、vn==2（un>2）转 lmmp_gcdext_2_，两侧均
- *       超过 GCD_HGCD_THRESHOLD 转 lmmp_gcdext_hgcd_（分治），否则
- *       lmmp_gcdext_lehmer_。dstg 允许与 [up|vp] 别名
+ *          (dstt==NULL || tn!=NULL), up[un-1]!=0, vp[vn-1]!=0,
+ *          sep(dstg,dsts,dstt), sep(sn,tn),
+ *          sep([sn|tn],[dstg|dsts|dstt|up|vp]), eqsep([dstg|dsts|dstt],[up|vp])
+ * @return g 的实际 limb 长度（去除高位零后的长度，至少为 1）
+ * @note vn == 1 时转入 lmmp_gcdext_1_；vn == 2 且 un > 2 时转入 lmmp_gcdext_2_；
+ *       两侧长度均达到 GCDEXT_HGCD_THRESHOLD 时使用 HGCD 分治，否则使用 Lehmer 算法。
+ *       极小系数按原参数顺序输出，选取规则见 lmmp_gcdext_11_。
  */
 LMMP_API mp_size_t lmmp_gcdext_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp_ssize_t* tn,
-                                mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
+    mp_srcptr up, mp_size_t un, mp_srcptr vp, mp_size_t vn);
 
 /**
  * @brief 模逆元（单 limb）：求 u^{-1} mod m
@@ -461,6 +453,87 @@ LMMP_API mp_limb_t lmmp_modinv_ulong_(mp_limb_t u, mp_limb_t m);
  * @note 结果落在 [0,m)。mn==1 时约化为标量路径。dst 允许与 up 别名（eqsep）
  */
 LMMP_API mp_size_t lmmp_modinv_(mp_ptr dst, mp_srcptr up, mp_size_t un, mp_srcptr mp, mp_size_t mn);
+
+/**
+ * @brief 计算单 limb 无符号整数的 Jacobi 符号 (a | b)
+ * @param a 分子（无符号单 limb）
+ * @param b 分母（正奇数）
+ * @warning b>1, b%2==1
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_11_(mp_limb_t a, mp_limb_t b);
+
+/**
+ * @brief 计算单 limb 有符号分子的 Jacobi 符号 (a | b)
+ * @param a 分子（有符号单 limb）
+ * @param b 分母（正奇数）
+ * @warning b>1, b%2==1
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_s11_(mp_slimb_t a, mp_limb_t b);
+
+/**
+ * @brief 计算双 limb 无符号整数的 Jacobi 符号 ([ap,2] | [bp,2])
+ * @param ap 分子指针（长度为 2 个 limb）
+ * @param bp 分母指针（长度为 2 个 limb）
+ * @warning ap!=NULL, bp!=NULL, bp[0]%2==1, (bp[1]|bp[0]>>1)!=0, (ap[1]|bp[1])!=0
+ * @note 支持一方高 limb 为 0 的混合形态，但两输入高 limb 不可同时为 0
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_22_(mp_srcptr ap, mp_srcptr bp);
+
+/**
+ * @brief 计算任意长度无符号整数对单 limb 正奇数的 Jacobi 符号 ([ap,an] | b)
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param b 分母（正奇数）
+ * @warning ap!=NULL, an>0, b>1, b%2==1
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_1_(mp_srcptr ap, mp_size_t an, mp_limb_t b);
+
+/**
+ * @brief 计算任意长度无符号整数对双 limb 正奇数的 Jacobi 符号 ([ap,an] | [bp,2])
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param bp 分母指针（长度为 2 个 limb）
+ * @warning ap!=NULL, an>2, ap[an-1]!=0, bp!=NULL, bp[1]!=0, bp[0]%2==1
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_2_(mp_srcptr ap, mp_size_t an, mp_srcptr bp);
+
+/**
+ * @brief 计算任意长度无符号整数的 Jacobi 符号（Lehmer 算法）
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param bp 分母指针（长度为 bn 个 limb）
+ * @param bn 分母的 limb 长度
+ * @warning ap!=NULL, an>0, ap[an-1]!=0, bp!=NULL, bn>0, bp[bn-1]!=0, bp[0]%2==1, (bn>1 || bp[0]>1)
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_lehmer_(mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
+
+/**
+ * @brief 计算任意长度无符号整数的 Jacobi 符号（hgcd 分治，长输入优选）
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param bp 分母指针（长度为 bn 个 limb）
+ * @param bn 分母的 limb 长度
+ * @warning ap!=NULL, an>0, ap[an-1]!=0, bp!=NULL, bn>0, bp[bn-1]!=0, bp[0]%2==1, (bn>1 || bp[0]>1)
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_hgcd_(mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
+
+/**
+ * @brief 计算任意长度无符号整数的 Jacobi 符号（通用分发入口）
+ * @param ap 分子指针（长度为 an 个 limb）
+ * @param an 分子的 limb 长度
+ * @param bp 分母指针（长度为 bn 个 limb）
+ * @param bn 分母的 limb 长度
+ * @warning ap!=NULL, an>0, ap[an-1]!=0, bp!=NULL, bn>0, bp[bn-1]!=0, bp[0]%2==1, (bn>1 || bp[0]>1)
+ * @return Jacobi 符号值（[-1|0|1]）
+ */
+LMMP_API int lmmp_jacobi_(mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
 
 /**
  * @brief 计算两个无符号整数的乘积，对mod取模，商放入 q 中

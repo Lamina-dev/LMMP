@@ -33,7 +33,7 @@
 // ======================================
 // lmmp_mul_hard_1_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_1_)
+ASM_FUNC(lmmp_mul_hard_1_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_1_):
     ldr     x3, [x1]
@@ -46,7 +46,7 @@ ASM_GSYM(lmmp_mul_hard_1_):
 // ======================================
 // lmmp_mul_hard_2_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_2_)
+ASM_FUNC(lmmp_mul_hard_2_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_2_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -82,7 +82,7 @@ ASM_GSYM(lmmp_mul_hard_2_):
 // ======================================
 // lmmp_mul_hard_3_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_3_)
+ASM_FUNC(lmmp_mul_hard_3_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_3_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -152,7 +152,7 @@ ASM_GSYM(lmmp_mul_hard_3_):
 // ======================================
 // lmmp_mul_hard_4_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_4_)
+ASM_FUNC(lmmp_mul_hard_4_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_4_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -260,7 +260,7 @@ ASM_GSYM(lmmp_mul_hard_4_):
 // ======================================
 // lmmp_mul_hard_5_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_5_)
+ASM_FUNC(lmmp_mul_hard_5_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_5_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -428,7 +428,7 @@ ASM_GSYM(lmmp_mul_hard_5_):
 // ======================================
 // lmmp_mul_hard_6_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_6_)
+ASM_FUNC(lmmp_mul_hard_6_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_6_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -654,7 +654,7 @@ ASM_GSYM(lmmp_mul_hard_6_):
 // ======================================
 // lmmp_mul_hard_7_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_7_)
+ASM_FUNC(lmmp_mul_hard_7_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_7_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -964,7 +964,7 @@ ASM_GSYM(lmmp_mul_hard_7_):
 // ======================================
 // lmmp_mul_hard_8_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_8_)
+ASM_FUNC(lmmp_mul_hard_8_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_8_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -1354,7 +1354,7 @@ ASM_GSYM(lmmp_mul_hard_8_):
 // ======================================
 // lmmp_mul_hard_9_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_9_)
+ASM_FUNC(lmmp_mul_hard_9_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_9_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -1854,7 +1854,7 @@ ASM_GSYM(lmmp_mul_hard_9_):
 // ======================================
 // lmmp_mul_hard_10_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_10_)
+ASM_FUNC(lmmp_mul_hard_10_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_10_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -2454,7 +2454,7 @@ ASM_GSYM(lmmp_mul_hard_10_):
 // ======================================
 // lmmp_mul_hard_11_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_11_)
+ASM_FUNC(lmmp_mul_hard_11_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_11_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -3188,7 +3188,7 @@ ASM_GSYM(lmmp_mul_hard_11_):
 // ======================================
 // lmmp_mul_hard_12_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_12_)
+ASM_FUNC(lmmp_mul_hard_12_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_12_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -4044,7 +4044,7 @@ ASM_GSYM(lmmp_mul_hard_12_):
 // ======================================
 // lmmp_mul_hard_13_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_13_)
+ASM_FUNC(lmmp_mul_hard_13_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_13_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -5060,7 +5060,7 @@ ASM_GSYM(lmmp_mul_hard_13_):
 // ======================================
 // lmmp_mul_hard_14_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_14_)
+ASM_FUNC(lmmp_mul_hard_14_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_14_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -6218,7 +6218,7 @@ ASM_GSYM(lmmp_mul_hard_14_):
 // ======================================
 // lmmp_mul_hard_15_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_15_)
+ASM_FUNC(lmmp_mul_hard_15_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_15_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -7560,7 +7560,7 @@ ASM_GSYM(lmmp_mul_hard_15_):
 // ======================================
 // lmmp_mul_hard_16_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_16_)
+ASM_FUNC(lmmp_mul_hard_16_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_16_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -9066,7 +9066,7 @@ ASM_GSYM(lmmp_mul_hard_16_):
 // ======================================
 // lmmp_mul_hard_17_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_17_)
+ASM_FUNC(lmmp_mul_hard_17_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_17_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -10782,7 +10782,7 @@ ASM_GSYM(lmmp_mul_hard_17_):
 // ======================================
 // lmmp_mul_hard_18_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_18_)
+ASM_FUNC(lmmp_mul_hard_18_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_18_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1
@@ -12682,7 +12682,7 @@ ASM_GSYM(lmmp_mul_hard_18_):
 // ======================================
 // lmmp_mul_hard_19_
 // ======================================
-.globl ASM_GSYM(lmmp_mul_hard_19_)
+ASM_FUNC(lmmp_mul_hard_19_)
 .p2align 4
 ASM_GSYM(lmmp_mul_hard_19_):
     // x0=dst x1=numa x2=numb x4=v0 x5=v1 x12=cy0 x13=cy1

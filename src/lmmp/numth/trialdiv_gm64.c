@@ -42,16 +42,25 @@ LMMP_MUTEX_DEFINE(trialdiv_gm64_lock);
  * @brief 将 64 位 Granlund-Montgomery 试除表扩容至至少覆盖前 cnt 个素数
  * @param cnt 目标素数个数（<= PRIME_SHORT_TABLE_SIZE）
  */
-static void trialdiv_gm64_extend_(mp_qlimb_t cnt) {
+static void trialdiv_gm64_extend_locked_(mp_qlimb_t cnt) {
     const mp_qlimb_t old_cnt = lmmp_load_acquire(&G_gm64.ready_cnt);
-    if (cnt <= old_cnt) return;
-    lmmp_debug_assert(cnt <= PRIME_SHORT_TABLE_SIZE);
+    lmmp_debug_assert(old_cnt < cnt && cnt <= PRIME_SHORT_TABLE_SIZE);
     trialdiv_gm64* gm = lmmp_grow_hardware_buffer(
         &G_gm64.storage,
         (size_t)cnt * sizeof(trialdiv_gm64),
         PRIME_SHORT_TABLE_SIZE * sizeof(trialdiv_gm64)
     );
-    for (mp_qlimb_t j = old_cnt; j < cnt; ++j) {
+    mp_qlimb_t j = old_cnt;
+    for (; j + 8 <= cnt; j += 8) {
+        mp_limb_t ps[8], invs[8];
+        for (int k = 0; k < 8; ++k) ps[k] = prime_short_table[j + k];
+        lmmp_binvert_ulong_x8_(invs, ps);
+        for (int k = 0; k < 8; ++k) {
+            gm[j + k].inv = invs[k];
+            gm[j + k].bound = LIMB_MAX / ps[k];
+        }
+    }
+    for (; j < cnt; ++j) {
         mp_limb_t p = prime_short_table[j];
         gm[j].inv = lmmp_binvert_ulong_(p);
         gm[j].bound = LIMB_MAX / p;
@@ -59,14 +68,18 @@ static void trialdiv_gm64_extend_(mp_qlimb_t cnt) {
     lmmp_store_release(&G_gm64.ready_cnt, cnt);
 }
 
-const trialdiv_gm64* lmmp_trialdiv_gm64_get_(mp_qlimb_t cnt) {
-    lmmp_param_assert(cnt <= PRIME_SHORT_TABLE_SIZE);
+void lmmp_trialdiv_gm64_extend_(mp_qlimb_t cnt) {
+    lmmp_param_assert(cnt > 1 && cnt <= PRIME_SHORT_TABLE_SIZE);
     if (lmmp_load_acquire(&G_gm64.ready_cnt) < cnt) {
         lmmp_mutex_lock(&trialdiv_gm64_lock);
         if (lmmp_load_acquire(&G_gm64.ready_cnt) < cnt)
-            trialdiv_gm64_extend_(cnt);
+            trialdiv_gm64_extend_locked_(cnt);
         lmmp_mutex_unlock(&trialdiv_gm64_lock);
     }
+}
+
+const trialdiv_gm64* lmmp_trialdiv_gm64_get_(mp_qlimb_t cnt) {
+    lmmp_trialdiv_gm64_extend_(cnt);
     return G_gm64.storage.data;
 }
 

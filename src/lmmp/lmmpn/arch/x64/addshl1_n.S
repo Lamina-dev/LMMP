@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_addshl1_n_
 // ======================================
-.globl ASM_GSYM(lmmp_addshl1_n_)
+ASM_FUNC(lmmp_addshl1_n_)
 .p2align 4
 ASM_GSYM(lmmp_addshl1_n_):
 

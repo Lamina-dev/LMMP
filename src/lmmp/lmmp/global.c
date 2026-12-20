@@ -49,6 +49,13 @@ LMMP_STATIC_ASSERT(LIMB_B_2 == ((mp_limb_t)1 << (LIMB_BITS - 1)) && LIMB_B_4 == 
 LMMP_STATIC_ASSERT(LMMP_BITSET_BITS == sizeof(lmmp_bitset_t) * 8 && LMMP_BITSET_BYTES == sizeof(lmmp_bitset_t),
                    "bitset macros must match lmmp_bitset_t width");
 
+#define LMMP_TRIALDIV_PREWARM_CNT ((mp_qlimb_t)205)
+#define LMMP_TRIALDIV_GM64_PREWARM_CNT ((mp_qlimb_t)256)
+
+LMMP_STATIC_ASSERT(LMMP_TRIALDIV_PREWARM_CNT <= PRIME_SHORT_TABLE_SIZE, "trialdiv prewarm count exceeds prime table");
+LMMP_STATIC_ASSERT(LMMP_TRIALDIV_GM64_PREWARM_CNT <= PRIME_SHORT_TABLE_SIZE,
+                   "trialdiv gm64 prewarm count exceeds prime table");
+
 /* 进程引用计数：三张常量表进程共享，计数归零才释放。
  * init 用线程局部标志保证每线程只计一次（幂等）；deinit 无条件减一。
  * 锁序恒为 lifecycle_lock → 各表锁。 */
@@ -61,6 +68,9 @@ void lmmp_global_init(void) {
     if (!lifecycle_counted) {
         lifecycle_counted = true;
         atomic_fetch_add_explicit(&lifecycle_refs, 1, memory_order_acq_rel);
+        /* 预热试除两表的首硬件页，消除小规模试除的首次冷启动开销。 */
+        lmmp_trialdiv_extend_(LMMP_TRIALDIV_PREWARM_CNT);
+        lmmp_trialdiv_gm64_extend_(LMMP_TRIALDIV_GM64_PREWARM_CNT);
     }
 }
 

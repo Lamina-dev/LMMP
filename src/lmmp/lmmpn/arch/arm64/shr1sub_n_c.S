@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_shr1sub_nc_
 // ======================================
-.globl ASM_GSYM(lmmp_shr1sub_nc_)
+ASM_FUNC(lmmp_shr1sub_nc_)
 .p2align 2
 ASM_GSYM(lmmp_shr1sub_nc_):
     cmp     xzr, x4                 // C = (c == 0)
@@ -40,7 +40,7 @@ ASM_GSYM(lmmp_shr1sub_nc_):
 // ======================================
 // lmmp_shr1sub_n_
 // ======================================
-.globl ASM_GSYM(lmmp_shr1sub_n_)
+ASM_FUNC(lmmp_shr1sub_n_)
 .p2align 2
 ASM_GSYM(lmmp_shr1sub_n_):
     cmp     xzr, xzr                // 0 - 0: C = 1, borrow = 0

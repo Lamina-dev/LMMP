@@ -35,10 +35,12 @@ void test_fib(void);
 void test_gcd(void);
 void test_gcd_lehmer(void);
 void test_gcdext(void);
+void test_jacobi(void);
 void test_modinv(void);
 void test_nthroot(void);
 void test_pow(void);
 void test_powmod(void);
 void test_sqrt(void);
+void test_trialdiv(void);
 
 #endif

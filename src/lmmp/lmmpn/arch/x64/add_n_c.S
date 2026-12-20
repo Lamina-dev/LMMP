@@ -35,7 +35,7 @@
 // ======================================
 // lmmp_add_nc_
 // ======================================
-.globl ASM_GSYM(lmmp_add_nc_)
+ASM_FUNC(lmmp_add_nc_)
 .p2align 4
 ASM_GSYM(lmmp_add_nc_):
 #ifdef LMMP_WINDOWS
@@ -48,7 +48,7 @@ ASM_GSYM(lmmp_add_nc_):
 // ======================================
 // lmmp_add_n_
 // ======================================
-.globl ASM_GSYM(lmmp_add_n_)
+ASM_FUNC(lmmp_add_n_)
 .p2align 4
 ASM_GSYM(lmmp_add_n_):
     xor     r10, r10               // carry = 0

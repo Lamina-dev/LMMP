@@ -20,54 +20,18 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-/*
-    强度分档（strength ∈ [0,7]，随机基底取自全局 RNG）。随机轮分两层：
-    先跑至多 x 轮 1 limb 基底（a ∈ [3,B) 均匀，单轮最廉，尽早拒判），再跑
-    至多 y 轮全域（n limb，[2,n-2] 均匀）基底：
-        档 | 基底2 MR  | 1 limb 轮 | n limb 轮 | 强 Lucas
-        0  |    √     |     3     |     2     |    -
-        1  |    √     |     4     |     3     |    -
-        2  |    √     |     5     |     4     |    -
-        3  |    √     |     6     |     5     |    -
-        4  |    √     |     -     |     -     |    √
-        5  |    √     |     2     |     0     |    √
-        6  |    √     |     3     |     1     |    √
-        7  |    √     |     4     |     2     |    √
-    各档均先做基底 2 特化 MR；"至多 N 轮"指任一轮检出合数即提前终止，
-    实际执行轮数不超过 N。试除上界按输入长度 nn 的成本模型自适应计算
-    （饱和至 65535），不再绑定固定表。
-    各档独立基底轮总数（含基底 2）为 s0..s3 = 6/8/10/12、s4..s7 = 1/3/5/7；
-    1 limb 基底空间仅 2^64，由 AGP 定理（无穷多合数的最小 MR 见证
-    > (log n)^(1/3)）知窄基底类的最坏/对抗情形弱于全宽随机轮，本"1+n"
-    搭配定位于随机候选（keygen）场景。
-*/
-
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "impl/powmod.h"
 #include "impl/rand_state.h"
 #include "impl/tmp_alloc.h"
-#include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/mprand.h"
 #include "lmmp/numth.h"
 #include "lmmp/prime.h"
+#include "prime/prime_ctx_n.h"
 
-
-/* 1 limb 基底随机 MR 轮数上限（检出合数提前终止） */
-static const mp_byte_t ipn_r1_rounds[8] = {3, 4, 5, 6, 0, 2, 3, 4};
-
-/* 全域（n limb，[2,n-2] 均匀）基底随机 MR 轮数上限（检出合数提前终止） */
-static const mp_byte_t ipn_rn_rounds[8] = {2, 3, 4, 5, 0, 0, 1, 2};
-
-/* 试除上界成本模型：单轮基底 2 SPRP 约 O(nn*M(nn))，每块试除约 O(nn)，
-   最优点满足 B*(ln B)^2 ∝ M(nn)，以 16*nn^2 + 150 近似并饱和至 65535 */
-static inline mp_qlimb_t ipn_trial_bound(mp_size_t nn) {
-    mp_limb_t u = (mp_limb_t)(nn > 65535 ? 65535 : nn);
-    mp_limb_t b = u * u * 16 + 150;
-    return (mp_qlimb_t)(b > 65535 ? 65535 : b);
-}
 
 /* 蒙域加倍 x+x-m。值 < 2m：进位回绕（2x >= B^n）时 B^n 与 m 的差额由
    减法借位在 B^n 下恰巧抵消，回绕结果即 2x-m（见 prob_prime_2.c mont2_dbl）*/
@@ -123,30 +87,9 @@ static inline mp_size_t ipn_norm_(mp_srcptr dp, mp_size_t dn) {
     return dn;
 }
 
-/**
- * @brief 单轮 Rabin-Miller 强伪素数测试（大于 128 位，基底硬编码为 2）
- * @param mc 蒙域上下文（含 one/m1，已完成 lmmp_mont_init_）
- * @param d (n-1)>>t（奇，探测梯子的指数窗口）
- * @param dbits d 的位长
- * @param t v2(n-1)
- * @param u 梯子累加器兼探测载体（mc->n 个limb）
- * @param prod 工作区（2*mc->n 个limb，平方全积，出口被破坏）
- * @warning sep(u,prod), sep([u|prod], mc 内各缓冲区)
- * @note 蒙域 L2R 梯子：u = 2^d（蒙域剩余）。基底 2 特化为"平方 + 倍加"
- *       （蒙域乘 2 即剩余加倍 2*R ≡ 倍加，O(n) 替代一次 M(n) 蒙乘，蒙域 2
- *       由 one 倍加而来，免去基底入蒙域的 redcify 除法）。蒙域基准
- *       one = B^n mod n 与 m1 = n - one（即 -1 的蒙域剩余）二次探测：
- *       y ∈ {1,-1} 或 y^(2^j) = -1（0 < j < t，n-1 = d*2^t）
- * @return 1 = 通过基 2 的 Miller-Rabin 测试；0 = 合数
- */
-static int ipn_sprp_base2_(
-    lmmp_mont_t* restrict    mc,
-    mp_srcptr                 d,
-    mp_bitcnt_t           dbits,
-    mp_bitcnt_t               t,
-    mp_ptr                    u,
-    mp_ptr       restrict  prod
-) {
+/* 只在长模幂结束时分派探测方式，逐位内核不访问 ctx。 */
+static inline void ipn_prefix2_(lmmp_mont_t* restrict mc, mp_srcptr d, mp_bitcnt_t dbits,
+                                mp_ptr u, mp_ptr restrict prod) {
     mp_size_t nn = mc->n;
 
     /* 蒙域初值 one+one = 蒙域 2，逐位平方 + bit=1 倍加 */
@@ -157,145 +100,50 @@ static int ipn_sprp_base2_(
         if ((d[i / LIMB_BITS] >> (i % LIMB_BITS)) & 1)
             ipn_mont_dbl_(u, u, mc);
     }
-
-    /* 二次探测：y ∈ {1,-1} 或 y^(2^j) = -1（0 < j < t，共 t-1 次平方） */
-    int ret = 0;
-    if (lmmp_cmp_(u, mc->one, nn) == 0 || lmmp_cmp_(u, mc->m1, nn) == 0) {
-        ret = 1;
-    } else {
-        for (; t > 1; t--) {
-            lmmp_sqr_(prod, u, nn);
-            lmmp_mont_redc_(u, prod, mc);
-            if (lmmp_cmp_(u, mc->m1, nn) == 0) {
-                ret = 1;
-                break;
-            }
-        }
-    }
-    return ret;
 }
 
-/* 短除上下文：归一化除数顶 2 limb 及其 2/1 逆元（1 limb 基底路径专用） */
-typedef struct {
-    mp_srcptr n;    /* 模数 [n,nn]（奇，顶 limb 非零，nn>=3） */
-    mp_limb_t d1;   /* [n,nn]<<sh 的顶 limb（MSB 置 1） */
-    mp_limb_t d0;   /* [n,nn]<<sh 的次顶 limb */
-    mp_limb_t dinv; /* (B^3-1)/(d1*B+d0) - B（_udiv_qr_3by2 的 dinv） */
-    mp_size_t nn;   /* 模数 limb 长度 */
-    mp_bitcnt_t sh; /* clz(n[nn-1]) */
-} ipn_sdiv_t;
-
-/**
- * @brief 短除上下文初始化：归一化除数顶 2 limb 与其 2/1 逆元
- * @param sd 上下文
- * @param np 模数（nn 个limb）
- * @param nn 模数 limb 长度
- * @warning np!=NULL, nn>2, np[nn-1]>0, np[0]%2==1
- */
-static void ipn_sdiv_init_(ipn_sdiv_t* sd, mp_srcptr np, mp_size_t nn) {
-    mp_bitcnt_t sh = lmmp_leading_zeros_(np[nn - 1]);
-    sd->n = np;
-    sd->nn = nn;
-    sd->sh = sh;
-    if (sh == 0) {
-        sd->d1 = np[nn - 1];
-        sd->d0 = np[nn - 2];
-    } else {
-        sd->d1 = (np[nn - 1] << sh) | (np[nn - 2] >> (LIMB_BITS - sh));
-        sd->d0 = (np[nn - 2] << sh) | (np[nn - 3] >> (LIMB_BITS - sh));
+static inline int ipn_tail_(lmmp_mont_t* mc, mp_bitcnt_t t, mp_ptr u, mp_ptr prod) {
+    if (!lmmp_cmp_(u, mc->one, mc->n) || !lmmp_cmp_(u, mc->m1, mc->n)) return 1;
+    for (; t > 1; --t) {
+        lmmp_sqr_(prod, u, mc->n);
+        lmmp_mont_redc_(u, prod, mc);
+        if (!lmmp_cmp_(u, mc->m1, mc->n)) return 1;
     }
-    sd->dinv = lmmp_inv_2_1_(sd->d1, sd->d0);
+    return 0;
 }
 
-/**
- * @brief 蒙域内乘裸 1 limb 标量：x <- x*a mod n（结果仍是蒙域剩余）
- * @param x 蒙域剩余（nn 个limb，原地读写）
- * @param a 裸标量（a < B）
- * @param sd 短除上下文
- * @warning x < [sd->n,sd->nn], sep(x,sd->n)
- * @note 估商与回补的界见本节顶部注；"乘减 q*n"大操作数 n 在前、标量 q 在后
- */
-static inline void ipn_sdiv_mul1_(mp_ptr x, mp_limb_t a, const ipn_sdiv_t* sd) {
-    mp_size_t nn = sd->nn;
-    /* t = x*a：低 nn limb 落回 x，第 nn+1 limb 为进位 */
-    mp_limb_t cy = lmmp_mul_1_(x, x, nn, a);
-
-    /* t<<sh 的顶 3 limb (u2,u1,u0)；t<<sh < (n<<sh)*B ⟹ u2 <= d1 */
-    mp_limb_t u2, u1, u0;
-    if (sd->sh == 0) {
-        u2 = cy;
-        u1 = x[nn - 1];
-        u0 = x[nn - 2];
-    } else {
-        u2 = (cy << sd->sh) | (x[nn - 1] >> (LIMB_BITS - sd->sh));
-        u1 = (x[nn - 1] << sd->sh) | (x[nn - 2] >> (LIMB_BITS - sd->sh));
-        u0 = (x[nn - 2] << sd->sh) | (x[nn - 3] >> (LIMB_BITS - sd->sh));
-    }
-
-    mp_limb_t q, r1, r0;
-    if (u2 >= sd->d1) {
-        /* u2 == d1：真商 ∈ {B-1,B-2}，取 B-1 至多回补一次 */
-        q = LIMB_MAX;
-    } else {
-        /* u2 < d1 ⟹ (u2,u1,u0) < (d1,d0)*B，3/2 除法契约满足 */
-        _udiv_qr_3by2(q, r1, r0, u2, u1, u0, sd->d1, sd->d0, sd->dinv);
-    }
-    (void)r1;
-    (void)r0;
-
-    /* x <- t - q*n；估商偏高时差值为负（hi != 0 即 B^{nn+1} 补码），回补 n */
-    mp_limb_t hi = cy - lmmp_submul_1_(x, sd->n, nn, q);
-    while (hi != 0)
-        hi += lmmp_add_n_(x, x, sd->n, nn);
+static int ipn_sprp_base2_(lmmp_mont_t* mc, mp_srcptr d, mp_bitcnt_t dbits,
+                           mp_bitcnt_t t, mp_ptr u, mp_ptr prod) {
+    ipn_prefix2_(mc, d, dbits, u, prod);
+    return ipn_tail_(mc, t, u, prod);
 }
 
-static void ipn_mont_mul_small_(
+/* 方法 A 的 |D| 和 |Q| 均非零。qabs 为 0 时使用已入蒙域的多 limb 参数。 */
+static void ipn_mont_mul_param_(
     mp_ptr    restrict  dst,
     mp_srcptr restrict    x,
-    mp_limb_t              qabs,
+    mp_limb_t          qabs,
     int                qneg,
-    const lmmp_mont_t*   mc,
-    const ipn_sdiv_t*    sd
+    lmmp_mont_t*         mc,
+    const ipn_sdiv_t*    sd,
+    mp_srcptr          wide,
+    mp_ptr             prod
 ) {
     if (qabs == 0) {
-        lmmp_zero(dst, mc->n);
-        return;
-    }
-    lmmp_copy(dst, x, mc->n);
-    if (qabs >= 3) {
-        ipn_sdiv_mul1_(dst, qabs, sd);
-    } else if (qabs == 2) {
-        ipn_mont_dbl_(dst, dst, mc);
+        lmmp_mul_n_(prod, x, wide, mc->n);
+        lmmp_mont_redc_(dst, prod, mc);
+    } else {
+        lmmp_copy(dst, x, mc->n);
+        if (qabs >= 3) ipn_sdiv_mul1_(dst, qabs, sd);
+        else if (qabs == 2) ipn_mont_dbl_(dst, dst, mc);
     }
     if (qneg && !lmmp_zero_q_(dst, mc->n))
         ipn_mont_neg_(dst, dst, mc);
 }
 
-/**
- * @brief 短基底 MR 单轮：基底为 1 limb 裸标量，梯子与探测全程蒙域
- * @param mc 蒙域上下文（含 one/m1，已完成 lmmp_mont_init_）
- * @param sd 短除上下文（ipn_sdiv_init_ 就绪，模数同 mc）
- * @param a 基底（1 个limb，a < B）
- * @param d (n-1)>>t（奇）
- * @param dbits d 的位长
- * @param t v2(n-1)
- * @param u 梯子累加器兼探测载体（mc->n 个limb）
- * @param prod 工作区（2*mc->n 个limb，平方全积，出口被破坏）
- * @warning 2 <= a <= [mc->m,mc->n]-2（契约域 n > 2^128 > B 恒成立），
- *           sep(u,prod), sep([u|prod], mc 内各缓冲区)
- * @return 1 = 通过该基底的 Miller-Rabin 测试；0 = 合数
- * @note SPRP 判据与基底 2 轮一致：u ∈ {one,m1} 或 u^(2^j) 命中 m1
- */
-static int ipn_sprp_1_(
-    lmmp_mont_t* restrict    mc,
-    const ipn_sdiv_t*        sd,
-    mp_limb_t                 a,
-    mp_srcptr                 d,
-    mp_bitcnt_t           dbits,
-    mp_bitcnt_t               t,
-    mp_ptr                    u,
-    mp_ptr       restrict  prod
-) {
+static inline void ipn_prefix1_(lmmp_mont_t* restrict mc, const ipn_sdiv_t* sd,
+                                mp_limb_t a, mp_srcptr d, mp_bitcnt_t dbits,
+                                mp_ptr u, mp_ptr restrict prod) {
     mp_size_t nn = mc->n;
 
     /* 梯子初值 u = a*B^nn mod n = one*a：复用同一乘底内核，免去基底入蒙域的
@@ -309,97 +157,252 @@ static int ipn_sprp_1_(
         if ((d[i / LIMB_BITS] >> (i % LIMB_BITS)) & 1)
             ipn_sdiv_mul1_(u, a, sd);
     }
+}
 
-    /* 蒙域二次探测：y ∈ {one,m1} 或 y^(2^j) 命中 m1（0 < j < t，共 t-1 次
-       sqr+REDC；免出蒙域 REDC 与旧路径的全宽除法尾部） */
-    int ret = 0;
-    if (lmmp_cmp_(u, mc->one, nn) == 0 || lmmp_cmp_(u, mc->m1, nn) == 0) {
-        ret = 1;
-    } else {
-        for (mp_bitcnt_t j = t - 1; j > 0; j--) {
-            lmmp_sqr_(prod, u, nn);
-            lmmp_mont_redc_(u, prod, mc);
-            if (lmmp_cmp_(u, mc->m1, nn) == 0) {
-                ret = 1;
-                break;
+static int ipn_sprp_1_(lmmp_mont_t* mc, const ipn_sdiv_t* sd, mp_limb_t a,
+                       mp_srcptr d, mp_bitcnt_t dbits, mp_bitcnt_t t, mp_ptr u, mp_ptr prod) {
+    ipn_prefix1_(mc, sd, a, d, dbits, u, prod);
+    return ipn_tail_(mc, t, u, prod);
+}
+
+/* 清缓存后旧组的指数仍有效。除 0 和所有在用编号外至少留一个空位。 */
+LMMP_STATIC_ASSERT(PRIME_CTX_SPRP1_CAP + 2 < LIMB_BITS, "root group mask");
+static mp_byte_t ipn_new_group_(const prime_ctx_info_t* cur) {
+    mp_limb_t used = 1 | ((mp_limb_t)1 << cur->two.group);
+    for (unsigned i = 0; i < cur->sprp1_cnt; ++i)
+        used |= (mp_limb_t)1 << cur->sprp1[i].group;
+    return (mp_byte_t)lmmp_tailing_zeros_(~used);
+}
+
+/* 低 limb 只排除不匹配。比较负号时 prod 已结束 REDC，可临时容纳 n-root。 */
+static int ipn_match_root_(prime_ctx_cachen_t* cn, mp_srcptr y, mp_srcptr root) {
+    if (y[0] == root[0]) return lmmp_cmp_(y, root, cn->nn) == 0;
+    if (y[0] != cn->mc.m[0] - root[0]) return 0;
+    lmmp_sub_n_(cn->prod, cn->mc.m, root, cn->nn);
+    return lmmp_cmp_(y, cn->prod, cn->nn) == 0 ? -1 : 0;
+}
+
+/* 命中 ±C 时 y^2=-1，prev 为前一项（若有）。已有 G 时前一步已排除
+   ±G 和已有的 ±D。只在尚无 D 且方向相反时用一次蒙乘换掉末次平方。 */
+static mp_byte_t ipn_quartic_hit_(lmmp_prime_n_ctx_t* ctx, mp_ptr y, mp_ptr prev, int sc) {
+    prime_ctx_cachen_t* cn = &ctx->cache;
+    if (!prev) return sc > 0 ? 2 : 6;
+    if (cn->roots == 1) {
+        cn->u = y;
+        cn->bs = cn->root_g;
+        cn->root_g = prev;
+        cn->roots = 2;
+        cn->phase = sc > 0 ? 1 : 7;
+        return cn->phase;
+    }
+    if (cn->roots == 2 && ((sc > 0) != (cn->phase == 1))) {
+        lmmp_mul_n_(cn->prod, cn->root_g, cn->root_c, cn->nn);
+        lmmp_mont_redc_(cn->b2, cn->prod, &cn->mc);
+        cn->roots = 3;
+        int sd = ipn_match_root_(cn, prev, cn->b2);
+        if (sd) return (mp_byte_t)((cn->phase + 2 + (sd < 0 ? 4 : 0)) & 7);
+    }
+    prime_ctx_record_composite_(ctx);
+    return PRIME_TAG_UNKNOWN;
+}
+
+/* x_j = a^(d*2^j)。仅在还允许平方的位置测试已知根，不能越过 x_(t-1)。
+   无 C 时保留三项；取得 C 后只需前一项，b2 可永久存 D。 */
+static prime_ctx_sprp1_entry_t ipn_observe_(lmmp_prime_n_ctx_t* ctx, mp_limb_t a) {
+    prime_ctx_cachen_t* cn = &ctx->cache;
+    mp_ptr y = cn->u, prev = cn->bs, old = cn->b2;
+    mp_size_t nn = cn->nn;
+    for (mp_bitcnt_t j = 0; j < cn->t; ++j) {
+        if (y[0] == cn->mc.one[0] && !lmmp_cmp_(y, cn->mc.one, nn))
+            return prime_fact_(a, j == 0, j);
+        if (y[0] == cn->mc.m1[0] && !lmmp_cmp_(y, cn->mc.m1, nn)) {
+            prime_ctx_sprp1_entry_t e = prime_fact_(a, 1, j + 1);
+            if (!j) return e;
+            if (cn->roots) {
+                /* 前一步已排除 ±C，另一对四次根证明合数，本项本身仍通过。 */
+                prime_ctx_record_composite_(ctx);
+                return e;
+            }
+            cn->group = ipn_new_group_(&ctx->current);
+            cn->u = y;
+            cn->bs = cn->root_c;
+            cn->root_c = prev;
+            cn->roots = 1;
+            cn->b2 = old;
+            e.tag = 2;
+            if (j >= 2) {
+                cn->b2 = cn->root_g;
+                cn->root_g = old;
+                cn->roots = 2;
+                cn->phase = e.tag = 1;
+            }
+            e.group = cn->group;
+            return e;
+        }
+        if (j + 1 == cn->t) break;
+        if (cn->roots) {
+            int sc = ipn_match_root_(cn, y, cn->root_c);
+            if (sc) {
+                prime_ctx_sprp1_entry_t e = prime_fact_(a, 1, j + 2);
+                e.tag = ipn_quartic_hit_(ctx, y, j ? prev : NULL, sc);
+                if (e.tag != PRIME_TAG_UNKNOWN) e.group = cn->group;
+                return e;
+            }
+            if (cn->roots >= 2 && j + 2 < cn->t) {
+                int sg = ipn_match_root_(cn, y, cn->root_g);
+                int sd = !sg && cn->roots == 3 ? ipn_match_root_(cn, y, cn->b2) : 0;
+                if (sg || sd) {
+                    prime_ctx_sprp1_entry_t e = prime_fact_(a, 1, j + 3);
+                    e.tag = (mp_byte_t)((cn->phase + (sd ? 2 : 0) + (sg + sd < 0 ? 4 : 0)) & 7);
+                    e.group = cn->group;
+                    return e;
+                }
             }
         }
+        mp_ptr dst = cn->roots ? prev : old;
+        lmmp_sqr_(cn->prod, y, nn);
+        lmmp_mont_redc_(dst, cn->prod, &cn->mc);
+        old = prev;
+        prev = y;
+        y = dst;
     }
-    return ret;
+    return prime_fact_(a, 0, cn->t);
 }
 
-/* (b|A) 二进制算法：A 奇，b < A（移位/比较/减法，几次迭代），
-   与 prob_prime_2.c 的 jacobi_small 同源 */
-static inline int ipn_jacobi_small_(mp_limb_t b, mp_limb_t A) {
-    int sign = 1;
-    if (b == 0) return 0;
+/* 已完成 prepare。随机轮走实算，不从派生记录增加独立轮数。 */
+static bool ipn_ctx_short_(lmmp_prime_n_ctx_t* ctx, mp_limb_t a,
+                           const prime_ctx_refine_t* pending, mp_byte_t aux) {
+    prime_ctx_cachen_t* cn = &ctx->cache;
+    if (a == 2) ipn_prefix2_(&cn->mc, cn->d, cn->dbits, cn->u, cn->prod);
+    else ipn_prefix1_(&cn->mc, &cn->sd, a, cn->d, cn->dbits, cn->u, cn->prod);
+    if (!ctx->np) {
+        bool pass = ipn_tail_(&cn->mc, cn->t, cn->u, cn->prod);
+        prime_ctx_record_sprp_1_(ctx, a, pass);
+        return pass;
+    }
+    prime_ctx_sprp1_entry_t e = ipn_observe_(ctx, a);
+    e.aux = aux;
+    if (pending && pending->weak) prime_ctx_refine_(ctx, pending, &e);
+    prime_ctx_merge_(ctx, e);
+    return e.mr == LMMP_PRIME_TRUTH_YES;
+}
+
+/* 滑窗入口共用这一分配规则。t>=3 时 b2 随时可能被 D 占用。 */
+static mp_ptr ipn_windows_(lmmp_prime_n_ctx_t* ctx, mp_ptr* b2) {
+    prime_ctx_cachen_t* cn = &ctx->cache;
+    mp_size_t ppn = cn->nn << (lmmp_powmod_win_size_(cn->dbits) - 1);
+    bool separate = ctx->np && cn->t >= 3;
+    mp_ptr pp = prime_ctx_ensure_pp_(ctx, ppn + (separate ? cn->nn : 0));
+    *b2 = separate ? pp + ppn : NULL;
+    return pp;
+}
+
+/* 单 limb 候选耗尽，继续查 B+1,B+3,...。若 n 为合数，至迟在最小素因子
+   处遇到 0。若 n 为素数，非平凡二次特征在 n 以前已取到负号。
+   选中后将 |D| 和 |Q| 分别转换到蒙域，仍使用同一条 Lucas 幂链。 */
+static int ipn_selfridge_wide_(mp_ptr dp, mp_ptr qp, mp_ptr prod, const lmmp_mont_t* mc) {
+    mp_size_t nn = mc->n;
+    lmmp_zero(dp, nn);
+    dp[0] = dp[1] = 1;
+    mp_size_t dn = 2;
     for (;;) {
-        int tz = lmmp_tailing_zeros_(b);
-        b >>= tz;
-        if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
-        if (b == 1) return sign;
-        if (b < A) {
-            mp_limb_t s = b;
-            b = A;
-            A = s;
-            if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
+        int j = lmmp_jacobi_(mc->m, nn, dp, dn);
+        if (j == 0) return -1;
+        if (j < 0) break;
+        if (lmmp_add_1_(dp, dp, dn, 2)) {
+            lmmp_debug_assert(dn < nn);
+            dp[dn++] = 1;
         }
-        b -= A;
-        if (b == 0) return 0;
     }
-}
-
-/*
-    (±Dabs|n)：Dabs 奇（uint 范围），n 为 nn limb 奇数。[np,nn] 经
-    lmmp_mod_1_ 对 |D| 取余（预逆除法，O(nn)），再经二次互反律
-    (A|n) = (n|A)*(-1)^(((A-1)/2)((n-1)/2)) 归结到 (n mod A | A)；
-    D 为负时乘 (-1|n) 因子。gcd(|D|,n)>1 返回 0
-*/
-LMMP_NOINLINE static int ipn_jacobi_D_(mp_hlimb_t Dabs, int Dneg, mp_srcptr np, mp_size_t nn) {
-    mp_limb_t A = Dabs;
-    mp_limb_t b = lmmp_mod_1_(np, nn, A);
-    int sign = 1;
-    if ((A & 3) == 3 && (np[0] & 3) == 3) sign = -sign;
-    sign *= ipn_jacobi_small_(b, A);
-    if (sign == 0) return 0;
-    if (Dneg && (np[0] & 3) == 3) sign = -sign;
-    return sign;
+    int neg = (dp[0] & 2) != 0;
+    lmmp_shr_(qp, dp, nn, 2);
+    if (neg) lmmp_inc(qp);
+    lmmp_mont_redcify_(dp, dp, nn, prod, mc->m);
+    lmmp_mont_redcify_(qp, qp, nn, prod, mc->m);
+    return neg;
 }
 
 /*
     强 Lucas-Selfridge 测试（U 阶梯，Hackman 平方型公式，P=1 特化）。
-    阶梯递推（蒙域，Q 仅以小标量出现，Q^k 链整体取消，Q^d 于末尾一次性恢复）：
+    阶梯递推（蒙域，Q^k 链整体取消，Q^d 于末尾一次性恢复）：
       U_{2k}   = U_{k+1}^2 - (U_{k+1}-U_k)^2
       U_{2k+1} = U_{k+1}^2 - Q*U_k^2
       U_{2k+2} = U_{2k+1} - Q*U_{2k}（bit=1 时经递推免去第三次平方）
-    每 bit 3 次平方 + 3 次 REDC + O(n) 标量运算（V/Q 双阶梯旧结构为
-    4 次乘族 + 4 次 REDC）。D 搜索：非完全平方的 n 其 Jacobi 特征
-    非平凡，序列中必存在 (D|n) = -1，搜索必然终止；完全平方是唯一
-    不终止情形，经 Dabs==17 处的延迟检测排除（lmmp_perfsqr_，不进
-    常见路径；固定小上界不可行）
+    单 limb 参数时每 bit 3 次平方、3 次 REDC 和 O(nn) 标量运算。
+    方法 A 依次检查 5,-7,9,...，在尝试 17 前排除完全平方。
+    已确认的连续前缀可从末项恢复，符号为 0 表示找到了真因子。
 */
-static int ipn_lucas_i_(
+static void ipn_lucas_i_(
     mp_srcptr               np,
     mp_size_t               nn,
     lmmp_mont_t* restrict   mc,
     const ipn_sdiv_t*       sd,
-    mp_ptr       restrict prod
+    mp_ptr       restrict prod,
+    bool              need_bfw,
+    int*            std_ok_out,
+    int*            bfw_ok_out,
+    int*             is_sq_out,
+    prime_ctx_info_t* facts
 ) {
-    mp_hlimb_t Dabs = 5;
-    int Dneg = 0;
+    mp_limb_t Dabs = facts && facts->last_dabs ? facts->last_dabs : 5;
+    int Dneg = (Dabs & 2) != 0;
+    int is_sq = -1;
     for (;;) {
-        int j = ipn_jacobi_D_(Dabs, Dneg, np, nn);
-        if (j == 0) return 0; /* gcd(|D|,n)>1 且 0 < |D| < n → 合数 */
+        unsigned saved = facts ? prime_ctx_jacobi_(facts, Dabs) : 0;
+        int j;
+        if (saved) {
+            j = saved == PRIME_J_ZERO ? 0 : saved == PRIME_J_POS ? 1 : -1;
+            if (Dneg && (np[0] & 2)) j = -j;
+        } else {
+            /* 方法 A 有 D ≡ 1 (mod 4)，故 (D|n) = (n|Dabs)。 */
+            j = lmmp_jacobi_1_(np, nn, Dabs);
+        }
+        /* 17 前的平方检查尚未求 (17/n)。超过单 limb 后仅保留完整的单 limb 前缀。 */
+        if (facts && (j != 1 || Dabs == 15 || Dabs == LIMB_MAX)) {
+            facts->last_dabs = Dabs;
+            facts->last_j = (signed char)j;
+        }
+        if (j == 0) {
+            *std_ok_out = 0;
+            *bfw_ok_out = 0;
+            *is_sq_out = is_sq;
+            return;
+        }
         if (j == -1) break;
+        if (Dabs == LIMB_MAX) {
+            Dabs = 0;
+            break;
+        }
         Dabs += 2;
         Dneg ^= 1;
-        if (Dabs == 17 && lmmp_perfsqr_(np, nn)) return 0;
+        if (Dabs == 17) {
+            is_sq = lmmp_perfsqr_(np, nn) ? 1 : 0;
+            if (is_sq) {
+                *std_ok_out = 0;
+                *bfw_ok_out = 0;
+                *is_sq_out = 1;
+                return;
+            }
+        }
     }
-
-    /* Q = (1-D)/4，可为负；d*2^s = n+1 */
-    mp_hlimb_t Qabs = Dneg ? (Dabs + 1) / 4 : (Dabs - 1) / 4;
+    if (is_sq < 0) is_sq = 0;
+    *is_sq_out = is_sq;
 
     TEMP_DECL;
+    /* Q = (1-D)/4，可为负；d*2^s = n+1 */
+    mp_ptr wide_d = NULL, wide_q = NULL;
+    mp_limb_t Qabs = (Dabs >> 2) + Dneg;
+    if (!Dabs) {
+        wide_d = TALLOC_TYPE(2 * nn, mp_limb_t);
+        wide_q = wide_d + nn;
+        Dneg = ipn_selfridge_wide_(wide_d, wide_q, prod, mc);
+        if (Dneg < 0) {
+            *std_ok_out = *bfw_ok_out = 0;
+            TEMP_FREE;
+            return;
+        }
+        Qabs = 0;
+    }
 
     /*
          [prod(2n)]   平方全积（REDC 被归约数，调用者段）
@@ -408,7 +411,7 @@ static int ipn_lucas_i_(
          [T1|T2|T3(3n)] 差值平方 / A / B 载体与标量乘输出
     */
     mp_ptr restrict arena = TALLOC_TYPE(6 * nn + 1, mp_limb_t);
-    mp_ptr restrict np1 = arena;
+    mp_ptr np1 = arena;
     mp_ptr Uk = np1 + nn + 1, Uk1 = Uk + nn;
     mp_ptr T1 = Uk1 + nn, T2 = T1 + nn, T3 = T2 + nn;
 
@@ -434,79 +437,232 @@ static int ipn_lucas_i_(
         lmmp_mont_redc_(T3, prod, mc);                        /* B = U_k^2 R */
         lmmp_sqr_(prod, T1, nn);
         lmmp_mont_redc_(T1, prod, mc);                        /* D = (U_{k+1}-U_k)^2 R */
-        ipn_mont_mul_small_(Uk, T3, Qabs, !Dneg, mc, sd);     /* Q*U_k^2 R */
+        ipn_mont_mul_param_(Uk, T3, Qabs, !Dneg, mc, sd, wide_q, prod); /* Q*U_k^2 R */
         ipn_mont_sub_(Uk1, T2, Uk, mc);                       /* U_{2k+1} = A - Q*B */
         ipn_mont_sub_(Uk, T2, T1, mc);                        /* U_{2k}   = A - D */
         if ((d[i / LIMB_BITS] >> (i % LIMB_BITS)) & 1) {
-            ipn_mont_mul_small_(T3, Uk, Qabs, !Dneg, mc, sd); /* Q*U_{2k} R */
+            ipn_mont_mul_param_(T3, Uk, Qabs, !Dneg, mc, sd, wide_q, prod); /* Q*U_{2k} R */
             mp_ptr sw = Uk; Uk = Uk1; Uk1 = sw;               /* (U_{2k+1}, _) */
             ipn_mont_sub_(Uk1, Uk, T3, mc);                   /* U_{2k+2} = U_{2k+1} - Q*U_{2k} */
         }
     }
 
-    /*
-       BFW 强化（Baillie-Fiori-Wagstaff 2021，同 prob_prime_2.c）：判据
-       命中不早退，链尾统一追加 vpsp（V_{n+1} ≡ 2Q）与 Q-Euler
-       （Q^{(n+1)/2} ≡ ±Q）检查，素数必然全过、合数严格多拒。代价：
-       s>=2（n ≡ 3 mod 4）命中者本付 Q^d 重建，仅 +1 平方 REDC；s=1
-       （n ≡ 1 mod 4）素数必经入口命中，新付整套重建与检查（约
-       3.5 个 REDC + O(n) 标量，占 192n/每bit3REDC 的 U 阶梯 <0.5%）
-    */
     int hit = lmmp_zero_q_(Uk, nn);
     ipn_mont_dbl_(T1, Uk1, mc);
     ipn_mont_sub_(T1, T1, Uk, mc);         /* V_d = 2U_{d+1} - U_d */
     hit |= lmmp_zero_q_(T1, nn);
-    if (hit || s > 1) {
-        /* Q^d R = (V_d^2 - D*U_d^2)R/4：两平方 REDC，D 以小标量合成，
-           再模 n 两次折半（GMP 在普通域有精确整除 /4 便车，蒙域以
-           折半替代，O(n)） */
+    if ((hit && need_bfw) || s > 1) {
         lmmp_sqr_(prod, T1, nn);
         lmmp_mont_redc_(T2, prod, mc);     /* V_d^2 R */
         lmmp_sqr_(prod, Uk, nn);
-        lmmp_mont_redc_(Uk, prod, mc);     /* U_d^2 R（U_d 槽至此耗尽） */
-        ipn_mont_mul_small_(T3, Uk, Dabs, 0, mc, sd);
+        lmmp_mont_redc_(Uk, prod, mc);     /* U_d^2 R */
+        ipn_mont_mul_param_(T3, Uk, Dabs, 0, mc, sd, wide_d, prod);
         if (!Dneg)
-            ipn_mont_sub_(T2, T2, T3, mc); /* D>0：V_d^2 - D*U_d^2 */
+            ipn_mont_sub_(T2, T2, T3, mc);
         else
-            ipn_mont_add_(T2, T2, T3, mc); /* D<0：V_d^2 + |D|*U_d^2 */
-        ipn_mont_half_(T2, mc);            /* (V^2 - D U^2) = 4Q^d → 2Q^d */
-        ipn_mont_half_(T2, mc);            /* → Q^d（阶为蒙域剩余） */
+            ipn_mont_add_(T2, T2, T3, mc);
+        ipn_mont_half_(T2, mc);
+        ipn_mont_half_(T2, mc);
         for (; s > 1; s--) {
-            ipn_mont_dbl_(T3, T2, mc);     /* 2Q^m R */
+            ipn_mont_dbl_(T3, T2, mc);
             lmmp_sqr_(prod, T1, nn);
-            lmmp_mont_redc_(Uk, prod, mc); /* V_m^2 R */
+            lmmp_mont_redc_(Uk, prod, mc);
             lmmp_sqr_(prod, T2, nn);
-            lmmp_mont_redc_(T2, prod, mc); /* Q^{2m} R（旧值已被消费） */
-            ipn_mont_sub_(T1, Uk, T3, mc); /* V_{2m} = V_m^2 - 2Q^m */
+            lmmp_mont_redc_(T2, prod, mc);
+            ipn_mont_sub_(T1, Uk, T3, mc);
             hit |= lmmp_zero_q_(T1, nn);
         }
-        if (hit) {
-            /* 末态 T1 = V_{(n+1)/2}，T2 = Q^{(n+1)/2}（s=1 时为 V_d/Q^d
-               同型）。vpsp 补一次平方 REDC 得 V_{n+1}；Q-Euler 以蒙域
-               Qm = Q*one 做双值比较 */
+        *std_ok_out = hit ? 1 : 0;
+        if (!hit) {
+            *bfw_ok_out = 0;
+        } else if (need_bfw) {
+            int bfw = 1;
             lmmp_sqr_(prod, T1, nn);
-            lmmp_mont_redc_(Uk, prod, mc);                         /* V_{(n+1)/2}^2 R */
-            ipn_mont_dbl_(T3, T2, mc);                             /* 2Q^{(n+1)/2} R */
-            ipn_mont_sub_(T1, Uk, T3, mc);                         /* V_{n+1} R */
-            ipn_mont_mul_small_(Uk, mc->one, Qabs, !Dneg, mc, sd); /* Q R */
-            ipn_mont_dbl_(T3, Uk, mc);                             /* 2Q R */
+            lmmp_mont_redc_(Uk, prod, mc);
+            ipn_mont_dbl_(T3, T2, mc);
+            ipn_mont_sub_(T1, Uk, T3, mc);
+            ipn_mont_mul_param_(Uk, mc->one, Qabs, !Dneg, mc, sd, wide_q, prod);
+            ipn_mont_dbl_(T3, Uk, mc);
             if (lmmp_cmp_(T1, T3, nn) != 0)
-                hit = 0;
+                bfw = 0;
             else if (lmmp_cmp_(T2, Uk, nn) != 0) {
                 ipn_mont_neg_(T3, Uk, mc);
-                if (lmmp_cmp_(T2, T3, nn) != 0) hit = 0;
+                if (lmmp_cmp_(T2, T3, nn) != 0) bfw = 0;
             }
+            *bfw_ok_out = bfw;
+        } else {
+            *bfw_ok_out = -1;
         }
+    } else {
+        *std_ok_out = hit ? 1 : 0;
+        *bfw_ok_out = hit ? -1 : 0;
     }
 
     TEMP_FREE;
-    return hit;
 }
 
-int lmmp_strong_lucas_test_(mp_srcptr np, mp_size_t nn) {
+bool lmmp_ipn_sprp_1_entered_(mp_srcptr np, mp_size_t nn, mp_limb_t base, lmmp_prime_n_ctx_t* ctx) {
+    if (ctx != NULL) {
+        prime_ctx_refine_t pending = {0};
+        mp_byte_t aux = 0;
+        if (ctx->np) {
+            prime_ctx_sprp1_entry_t e = prime_ctx_infer_(&ctx->current, base, &pending);
+            aux = e.aux;
+            if (e.mr != LMMP_PRIME_TRUTH_UNKNOWN) {
+                if (e.aux & PRIME_REPLACEABLE) prime_ctx_merge_(ctx, e);
+                return e.mr == LMMP_PRIME_TRUTH_YES;
+            }
+        }
+        prime_ctx_prepare_n_(ctx, np, nn);
+        return ipn_ctx_short_(ctx, base, &pending, aux);
+    }
+
+    TEMP_DECL;
+    mp_size_t mn = lmmp_mont_need_(nn, 1);
+    mp_ptr restrict arena = TALLOC_TYPE(mn + 5 * nn, mp_limb_t);
+    mp_ptr prod = arena + mn;
+    mp_ptr d = prod + 2 * nn;
+    mp_ptr u = d + nn;
+    mp_ptr nm1 = u + nn;
+
+    lmmp_mont_t mc;
+    ipn_sdiv_t sd;
+    lmmp_mont_init_(&mc, np, nn, arena, 1, prod);
+    if (base != 2) ipn_sdiv_init_(&sd, np, nn);
+
+    lmmp_copy(nm1, np, nn);
+    lmmp_dec(nm1);
+    mp_bitcnt_t t = ipn_ctz_(nm1);
+    mp_size_t dn = ipn_norm_(nm1 + t / LIMB_BITS, nn - t / LIMB_BITS);
+    lmmp_shr_(d, nm1 + t / LIMB_BITS, dn, t % LIMB_BITS);
+    dn = ipn_norm_(d, dn);
+    mp_bitcnt_t dbits = (dn - 1) * LIMB_BITS + lmmp_limb_bits_(d[dn - 1]);
+
+    int ok = (base == 2)
+           ? ipn_sprp_base2_(&mc, d, dbits, t, u, prod)
+           : ipn_sprp_1_(&mc, &sd, base, d, dbits, t, u, prod);
+    lmmp_mont_free_(&mc);
+    TEMP_FREE;
+    return ok != 0;
+}
+
+bool lmmp_sprp_test_n_1_(mp_srcptr np, mp_size_t nn, mp_limb_t base, lmmp_prime_n_ctx_t* ctx) {
     lmmp_param_assert(np != NULL);
-    lmmp_param_assert(nn > 2 && np[nn - 1] > 0);
-    lmmp_param_assert(np[0] % 2 == 1);
+    lmmp_param_assert(nn > 2);
+    lmmp_param_assert(np[nn - 1] > 0);
+    lmmp_param_assert((np[0] & 1) == 1);
+    lmmp_param_assert(base >= 2);
+
+    prime_ctx_enter_n_(ctx, np, nn);
+    return lmmp_ipn_sprp_1_entered_(np, nn, base, ctx);
+}
+
+bool lmmp_sprp_test_n_(
+    mp_srcptr np, mp_size_t nn, mp_srcptr base, mp_size_t bn, lmmp_prime_n_ctx_t* ctx
+) {
+    lmmp_param_assert(np != NULL);
+    lmmp_param_assert(nn > 2);
+    lmmp_param_assert(np[nn - 1] > 0);
+    lmmp_param_assert((np[0] & 1) == 1);
+    lmmp_param_assert(base != NULL);
+    lmmp_param_assert(bn > 0);
+    if (bn > 1) lmmp_param_assert(base[bn - 1] > 0);
+    lmmp_param_assert(bn <= nn);
+    if (bn == 1) {
+        lmmp_param_assert(base[0] >= 2);
+        return lmmp_sprp_test_n_1_(np, nn, base[0], ctx);
+    }
+#if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
+    if (bn == nn) {
+        lmmp_param_assert(lmmp_cmp_(base, np, nn) < 0);
+        if (base[0] + 1 == np[0]) {
+            mp_limb_t diff = np[0] - base[0];
+            bool is_nm1 = (diff == 1) && (lmmp_cmp_(base + 1, np + 1, nn - 1) == 0);
+            lmmp_param_assert(!is_nm1);
+        }
+    }
+#endif
+
+    prime_ctx_enter_n_(ctx, np, nn);
+    if (ctx != NULL) {
+        prime_ctx_prepare_n_(ctx, np, nn);
+        prime_ctx_cachen_t* cn = &ctx->cache;
+        mp_ptr scratch;
+        mp_ptr pp = ipn_windows_(ctx, &scratch);
+
+        lmmp_copy(cn->bs, base, bn);
+        if (bn < nn) lmmp_zero(cn->bs + bn, nn - bn);
+        lmmp_powmod_odd_mont_(cn->u, cn->bs, cn->d, cn->dn, &cn->mc,
+                              scratch ? scratch : cn->b2, cn->prod, pp);
+        bool pass = ipn_tail_(&cn->mc, cn->t, cn->u, cn->prod);
+        if (!pass) prime_ctx_record_composite_(ctx);
+        return pass;
+    }
+
+    TEMP_DECL;
+    mp_ptr nm1 = TALLOC_TYPE(nn, mp_limb_t);
+    lmmp_copy(nm1, np, nn);
+    lmmp_dec(nm1);
+    mp_bitcnt_t t = ipn_ctz_(nm1);
+    mp_size_t dn = ipn_norm_(nm1 + t / LIMB_BITS, nn - t / LIMB_BITS);
+    mp_ptr d = TALLOC_TYPE(dn, mp_limb_t);
+    lmmp_shr_(d, nm1 + t / LIMB_BITS, dn, t % LIMB_BITS);
+    dn = ipn_norm_(d, dn);
+    mp_bitcnt_t dbits = (dn - 1) * LIMB_BITS + lmmp_limb_bits_(d[dn - 1]);
+
+    mp_size_t mn = lmmp_mont_need_(nn, 1);
+    mp_size_t ppn = (mp_size_t)nn << (lmmp_powmod_win_size_(dbits) - 1);
+    mp_ptr restrict arena = TALLOC_TYPE(mn + 5 * nn + ppn, mp_limb_t);
+    mp_ptr prod = arena + mn;
+    mp_ptr u = prod + 2 * nn;
+    mp_ptr bs = u + nn;
+    mp_ptr b2 = bs + nn;
+    mp_ptr pp = b2 + nn;
+
+    lmmp_mont_t mc;
+    lmmp_mont_init_(&mc, np, nn, arena, 1, prod);
+    lmmp_copy(bs, base, bn);
+    if (bn < nn) lmmp_zero(bs + bn, nn - bn);
+    lmmp_powmod_odd_mont_(u, bs, d, dn, &mc, b2, prod, pp);
+
+    bool pass = false;
+    if (lmmp_cmp_(u, mc.one, nn) == 0 || lmmp_cmp_(u, mc.m1, nn) == 0) {
+        pass = true;
+    } else {
+        for (mp_bitcnt_t j = t - 1; j > 0; j--) {
+            lmmp_sqr_(prod, u, nn);
+            lmmp_mont_redc_(u, prod, &mc);
+            if (lmmp_cmp_(u, mc.m1, nn) == 0) {
+                pass = true;
+                break;
+            }
+        }
+    }
+    lmmp_mont_free_(&mc);
+    TEMP_FREE;
+    return pass;
+}
+
+bool lmmp_strong_lucas_test_n_(mp_srcptr np, mp_size_t nn, lmmp_prime_n_ctx_t* ctx) {
+    lmmp_param_assert(np != NULL);
+    lmmp_param_assert(nn > 2);
+    lmmp_param_assert(np[nn - 1] > 0);
+    lmmp_param_assert((np[0] & 1) == 1);
+
+    prime_ctx_enter_n_(ctx, np, nn);
+    bool want_bfw = prime_ctx_want_bfw_(ctx);
+    if (ctx != NULL) {
+        int cached = want_bfw ? ctx->current.lucas_bfw : ctx->current.lucas_std;
+        if (cached != LMMP_PRIME_TRUTH_UNKNOWN) return cached == LMMP_PRIME_TRUTH_YES;
+        prime_ctx_prepare_n_(ctx, np, nn);
+        prime_ctx_cachen_t* cn = &ctx->cache;
+        int std_ok = -1, bfw_ok = -1, is_sq = -1;
+        ipn_lucas_i_(np, nn, &cn->mc, &cn->sd, cn->prod, want_bfw, &std_ok, &bfw_ok, &is_sq,
+                     ctx->np ? &ctx->current : NULL);
+        if (is_sq >= 0) prime_ctx_record_square_(ctx, is_sq != 0);
+        prime_ctx_record_lucas_(ctx, std_ok, bfw_ok);
+        return want_bfw ? (bfw_ok != 0) : (std_ok != 0);
+    }
 
     TEMP_DECL;
     lmmp_mont_t mc;
@@ -515,15 +671,89 @@ int lmmp_strong_lucas_test_(mp_srcptr np, mp_size_t nn) {
     mp_ptr restrict arena = TALLOC_TYPE(mn + 2 * nn, mp_limb_t);
     lmmp_mont_init_(&mc, np, nn, arena, 1, arena + mn);
     ipn_sdiv_init_(&sd, np, nn);
-    int ret = ipn_lucas_i_(np, nn, &mc, &sd, arena + mn);
+    int std_ok = -1, bfw_ok = -1, is_sq = -1;
+    ipn_lucas_i_(np, nn, &mc, &sd, arena + mn, false, &std_ok, &bfw_ok, &is_sq, NULL);
     lmmp_mont_free_(&mc);
     TEMP_FREE;
-    return ret;
+    return std_ok != 0;
 }
 
-LMMP_NOINLINE static int ipn_notrial_i_(mp_srcptr np, mp_size_t nn, int strength) {
-    /* n-1 = d*2^t（d 奇）的形状参数：t 与 d 位长先于单块工作区求出
-       （全域轮奇次幂表 ppn 依 d 位长取窗口尺寸） */
+/*
+    大整数概率性检验核心。基底 2 MR 通过后追加 r1 轮单 limb 基底和
+    rn 轮全域随机基底，最后检查 BFW 强 Lucas。
+*/
+LMMP_NOINLINE static int ipn_core_i_(
+    mp_srcptr np, mp_size_t nn, lmmp_prime_n_ctx_t* ctx, int r1, int rn
+) {
+    if (ctx != NULL) {
+        /* 固定基底先查已有关系。只有追加随机轮或 Lucas 时才另需蒙域。 */
+        if (!lmmp_ipn_sprp_1_entered_(np, nn, 2, ctx) ||
+            ctx->current.result == LMMP_PRIME_COMPOSITE)
+            return LMMP_PRIME_COMPOSITE;
+        prime_ctx_cachen_t* cn = &ctx->cache;
+        if (!cn->mc_ready && (r1 || rn || ctx->current.lucas_bfw == LMMP_PRIME_TRUTH_UNKNOWN))
+            prime_ctx_prepare_n_(ctx, np, nn);
+
+        for (int r = r1; r > 0; r--) {
+            mp_limb_t a;
+            do {
+                a = lmmp_randlimb_();
+            } while (a < 3);
+            if (!ipn_ctx_short_(ctx, a, NULL, 0) || ctx->current.result == LMMP_PRIME_COMPOSITE)
+                return LMMP_PRIME_COMPOSITE;
+        }
+
+        if (rn > 0) {
+            mp_ptr scratch;
+            mp_ptr pp = ipn_windows_(ctx, &scratch);
+            mp_hlimb_t tb = lmmp_limb_bits_(np[nn - 1]);
+            mp_limb_t tmask = (tb == LIMB_BITS) ? ~(mp_limb_t)0 : (((mp_limb_t)1 << tb) - 1);
+            for (int r = rn; r > 0; r--) {
+                for (;;) {
+                    lmmp_random_(cn->bs, nn);
+                    cn->bs[nn - 1] &= tmask;
+                    /* n 为奇数，n-1 只有最低 limb 不同。 */
+                    int hi = lmmp_cmp_(cn->bs + 1, np + 1, nn - 1);
+                    if ((hi < 0 || (hi == 0 && cn->bs[0] < np[0] - 1)) &&
+                        (cn->bs[0] >= 2 || !lmmp_zero_q_(cn->bs + 1, nn - 1))) {
+                        break;
+                    }
+                }
+                mp_size_t bw = nn;
+                while (bw > 1 && cn->bs[bw - 1] == 0) bw--;
+                if (bw == 1) {
+                    /* 尾部可能覆盖 bs 或交换其指针，按值传递抽出的基底。 */
+                    mp_limb_t a = cn->bs[0];
+                    if (!ipn_ctx_short_(ctx, a, NULL, 0) || ctx->current.result == LMMP_PRIME_COMPOSITE)
+                        return LMMP_PRIME_COMPOSITE;
+                    continue;
+                }
+                lmmp_powmod_odd_mont_(cn->u, cn->bs, cn->d, cn->dn, &cn->mc,
+                                      scratch ? scratch : cn->b2, cn->prod, pp);
+                if (!ipn_tail_(&cn->mc, cn->t, cn->u, cn->prod)) {
+                    prime_ctx_record_composite_(ctx);
+                    return LMMP_PRIME_COMPOSITE;
+                }
+            }
+        }
+
+        if (ctx->current.lucas_bfw == LMMP_PRIME_TRUTH_NO) {
+            prime_ctx_record_composite_(ctx);
+            return LMMP_PRIME_COMPOSITE;
+        }
+        if (ctx->current.lucas_bfw == LMMP_PRIME_TRUTH_UNKNOWN) {
+            int std_ok = -1, bfw_ok = -1, is_sq = -1;
+            ipn_lucas_i_(np, nn, &cn->mc, &cn->sd, cn->prod, true, &std_ok, &bfw_ok, &is_sq,
+                     ctx->np ? &ctx->current : NULL);
+            if (is_sq >= 0) prime_ctx_record_square_(ctx, is_sq != 0);
+            prime_ctx_record_lucas_(ctx, std_ok, bfw_ok);
+            if (!bfw_ok) return LMMP_PRIME_COMPOSITE;
+        }
+
+        prime_ctx_record_probable_(ctx, r1, rn);
+        return LMMP_PRIME_PROBABLE;
+    }
+
     mp_bitcnt_t t, dbits;
     {
         TEMP_DECL;
@@ -536,53 +766,33 @@ LMMP_NOINLINE static int ipn_notrial_i_(mp_srcptr np, mp_size_t nn, int strength
         TEMP_FREE;
     }
 
-    int rn = ipn_rn_rounds[strength];
     mp_size_t ppn = rn > 0 ? (mp_size_t)nn << (lmmp_powmod_win_size_(dbits) - 1) : 0;
 
     TEMP_DECL;
     lmmp_mont_t mc;
     ipn_sdiv_t sd;
-    /*
-       全程共享单块工作区（蒙域上下文 init 一次，贯穿基底 2 / 随机基底
-       各轮 / 强 Lucas，各轮免 binvert、one/m1 的 redcify 与 FFT 变换
-       缓存重建）：
-         [蒙域段]      basecase 2n | 中层 8n | 梅森折叠 8n+msz（lmmp_mont_need_）
-         [prod(2n)]    平方全积兼 redcify 工作区（各轮共用）
-         [nm1(n)]      n-1（d 分解来源与全域轮采样上界）
-         [d(n)]        (n-1)>>t（各随机轮固定不变）
-         [u(n)]        蒙域梯子累加器/探测载体（基底2、短基底、全域轮接力）
-         [bs(n)]       全域轮采样基底
-         [b2(n)]       全域轮表生成暂存（b²·R mod n，出口死）
-         [pp(ppn)]     全域轮奇次幂表（rn==0 档免配）
-       强 Lucas 的 U/T 阶梯段经嵌套 TEMP 分配，蒙域段与 prod 复用外层
-    */
     mp_size_t mn = lmmp_mont_need_(nn, 1);
     mp_ptr restrict arena = TALLOC_TYPE(mn + 8 * nn + ppn, mp_limb_t);
-    mp_ptr restrict prod = arena + mn;
-    mp_ptr restrict nm1 = prod + 2 * nn;
-    mp_ptr restrict d = nm1 + nn;
-    mp_ptr restrict u = d + nn;
-    mp_ptr restrict bs = u + nn;
+    mp_ptr prod = arena + mn;
+    mp_ptr nm1 = prod + 2 * nn;
+    mp_ptr d = nm1 + nn;
+    mp_ptr u = d + nn;
+    mp_ptr bs = u + nn;
     mp_ptr b2 = bs + nn;
     mp_ptr pp = b2 + nn;
 
     lmmp_mont_init_(&mc, np, nn, arena, 1, prod);
     ipn_sdiv_init_(&sd, np, nn);
 
-    /* n-1 = d*2^t：低位的 t/LIMB_BITS 个零 limb 并入指针偏移，余位单次移位 */
     lmmp_copy(nm1, np, nn);
     lmmp_dec(nm1);
     mp_size_t dn = ipn_norm_(nm1 + t / LIMB_BITS, nn - t / LIMB_BITS);
     lmmp_shr_(d, nm1 + t / LIMB_BITS, dn, t % LIMB_BITS);
     dn = ipn_norm_(d, dn);
 
-    /* 各档公共首步：基底 2 特化 MR（BPSW 的 MR 半部，倍加梯子） */
     if (!ipn_sprp_base2_(&mc, d, dbits, t, u, prod)) goto composite;
 
-    /* 1 limb 基底 MR：a ∈ [3,B-1] 均匀（全局 RNG 单 limb 直取，免去
-       lmmp_random_ 的整块播种开销）。契约域 n > 2^128 > B 保证任意 a 满足
-       3 <= a <= n-2，无需拒绝采样 */
-    for (int r = ipn_r1_rounds[strength]; r > 0; r--) {
+    for (int r = r1; r > 0; r--) {
         mp_limb_t a;
         do {
             a = lmmp_randlimb_();
@@ -590,11 +800,6 @@ LMMP_NOINLINE static int ipn_notrial_i_(mp_srcptr np, mp_size_t nn, int strength
         if (!ipn_sprp_1_(&mc, &sd, a, d, dbits, t, u, prod)) goto composite;
     }
 
-    /* 全域（n limb）基底 MR（至多 N 轮，检出即止）：b ∈ [2,n-2] 均匀。
-       顶 limb 掩码到 n 的位长内再整体拒绝采样：位长内均匀故 P(>=n) <= 1/2，
-       期望 <= 2 次填充，免去每轮一次 nn/nn 全除归约（旧路径 lmmp_div_）。
-       1 limb 短基底轮与全域轮的梯子均留在蒙域，y 的 ±1 探测以 one/m1
-       为基准，尾部探测平方走 sqr_+REDC（与基底 2 轮同构） */
     mp_hlimb_t tb = lmmp_limb_bits_(np[nn - 1]);
     mp_limb_t tmask = (tb == LIMB_BITS) ? ~(mp_limb_t)0 : (((mp_limb_t)1 << tb) - 1);
     for (int r = rn; r > 0; r--) {
@@ -604,10 +809,6 @@ LMMP_NOINLINE static int ipn_notrial_i_(mp_srcptr np, mp_size_t nn, int strength
             if (lmmp_cmp_(bs, nm1, nn) < 0 && (bs[0] >= 2 || !lmmp_zero_q_(bs + 1, nn - 1)))
                 break;
         }
-        /* 基底有效 limb 宽：nn=3 且 n 接近 2^128 时 <=1 limb 的基底占比可达
-           可观比例（均匀采样下约 2^128/n），窄基底走短乘可省下全宽乘。
-           宽度 2 不特化：其唯一可能出现的尺寸 nn=3 上短除内核慢于通用路径
-           （见本节顶部实测注），而 nn>=4 采样退化为 <=2 limb 的概率 ~2^-64 */
         mp_size_t bw = nn;
         while (bw > 1 && bs[bw - 1] == 0) bw--;
         if (bw == 1) {
@@ -631,37 +832,55 @@ LMMP_NOINLINE static int ipn_notrial_i_(mp_srcptr np, mp_size_t nn, int strength
         if (!ok) goto composite;
     }
 
-    /* 4 档及以上：BPSW 的 Lucas 半部（嵌套 TEMP 分配阶梯段，蒙域段复用） */
-    if (strength >= 4 && !ipn_lucas_i_(np, nn, &mc, &sd, prod)) goto composite;
+    {
+        int std_ok = -1, bfw_ok = -1, is_sq = -1;
+        ipn_lucas_i_(np, nn, &mc, &sd, prod, true, &std_ok, &bfw_ok, &is_sq, NULL);
+        if (!bfw_ok) goto composite;
+    }
     lmmp_mont_free_(&mc);
     TEMP_FREE;
-    return 2;
+    return LMMP_PRIME_PROBABLE;
 
 composite:
     lmmp_mont_free_(&mc);
     TEMP_FREE;
-    return 0;
+    return LMMP_PRIME_COMPOSITE;
 }
 
-int lmmp_prob_prime_n_(mp_srcptr np, mp_size_t nn, int strength) {
+int lmmp_prob_prime_n_(mp_srcptr np, mp_size_t nn, lmmp_prime_n_ctx_t* ctx) {
     lmmp_param_assert(np != NULL);
-    lmmp_param_assert(nn > 2 && np[nn - 1] > 0);
-    lmmp_param_assert(strength >= 0 && strength <= 7);
+    lmmp_param_assert(nn > 2);
+    lmmp_param_assert(np[nn - 1] > 0);
 
-    if ((np[0] & 1) == 0) return 0;
+    prime_ctx_enter_n_(ctx, np, nn);
+    if ((np[0] & 1) == 0) {
+        prime_ctx_record_composite_(ctx);
+        return LMMP_PRIME_COMPOSITE;
+    }
 
-    /* 小素数试除初筛：契约域 n > 2^128 大于一切表内素数，命中即合数 */
-    if (lmmp_trialdiv_(np, nn, ipn_trial_bound(nn))) return 0;
+    /* 各档要求的随机总轮数与其中的全域轮数。全域抽样即使恰好抽到短基底，
+       也计入全域轮数。单项判据及固定基底 2 均不计入随机轮。 */
+    static const struct { mp_byte_t total, full; } plan[][3] = {
+        /*                               FAST     DEFAULT  THOROUGH */
+        [LMMP_PRIME_SOURCE_GENERAL]   = {{0, 0}, {2, 0}, {6, 2}},
+        [LMMP_PRIME_SOURCE_UNTRUSTED] = {{1, 1}, {2, 2}, {6, 6}}
+    };
+    lmmp_prime_effort_t effort = ctx ? ctx->effort : LMMP_PRIME_EFFORT_DEFAULT;
+    lmmp_prime_source_t source = ctx ? ctx->source : LMMP_PRIME_SOURCE_GENERAL;
+    int rounds = plan[source][effort].total;
+    int rn = plan[source][effort].full;
+    if (ctx != NULL) {
+        if (ctx->current.result == LMMP_PRIME_COMPOSITE) return LMMP_PRIME_COMPOSITE;
+        if (ctx->current.result == LMMP_PRIME_PROVEN) return LMMP_PRIME_PROVEN;
+        if (ctx->current.result == LMMP_PRIME_PROBABLE) {
+            rounds -= ctx->current.mr_total;
+            rn -= ctx->current.mr_full;
+            if (rn <= 0 && rounds <= 0) return LMMP_PRIME_PROBABLE;
+            if (rn < 0) rn = 0;
+        }
+    }
 
-    return ipn_notrial_i_(np, nn, strength);
-}
-
-int lmmp_prob_prime_n_notrial_(mp_srcptr np, mp_size_t nn, int strength) {
-    lmmp_param_assert(np != NULL);
-    lmmp_param_assert(nn > 2 && np[nn - 1] > 0);
-    lmmp_param_assert(strength >= 0 && strength <= 7);
-
-    if ((np[0] & 1) == 0) return 0;
-
-    return ipn_notrial_i_(np, nn, strength);
+    if (prime_ctx_trial_n_(ctx, np, nn)) return LMMP_PRIME_COMPOSITE;
+    int r1 = rounds > rn ? rounds - rn : 0;
+    return ipn_core_i_(np, nn, ctx, r1, rn);
 }

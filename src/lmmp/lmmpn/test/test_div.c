@@ -20,6 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/mod_1.h"
+#include "impl/trialdiv.h"
+#include "lmmp/numth.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "cases.h"
@@ -121,6 +124,114 @@ TEST_CASE("div/single", mod_preinv_1_boundary) {
                 lmmp_free(a);
             }
         }
+    }
+}
+
+TEST_CASE("div/single", mod_1_cps_powers) {
+    /* 检查所有归一化移位量，特别是首项恰好需要归零的 2 的幂。 */
+    for (int bit = 0; bit < LIMB_BITS; ++bit) {
+        const mp_limb_t d = (mp_limb_t)1 << bit;
+        const mp_limb_t divisors[] = {d - 1, d, d + 1, d | (d - 1)};
+        for (size_t i = 0; i < ARRAY_SIZE(divisors); ++i) {
+            const mp_limb_t x = divisors[i];
+            if (!x) continue;
+            mp_limb_t cps[LMMP_MOD_1S_8P_CPS_SIZE];
+            mp_limb_t a[LMMP_MOD_1S_8P_CPS_SIZE] = {0}, q[LMMP_MOD_1S_8P_CPS_SIZE];
+            if (x < LIMB_B_8) lmmp_mod_1s_8p_cps_(cps, x);
+            else lmmp_mod_1_4p_cps_(cps, x);
+            const int size = x < LIMB_B_8 ? LMMP_MOD_1S_8P_CPS_SIZE : LMMP_MOD_1_4P_CPS_SIZE;
+            for (int j = 2; j < size; ++j) {
+                a[j - 1] = 1;
+                TEST_CHECK_EQ(cps[j], lmmp_div_1_(q, a, (mp_size_t)j, x));
+                a[j - 1] = 0;
+            }
+        }
+    }
+}
+
+static void check_mod_1_all_paths(const mp_limb_t* a, mp_size_t n, u64 x, u64 expected) {
+    TEST_CHECK_EQ(lmmp_mod_1_(a, n, x), expected);
+    TEST_CHECK_EQ(lmmp_div_1_(NULL, a, n, x), expected);
+    mp_limb_t cps[LMMP_MOD_1S_8P_CPS_SIZE];
+    if (n >= 2) {
+        lmmp_mod_1_1p_cps_(cps, x);
+        TEST_CHECK_EQ(lmmp_mod_1_1p_(a, n, x, cps), expected);
+    }
+    if (x < LIMB_B_2) {
+        lmmp_mod_1s_2p_cps_(cps, x);
+        TEST_CHECK_EQ(lmmp_mod_1s_2p_(a, n, x, cps), expected);
+    }
+    if (x < LIMB_B_4) {
+        lmmp_mod_1s_4p_cps_(cps, x);
+        TEST_CHECK_EQ(lmmp_mod_1s_4p_(a, n, x, cps), expected);
+    }
+    lmmp_mod_1_4p_cps_(cps, x);
+    TEST_CHECK_EQ(lmmp_mod_1_4p_(a, n, x, cps), expected);
+    if (x < LIMB_B_8) {
+        lmmp_mod_1s_8p_cps_(cps, x);
+        TEST_CHECK_EQ(lmmp_mod_1s_8p_(a, n, x, cps), expected);
+    }
+    TEST_CHECK_EQ(lmmp_mod_1_chunk_(a, n, x), expected);
+    if (x & 1ull) {
+        mp_limb_t dinv = lmmp_binvert_ulong_(x);
+        lmmp_mod_1_4p_cps_(cps, x);
+        TEST_CHECK_EQ(lmmp_mod_1_pre_4p_blk_(a, n, x, cps, dinv), expected);
+        TEST_CHECK_EQ(lmmp_mod_8chunk_1_(a, n, x, dinv, cps[3], cps[2]), expected);
+    }
+}
+
+TEST_CASE("div/single", mod_1_multi_path_relation) {
+    const u64 divisors[] = {
+        1, 2, 3, 5, 7, 65537, 3ull << 62, 5ull << 59, 7ull << 55, (1ull << 48) - 1,
+        LIMB_MAX / 9, LIMB_B_8 - 1, LIMB_B_8, LIMB_B_8 + 1,
+        0x3333333333333334ull, LIMB_B_4 - 1, LIMB_B_4, LIMB_B_4 + 1,
+        LIMB_MAX / 3, LIMB_MAX / 3 + 1, 0x5555555555555556ull,
+        0x7fffffff00000001ull, LIMB_B_2 - 1, LIMB_B_2, LIMB_B_2 + 1,
+        ~0ull - 2ull, ~0ull - 1ull, ~0ull, 0x123456789ABCDEFFull,
+    };
+// 禁用的阈值没有可分配的相邻长度，改测大输入。
+#define MOD_LENGTHS(t) ((t) == MP_SIZE_MAX ? 4095 : (t) > 1 ? (t) - 1 : 1), \
+                       ((t) == MP_SIZE_MAX ? 4096 : (t)), ((t) == MP_SIZE_MAX ? 4097 : (t) + 1)
+    const size_t lens[] = {
+        MOD_LENGTHS(MOD_1_1P_THRESHOLD), MOD_LENGTHS(MOD_1S_2P_THRESHOLD), MOD_LENGTHS(MOD_1S_4P_THRESHOLD),
+        MOD_LENGTHS(MOD_1_4P_THRESHOLD), MOD_LENGTHS(MOD_1_MID_4P_THRESHOLD),
+        MOD_LENGTHS(MOD_1_CHUNK_THRESHOLD), MOD_LENGTHS(MOD_1_MID_CHUNK_THRESHOLD),
+        MOD_LENGTHS(MOD_1_SMALL_CHUNK_THRESHOLD), MOD_LENGTHS(MOD_1_PRE_4P_THRESHOLD),
+        MOD_LENGTHS(MOD_1_PRE_CHUNK_THRESHOLD), MOD_LENGTHS(MOD_1_PRE_MID_CHUNK_THRESHOLD),
+        MOD_LENGTHS(MOD_1_PRE_SMALL_CHUNK_THRESHOLD),
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17, 23, 24, 25,
+        31, 32, 33, 63, 64, 65, 95, 96, 97, 127, 128, 129, 255, 256, 257, 512
+    };
+#undef MOD_LENGTHS
+    u64 seed = 0x517CC1B727220A95ull;
+    for (size_t li = 0; li < ARRAY_SIZE(lens); ++li) {
+        size_t n = lens[li];
+        mp_ptr a = alloc_limbs(n), q = alloc_limbs(n + 1), t = alloc_limbs(n + 1);
+        for (int pat = 0; pat < 4; ++pat) {
+            if (pat == 0) {
+                random_limbs(a, n, &seed);
+            } else if (pat == 1) {
+                for (size_t j = 0; j < n; ++j) a[j] = ~0ull;
+            } else if (pat == 2) {
+                random_limbs(a, n, &seed);
+                a[n - 1] = 0;
+            } else {
+                memset(a, 0, n * sizeof(*a));
+            }
+            for (size_t di = 0; di < ARRAY_SIZE(divisors); ++di) {
+                u64 x = divisors[di];
+                if (pat == 2 && (di % 4 != 0)) continue;
+                u64 rem = lmmp_div_1_(q, a, n, x);
+                TEST_CHECK_MSG(rem < x, "div_1 r < x");
+                u64 cy = lmmp_mul_1_(t, q, n, x);
+                t[n] = cy + lmmp_add_1_(t, t, n, rem);
+                TEST_CHECK_MSG(mpn_eq(t, n + 1, a, n), "div_1 q*x+r == a");
+                check_mod_1_all_paths(a, n, x, rem);
+            }
+        }
+        lmmp_free(a);
+        lmmp_free(q);
+        lmmp_free(t);
     }
 }
 
@@ -409,13 +520,54 @@ TEST_CASE("div/inv", inv_1_inv_2_1) {
     }
 }
 
+TEST_CASE("div/inv", inv_1_x8) {
+    const mp_limb_t edge[8] = {
+        LIMB_B_2, LIMB_B_2 + 1, ~0ull, ~0ull - 1,
+        0x80000000ffffffffull, 0xffffffff00000001ull, 0xc000000000000000ull, 0x9e3779b97f4a7c15ull
+    };
+    mp_limb_t out[8], inplace[8];
+    lmmp_inv_1_x8_(out, edge);
+    memcpy(inplace, edge, sizeof(edge));
+    lmmp_inv_1_x8_(inplace, inplace);
+    for (int i = 0; i < 8; ++i) {
+        u64 x = edge[i];
+        mp_limb_t prod[2];
+        prod[1] = lmmp_mul_1_(prod, &x, 1, out[i]);
+        TEST_CHECK_EQ(prod[1] + x, ~(u64)0);
+        TEST_CHECK(prod[0] >= (u64)(0 - x));
+        TEST_CHECK_EQ(out[i], lmmp_inv_1_(x));
+        TEST_CHECK_EQ(inplace[i], out[i]);
+    }
+
+    u64 seed = 0x13579bdf2468ace0ull;
+    for (int iter = 0; iter < 500; ++iter) {
+        mp_limb_t a[8];
+        for (int i = 0; i < 8; ++i) a[i] = xorshift64(&seed) | LIMB_B_2;
+        lmmp_inv_1_x8_(out, a);
+        memcpy(inplace, a, sizeof(a));
+        lmmp_inv_1_x8_(inplace, inplace);
+        for (int i = 0; i < 8; ++i) {
+            u64 x = a[i];
+            mp_limb_t prod[2];
+            prod[1] = lmmp_mul_1_(prod, &x, 1, out[i]);
+            TEST_CHECK_EQ(prod[1] + x, ~(u64)0);
+            TEST_CHECK(prod[0] >= (u64)(0 - x));
+            TEST_CHECK_EQ(out[i], lmmp_inv_1_(x));
+            TEST_CHECK_EQ(inplace[i], out[i]);
+        }
+    }
+}
+
 void test_div(void) {
     TEST_RUN("div/single", div_1_mod_1);
     TEST_RUN("div/single", mod_preinv_1_boundary);
+    TEST_RUN("div/single", mod_1_cps_powers);
+    TEST_RUN("div/single", mod_1_multi_path_relation);
     TEST_RUN("div/general", div_general_relation);
     TEST_RUN("div/normalized", div_s_normalized_relation);
     TEST_RUN("div/general", div_shortq_and_aliasing);
     TEST_RUN("div/mulinv", div_mulinv_paths);
     TEST_RUN("div/basecase_divide", div_basecase_vs_divide);
     TEST_RUN("div/inv", inv_1_inv_2_1);
+    TEST_RUN("div/inv", inv_1_x8);
 }

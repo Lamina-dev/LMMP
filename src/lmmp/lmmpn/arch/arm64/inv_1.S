@@ -21,8 +21,9 @@
 //
 // mp_limb_t lmmp_inv_1_(mp_limb_t x);
 // mp_limb_t lmmp_inv_2_1_(mp_limb_t xh, mp_limb_t xl);
+// void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src);
 //
-//   x=x0, xh=x0, xl=x1
+//   x=x0, xh=x0, xl=x1, dst=x0, src=x1
 
 #include "lmmp_asm.h"
 
@@ -31,7 +32,7 @@
 // ======================================
 // lmmp_inv_1_
 // ======================================
-.globl ASM_GSYM(lmmp_inv_1_)
+ASM_FUNC(lmmp_inv_1_)
 .p2align 2
 ASM_GSYM(lmmp_inv_1_):
     lsr     x2, x0, #54             // bits 55..62 of x
@@ -110,7 +111,7 @@ Linv1_table:
 // ======================================
 // lmmp_inv_2_1_
 // ======================================
-.globl ASM_GSYM(lmmp_inv_2_1_)
+ASM_FUNC(lmmp_inv_2_1_)
 .p2align 2
 ASM_GSYM(lmmp_inv_2_1_):
     stp     x29, x30, [sp, #-32]!
@@ -155,4 +156,153 @@ Lv21_no_decr2:
 Lv21_done:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32
+    ret
+
+// ======================================
+// lmmp_inv_1_x8_
+// ======================================
+ASM_FUNC(lmmp_inv_1_x8_)
+.p2align 2
+ASM_GSYM(lmmp_inv_1_x8_):
+    stp     x19, x20, [sp, #-32]!
+    stp     x21, x22, [sp, #16]
+    adr     x2, Linv1_table
+    mov     x3, #2
+
+    .p2align 4
+Linv8_loop:
+    ldp     x4, x5, [x1]
+    ldp     x6, x7, [x1, #16]
+    add     x1, x1, #32
+
+    // table lookup + d40 = (m >> 24) + 1
+    lsr     x19, x4, #54
+    lsr     x20, x5, #54
+    lsr     x21, x6, #54
+    lsr     x22, x7, #54
+    and     x19, x19, #0x1fe
+    and     x20, x20, #0x1fe
+    and     x21, x21, #0x1fe
+    and     x22, x22, #0x1fe
+    ldrh    w12, [x2, x19]
+    ldrh    w13, [x2, x20]
+    ldrh    w14, [x2, x21]
+    ldrh    w15, [x2, x22]
+    lsr     x8, x4, #24
+    lsr     x9, x5, #24
+    lsr     x10, x6, #24
+    lsr     x11, x7, #24
+    add     x8, x8, #1
+    add     x9, x9, #1
+    add     x10, x10, #1
+    add     x11, x11, #1
+
+    // v1 = (v0 << 11) - 1 - ((v0^2 * d40) >> 40)
+    ubfiz   x19, x12, #11, #16
+    ubfiz   x20, x13, #11, #16
+    ubfiz   x21, x14, #11, #16
+    ubfiz   x22, x15, #11, #16
+    umull   x12, w12, w12
+    umull   x13, w13, w13
+    umull   x14, w14, w14
+    umull   x15, w15, w15
+    mul     x12, x12, x8
+    mul     x13, x13, x9
+    mul     x14, x14, x10
+    mul     x15, x15, x11
+    sub     x19, x19, #1
+    sub     x20, x20, #1
+    sub     x21, x21, #1
+    sub     x22, x22, #1
+    sub     x12, x19, x12, lsr #40
+    sub     x13, x20, x13, lsr #40
+    sub     x14, x21, x14, lsr #40
+    sub     x15, x22, x15, lsr #40
+
+    // v2 = (v1 << 13) + (((v1 << 60) - v1^2 * d40) >> 47)
+    mul     x19, x12, x12
+    mul     x20, x13, x13
+    mul     x21, x14, x14
+    mul     x22, x15, x15
+    lsl     x16, x12, #60
+    lsl     x17, x13, #60
+    msub    x8, x19, x8, x16
+    msub    x9, x20, x9, x17
+    lsl     x16, x14, #60
+    lsl     x17, x15, #60
+    msub    x10, x21, x10, x16
+    msub    x11, x22, x11, x17
+    lsl     x19, x12, #13
+    lsl     x20, x13, #13
+    lsl     x21, x14, #13
+    lsl     x22, x15, #13
+    add     x12, x19, x8, lsr #47
+    add     x13, x20, x9, lsr #47
+    add     x14, x21, x10, lsr #47
+    add     x15, x22, x11, lsr #47
+
+    // v3 = (v2 << 31) + (hi(t * v2) >> 1)
+    and     x19, x4, #1
+    and     x20, x5, #1
+    and     x21, x6, #1
+    and     x22, x7, #1
+    neg     x8, x19
+    neg     x9, x20
+    neg     x10, x21
+    neg     x11, x22
+    and     x8, x8, x12, lsr #1
+    and     x9, x9, x13, lsr #1
+    and     x10, x10, x14, lsr #1
+    and     x11, x11, x15, lsr #1
+    add     x19, x19, x4, lsr #1
+    add     x20, x20, x5, lsr #1
+    add     x21, x21, x6, lsr #1
+    add     x22, x22, x7, lsr #1
+    msub    x19, x12, x19, x8
+    msub    x20, x13, x20, x9
+    msub    x21, x14, x21, x10
+    msub    x22, x15, x22, x11
+    umulh   x19, x19, x12
+    umulh   x20, x20, x13
+    umulh   x21, x21, x14
+    umulh   x22, x22, x15
+    lsl     x12, x12, #31
+    lsl     x13, x13, #31
+    lsl     x14, x14, #31
+    lsl     x15, x15, #31
+    add     x12, x12, x19, lsr #1
+    add     x13, x13, x20, lsr #1
+    add     x14, x14, x21, lsr #1
+    add     x15, x15, x22, lsr #1
+
+    // v = v3 - ((v3 * m + m) >> 64)
+    mul     x19, x12, x4
+    mul     x20, x13, x5
+    mul     x21, x14, x6
+    mul     x22, x15, x7
+    umulh   x8, x12, x4
+    umulh   x9, x13, x5
+    umulh   x10, x14, x6
+    umulh   x11, x15, x7
+    adds    x19, x19, x4
+    adc     x8, x8, x4
+    adds    x20, x20, x5
+    adc     x9, x9, x5
+    adds    x21, x21, x6
+    adc     x10, x10, x6
+    adds    x22, x22, x7
+    adc     x11, x11, x7
+    sub     x12, x12, x8
+    sub     x13, x13, x9
+    sub     x14, x14, x10
+    sub     x15, x15, x11
+
+    stp     x12, x13, [x0]
+    stp     x14, x15, [x0, #16]
+    add     x0, x0, #32
+    subs    x3, x3, #1
+    b.ne    Linv8_loop
+
+    ldp     x21, x22, [sp, #16]
+    ldp     x19, x20, [sp], #32
     ret

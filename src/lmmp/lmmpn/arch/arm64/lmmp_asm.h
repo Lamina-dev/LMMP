@@ -30,6 +30,15 @@
 #define ASM_GSYM(s) s
 #endif
 
+// 仅用于函数入口。MinGW 自动导出时依赖 COFF 函数类型生成导入跳转。
+#ifdef LMMP_WINDOWS
+#define ASM_FUNC(s) .def ASM_GSYM(s); .scl 2; .type 32; .endef; .globl ASM_GSYM(s)
+#elif defined(__ELF__)
+#define ASM_FUNC(s) .type ASM_GSYM(s), %function; .globl ASM_GSYM(s)
+#else
+#define ASM_FUNC(s) .globl ASM_GSYM(s)
+#endif
+
 #ifdef __ELF__
 .section .note.GNU-stack,"",%progbits
 #endif

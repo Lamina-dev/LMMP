@@ -35,57 +35,6 @@ mp_limb_t lmmp_div_3_2_(mp_ptr restrict numa, mp_srcptr restrict numb, mp_limb_t
     return q;
 }
 
-mp_limb_t lmmp_mod_1_(mp_srcptr numa, mp_size_t na, mp_limb_t x) {
-    mp_limb_t ah, al;
-    if (na == 1) {
-        ah = numa[0];
-        return ah % x;
-    }
-    mp_limb_t t = numa[na - 2], q, r;
-    const int shift = lmmp_leading_zeros_(x);
-    if (shift > 0) {
-        const int rshift = LIMB_BITS - shift;
-        ah = numa[na - 1] >> rshift;
-        t = numa[na - 2];
-        al = (numa[na - 1] << shift) | (t >> rshift);
-        x <<= shift;
-        const mp_limb_t inv = lmmp_inv_1_(x);
-        _udiv_qrnnd_preinv(q, r, ah, al, x, inv);
-        na -= 2;
-        while (na-- > 0) {
-            ah = r;
-            al = t << shift;
-            t = numa[na];
-            al |= t >> rshift;
-            _udiv_qrnnd_preinv(q, r, ah, al, x, inv);
-        }
-        ah = r;
-        al = t << shift;
-        _udiv_qrnnd_preinv(q, r, ah, al, x, inv);
-        (void)q;
-        return r >> shift;
-    } else {
-        ah = 0;
-        t = numa[na - 2];
-        al = numa[na - 1];
-        const mp_limb_t inv = lmmp_inv_1_(x);
-        q = al / x;
-        r = al % x;
-        na -= 2;
-        while (na-- > 0) {
-            ah = r;
-            al = t;
-            t = numa[na];
-            _udiv_qrnnd_preinv(q, r, ah, al, x, inv);
-        }
-        ah = r;
-        al = t;
-        _udiv_qrnnd_preinv(q, r, ah, al, x, inv);
-        (void)q;
-        return r;
-    }
-}
-
 mp_limb_t lmmp_mod_preinv_1_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_limb_t inv, mp_limb_t k) {
     mp_limb_t ah, al;
     if (na == 1) {

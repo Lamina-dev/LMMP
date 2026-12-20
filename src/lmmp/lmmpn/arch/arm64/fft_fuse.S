@@ -38,7 +38,7 @@
 // ======================================
 // x0/x1/x2=cursor, x8=shr, x9=64-shr, x10=sum carry, x11=diff borrow,
 // x28=CUR/PEEK, x12/x3=tmp, x4-x7/x17/x19-x21=a, x13-x16/x22-x27=numb
-.globl ASM_GSYM(lmmp_ifft_bfy_fused_)
+ASM_FUNC(lmmp_ifft_bfy_fused_)
 .p2align 2
 ASM_GSYM(lmmp_ifft_bfy_fused_):
     stp     x19, x20, [sp, #-16]!
@@ -282,7 +282,7 @@ Lifft_ret:                           // ret = (acy<<1)|bcy
 // x0/x1/x2=cursor, x8=shl, x9=64-shl, x10=sum carry, x11=diff borrow,
 // x12=prev(shift chain), x21=dtmp, x3=tmp, x4-x7=x stream,
 // x13-x16=y stream, x19/x20=c pair
-.globl ASM_GSYM(lmmp_fft_bfy_fused_)
+ASM_FUNC(lmmp_fft_bfy_fused_)
 .p2align 2
 ASM_GSYM(lmmp_fft_bfy_fused_):
     stp     x19, x20, [sp, #-16]!

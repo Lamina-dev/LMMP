@@ -29,5 +29,6 @@ void test_prime2(void);
 void test_prime_n(void);
 void test_prime_uint(void);
 void test_proth(void);
+void test_prime_ctx(void);
 
 #endif

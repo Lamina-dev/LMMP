@@ -1238,6 +1238,7 @@ LMMP_INLINE mp_limb_t lmmp_sub_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_src
     mp_limb_t _x_ = numa[0], _r_ = _x_ OP x;        \
     dst[0] = _r_;                                   \
     if (CB(_r_, _x_, x)) {                          \
+        LMMP_NOVECTOR                               \
         do {                                        \
             if (_i_ >= na)                          \
                 return 1;                           \

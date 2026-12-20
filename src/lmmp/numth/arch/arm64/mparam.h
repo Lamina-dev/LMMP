@@ -75,6 +75,10 @@
 #define REDC_MERSENNE_CACHE_THRESHOLD 521
 // gcd 算法选择阈值：较大输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法
 #define GCD_HGCD_THRESHOLD 67
+// 扩展 gcd 按较短输入长度选择 hgcd 分治算法
+#define GCDEXT_HGCD_THRESHOLD 67
+// jacobi 算法选择阈值：较短输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法（arm64 待 Mac 机实测）
+#define JACOBI_HGCD_THRESHOLD 1793
 // hgcd 矩阵应用模乘改用梅森缓存的阈值
 #define HGCD_MODMUL_CACHE_THRESHOLD 4353
 // hgcd 矩阵应用模乘的低档：朴素调整改走梅森乘法（分发入口，不缓存）
@@ -93,10 +97,6 @@
 #define DIVEXACT_MERSENNE_CACHE_THRESHOLD 450
 // 使用梅森乘法计算高位的阈值
 #define MULHI_MERSENNE_THRESHOLD 519
-// 试除法分派阈值：nn 达到此值使用 chunk-4 方法
-#define TRIALDIV_PREINV_THRESHOLD 7
-// 试除法分派阈值：nn 达到此值起用 chunk-8 方法
-#define TRIALDIV_K8_THRESHOLD 54
 
 #define ODD_FACTORIAL_SIZE 25
 #define NPR_SHORT_LIMIT (0xffff)

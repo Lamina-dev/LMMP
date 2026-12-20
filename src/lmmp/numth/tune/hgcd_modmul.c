@@ -36,204 +36,6 @@ Scoring: 联合计算稳定点上各分派方案的损失。
 Oracle: 逐点核对两路矩阵应用的结果。
 */
 
-/* 与 hgcd.c 的 lmmp_hgcd_adjust_、lmmp_hgcd_apply_mod_ 同步。调优时只替换
-   子递归矩阵的应用方式，保留乘法分派、模长取整和缓存的创建与释放。 */
-
-static void mul_adjust_term(mp_ptr dst, mp_srcptr operand, mp_size_t p, mp_srcptr term,
-                            mp_size_t len, mp_size_t mn, mp_size_t capacity) {
-    if (len == 0) {
-        lmmp_zero(dst, capacity);
-        return;
-    }
-    lmmp_gcd_mul_(dst, operand, p, term, len);
-    lmmp_zero(dst + p + len, mn - len);
-}
-
-static bool apply_adjust_component(mp_ptr dst, mp_srcptr high, mp_size_t hn0, mp_srcptr add, mp_srcptr sub,
-                                   mp_size_t n, mp_size_t p, mp_size_t mn) {
-    lmmp_copy(dst + p, high, hn0);
-    lmmp_zero(dst + p + hn0, n - p - hn0);
-    lmmp_copy(dst, add, p);
-    if (lmmp_add_(dst + p, dst + p, n - p, add + p, mn) != 0) return false;
-    return lmmp_sub_(dst, dst, n, sub, p + mn) == 0;
-}
-
-static mp_size_t tune_hgcd_adjust(
-    lmmp_hgcd_matrix_t*  M1,
-    int                  detsign,
-    mp_ptr               dap,
-    mp_ptr               dbp,
-    mp_size_t*           blen,
-    mp_srcptr            ha,
-    mp_srcptr            hb,
-    mp_size_t            hn0,
-    mp_srcptr            ap,
-    mp_srcptr            bp,
-    mp_size_t            n,
-    mp_size_t            p,
-    lmmp_hgcd_scratch_t* sc
-) {
-    mp_size_t mn = lmmp_gcd_matrix_maxlen_(M1);
-    mp_size_t mark = sc->used;
-    mp_size_t N = p + mn + 1;
-    mp_ptr t0 = lmmp_hgcd_salloc_(sc, N);
-    mp_ptr t1 = lmmp_hgcd_salloc_(sc, N);
-    mp_ptr t2 = lmmp_hgcd_salloc_(sc, N);
-    mp_ptr t3 = lmmp_hgcd_salloc_(sc, N);
-    /* 长度前提（由子递归的下限不变量保证，防御性检查） */
-    if (n - p < mn || n < p + mn) {
-        *blen = 0;
-        sc->used = mark;
-        return 0;
-    }
-
-    /* det 由穿线符号跟踪（构造保证 = ±1）。乘积仅写 [0, p+n_ij)，
-       后续加减按 mn 定长读取 [p, p+mn)，元素较短时须补零。 */
-    mul_adjust_term(t0, ap, p, M1->m[1][1], M1->n[1][1], mn, N);
-    mul_adjust_term(t1, ap, p, M1->m[1][0], M1->n[1][0], mn, N);
-    mul_adjust_term(t2, bp, p, M1->m[0][1], M1->n[0][1], mn, N);
-    mul_adjust_term(t3, bp, p, M1->m[0][0], M1->n[0][0], mn, N);
-
-    mp_ptr adda = detsign > 0 ? t0 : t2, suba = detsign > 0 ? t2 : t0;
-    mp_ptr addb = detsign > 0 ? t3 : t1, subb = detsign > 0 ? t1 : t3;
-    if (!apply_adjust_component(dap, ha, hn0, adda, suba, n, p, mn) ||
-        !apply_adjust_component(dbp, hb, hn0, addb, subb, n, p, mn)) {
-        sc->used = mark;
-        return 0;
-    }
-
-    mp_size_t la = n, lb = n;
-    while (la > 0 && dap[la - 1] == 0) --la;
-    while (lb > 0 && dbp[lb - 1] == 0) --lb;
-    mp_size_t rn = la > lb ? la : lb;
-    lmmp_zero(dap + la, rn - la);
-    lmmp_zero(dbp + lb, rn - lb);
-    *blen = lb;
-    sc->used = mark;
-    return rn;
-}
-
-static inline mp_size_t tune_hgcd_bound(mp_size_t an, mp_size_t bn, mp_size_t m00, mp_size_t m01,
-                                        mp_size_t m10, mp_size_t m11) {
-    /* 结果 limb 上界：new_a < B^min(an-m00, bn-m10)+1 等 */
-    mp_size_t un = (an > m00 ? an - m00 : 1);
-    if (bn - m10 < un) un = bn > m10 ? bn - m10 : 1;
-    mp_size_t vn = (an > m01 ? an - m01 : 1);
-    if (bn > m11 && bn - m11 < vn) vn = bn - m11;
-    mp_size_t nn = un > vn ? un : vn;
-    ++nn;
-
-    return nn;
-}
-
-static void tune_hgcd_fold_mod(mp_ptr dst, mp_srcptr src, mp_size_t sn, mp_size_t rn) {
-    lmmp_copy(dst, src, sn <= rn ? sn : rn);
-    lmmp_zero(dst + (sn <= rn ? sn : rn), rn - (sn <= rn ? sn : rn));
-    while (sn > rn) {
-        src += rn;
-        sn -= rn;
-        mp_limb_t cy = lmmp_add_(dst, dst, rn, src, sn <= rn ? sn : rn);
-        if (cy != 0) {
-            lmmp_inc(dst);
-        }
-    }
-}
-
-/**
- * @brief 模 B^rn-1 梅森乘法版矩阵应用：
- *        new = adj(M1)*(a;b)，经 4 次模乘与模减精确重构
- * @param M1 子递归累积的矩阵（只读，各元素长度为 M1->n 个limb，M1->n<rn）
- * @param detsign det(M1) 的符号，[1|-1]
- * @param dap 分量 a 输出数组（写入 rn_out 个limb，rn_out 为返回值；返回 0 时内容无效）
- * @param dbp 分量 b 输出数组（写入 rn_out 个limb）
- * @param ap 源完整较大分量（只读，长度为 n 个limb）
- * @param bp 源完整较小分量（只读，长度为 n 个limb）
- * @param n ap,bp 的公共长度
- * @param sc 临时空间（6*rn 个limb；FFT 缓存上下文另行经由库内临时池分配）
- * @return 合入后的公共长度 rn_out（两分量真实长度最大值）；0 表示过冲
- * @warning M1!=NULL, dap!=NULL, dbp!=NULL, sc!=NULL, sep([dap|dbp],[ap|bp]),
- *          n>0, M1->n>1, ap[n-1]>0
- * @note 真值满足 0 <= new < B^nn <= B^(rn-1)（nn 为下方推导的界），
- *       过冲（new < 0）时模结果回绕为接近 rn 长度，据此刻检测并返回 0。
- *       数对经梅森折叠到 rn limb 参与模乘；矩阵元素以原始长度 M1->n 直接参与
- *      （M1->n<rn 保证落在模内）。fa/fb 各被两个矩阵元素乘，经
- *       lmmp_mul_mersenne_cache_ 系列复用其前向 FFT 变换
- */
-static void apply_mod_products(lmmp_hgcd_matrix_t* M1, mp_srcptr fa, mp_srcptr fb, mp_size_t rn,
-                               int use_cache, mp_ptr t11, mp_ptr t01, mp_ptr t00, mp_ptr t10) {
-    mp_size_t m00 = M1->n[0][0], m01 = M1->n[0][1], m10 = M1->n[1][0], m11 = M1->n[1][1];
-    mp_size_t ml1 = LMMP_MAX(m00, m01), ml2 = LMMP_MAX(m10, m11);
-    lmmp_zero(M1->m[0][0] + m00, ml1 - m00);
-    lmmp_zero(M1->m[0][1] + m01, ml1 - m01);
-    lmmp_zero(M1->m[1][0] + m10, ml2 - m10);
-    lmmp_zero(M1->m[1][1] + m11, ml2 - m11);
-    if (use_cache) {
-        fft_gr_cache ca, cb;
-        lmmp_mul_mersenne_cache_init_(t11, rn, M1->m[1][1], ml2, fa, rn, &ca);
-        lmmp_mul_mersenne_cache_(t10, M1->m[1][0], &ca);
-        lmmp_mul_mersenne_cache_init_(t01, rn, M1->m[0][1], ml1, fb, rn, &cb);
-        lmmp_mul_mersenne_cache_(t00, M1->m[0][0], &cb);
-        lmmp_fft_gr_cache_free_(&ca);
-        lmmp_fft_gr_cache_free_(&cb);
-    } else {
-        lmmp_mul_mersenne_(t11, rn, fa, rn, M1->m[1][1], ml2);
-        lmmp_mul_mersenne_(t10, rn, fa, rn, M1->m[1][0], ml2);
-        lmmp_mul_mersenne_(t01, rn, fb, rn, M1->m[0][1], ml1);
-        lmmp_mul_mersenne_(t00, rn, fb, rn, M1->m[0][0], ml1);
-    }
-}
-
-static mp_size_t tune_hgcd_apply_mod(
-    lmmp_hgcd_matrix_t*  M1,
-    int                  detsign,
-    mp_ptr               dap,
-    mp_ptr               dbp,
-    mp_size_t*           blen,
-    mp_srcptr            ap,
-    mp_srcptr            bp,
-    mp_size_t            n,
-    int                  use_cache,
-    lmmp_hgcd_scratch_t* sc
-) {
-    mp_size_t mark = sc->used;
-    mp_size_t bn = lmmp_gcd_norm_(bp, n);
-    mp_size_t nn = tune_hgcd_bound(n, bn, M1->n[0][0], M1->n[0][1], M1->n[1][0], M1->n[1][1]);
-    mp_size_t rn = use_cache ? lmmp_fft_next_size_(nn + 1) : lmmp_mersenne_next_size_(nn + 1);
-    if (rn <= lmmp_gcd_matrix_maxlen_(M1) || rn > n + 1) {
-        *blen = 0;
-        sc->used = mark;
-        return 0;
-    }
-
-    mp_ptr fa = lmmp_hgcd_salloc_(sc, rn), fb = lmmp_hgcd_salloc_(sc, rn);
-    tune_hgcd_fold_mod(fa, ap, n, rn);
-    tune_hgcd_fold_mod(fb, bp, bn, rn);
-    mp_ptr t11 = lmmp_hgcd_salloc_(sc, rn), t01 = lmmp_hgcd_salloc_(sc, rn);
-    mp_ptr t00 = lmmp_hgcd_salloc_(sc, rn), t10 = lmmp_hgcd_salloc_(sc, rn);
-    apply_mod_products(M1, fa, fb, rn, use_cache, t11, t01, t00, t10);
-
-    /* 模减 x - y (mod B^rn-1)。借位时减 1，将加 B^rn 改为加 B^rn-1。 */
-    mp_ptr va = detsign > 0 ? t11 : t01, sa = detsign > 0 ? t01 : t11;
-    mp_ptr vb = detsign > 0 ? t00 : t10, sb = detsign > 0 ? t10 : t00;
-    if (lmmp_sub_n_(va, va, sa, rn)) lmmp_dec(va);
-    if (lmmp_sub_n_(vb, vb, sb, rn)) lmmp_dec(vb);
-
-    mp_size_t alen = lmmp_gcd_norm_(va, rn), lb = lmmp_gcd_norm_(vb, rn);
-    mp_size_t rn_out = alen > lb ? alen : lb;
-    if (alen > nn || lb > nn || rn_out == 0) {
-        *blen = 0;
-        sc->used = mark;
-        return 0;
-    }
-    *blen = lb;
-    lmmp_copy(dap, va, alen);
-    lmmp_zero(dap + alen, rn_out - alen);
-    lmmp_copy(dbp, vb, lb);
-    lmmp_zero(dbp + lb, rn_out - lb);
-    sc->used = mark;
-    return rn_out;
-}
-
 enum { ADJUST, MERSENNE, CACHE, PATH_COUNT };
 enum { FIRST, SECOND, STAGE_COUNT };
 enum { MIN_N = 45, MAX_N = 16384, CACHE_MIN = 256 };
@@ -262,9 +64,9 @@ typedef struct {
 
 static mp_size_t apply(hgcd_input* in, int path, mp_ptr a, mp_ptr b, mp_size_t* bn) {
     if (path == ADJUST)
-        return tune_hgcd_adjust(&in->matrix, in->det, a, b, bn, in->ha, in->hb, in->hn,
-                                in->a, in->b, in->n, in->p, &in->scratch);
-    return tune_hgcd_apply_mod(&in->matrix, in->det, a, b, bn, in->a, in->b, in->n, path == CACHE, &in->scratch);
+        return lmmp_hgcd_adjust_(&in->matrix, in->det, a, b, bn, in->ha, in->hb, in->hn,
+                                in->a, in->b, in->n, in->p, in->scratch);
+    return lmmp_hgcd_apply_mod_(&in->matrix, in->det, a, b, bn, in->a, in->b, in->n, path == CACHE, in->scratch);
 }
 
 static mp_limb_t call_apply(void* opaque) {
@@ -285,7 +87,7 @@ static bool reduce_high(hgcd_input* in, mp_size_t n, mp_size_t p) {
     lmmp_copy(in->ha, in->a + p, high_n);
     lmmp_copy(in->hb, in->b + p, high_n);
     lmmp_gcd_matrix_init_buf_(&in->matrix, in->matrix_buf, high_n + 2);
-    in->hn = lmmp_hgcd_core_(&in->matrix, in->ha, in->hb, high_n, &in->scratch, &in->det, 0);
+    in->hn = lmmp_hgcd_core_(&in->matrix, in->ha, in->hb, high_n, in->scratch, &in->det, 0);
     return in->hn > 0;
 }
 
@@ -308,7 +110,7 @@ static bool prepare(hgcd_input* in, int target, int stage, mp_limb_t seed) {
         if (stage == SECOND) {
             int det = 1;
             lmmp_gcd_matrix_init_buf_(&in->matrix, in->matrix_buf, root + 2);
-            mp_size_t n = lmmp_hgcd_core_(&in->matrix, in->a, in->b, root, &in->scratch, &det, 1);
+            mp_size_t n = lmmp_hgcd_core_(&in->matrix, in->a, in->b, root, in->scratch, &det, 1);
             mp_size_t floor = root / 2 + 2;
             if (n != (mp_size_t)target || n > 3 * root / 4 + 1 || n <= floor + 2)
                 continue;
@@ -328,14 +130,14 @@ static bool prepare(hgcd_input* in, int target, int stage, mp_limb_t seed) {
 
 static bool check_paths(hgcd_input* in, mp_size_t* mersenne_n, mp_size_t* cache_n) {
     const lmmp_hgcd_matrix_t* m = &in->matrix;
-    mp_size_t bound = tune_hgcd_bound(in->n, lmmp_gcd_norm_(in->b, in->n), m->n[0][0], m->n[0][1],
+    mp_size_t bound = lmmp_hgcd_bound_(in->n, lmmp_gcd_norm_(in->b, in->n), m->n[0][0], m->n[0][1],
                                       m->n[1][0], m->n[1][1]);
     *mersenne_n = lmmp_mersenne_next_size_(bound + 1);
     *cache_n = lmmp_fft_next_size_(bound + 1);
 
     mp_size_t ref_bn = 0;
     mp_size_t ref_n = lmmp_hgcd_adjust_(&in->matrix, in->det, in->ref_a, in->ref_b, &ref_bn, in->ha, in->hb,
-                                       in->hn, in->a, in->b, in->n, in->p, &in->scratch);
+                                       in->hn, in->a, in->b, in->n, in->p, in->scratch);
     if (!accepted(in, ref_n, ref_bn))
         return false;
     for (int path = ADJUST; path < PATH_COUNT; ++path) {
@@ -380,7 +182,7 @@ static bool run_point(point* row, unsigned round, bool measure, const lmmp_tune_
     hgcd_input in = {.a = storage, .b = storage + cap, .ha = storage + 2 * cap, .hb = storage + 3 * cap,
                      .out_a = storage + 4 * cap, .out_b = storage + 5 * cap,
                      .ref_a = storage + 6 * cap, .ref_b = storage + 7 * cap, .matrix_buf = storage + 8 * cap,
-                     .scratch = {storage + 12 * cap, scratch_n, 0}};
+                     .scratch = {storage + 12 * cap, scratch_n}};
     mp_limb_t seed = options->seed + ((mp_limb_t)round << 32) + 64 * (mp_limb_t)row->n + 32 * row->stage;
     bool ok = true;
     if (prepare(&in, row->n, row->stage, seed)) {

@@ -20,33 +20,21 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/lmmp_macro.h"
 #include "impl/tmp_alloc.h"
-#include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
+#include "numth/gcd.h"
 
-/*
-扩展欧几里得（n limb x 2 limb 层）。
+LMMP_VECT_CONSERVATIVE
 
-经 lmmp_mod_2_ 归约至 r = u mod v 后转 lmmp_gcdext_lehmer_ 求 g 与 s。
-s 对 (u, v) 直接有效（s*u = s*r (mod v)，极小界 |s| <= v/(2g) 不变），但
-归约对的 t' 不适用于原对（差 s*(u-r)/v）——t 须按恒等式导出：
-
-    t = (g - s*u) / v
-
-经一次乘法（|s| x un）、一次符号-幅度加减与一次 2 limb 除法精确得到
-（整除性由恒等式保证；|t| <= u/(2g) <= un 个limb）。
-*/
-
-mp_size_t lmmp_gcdext_2_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, mp_ssize_t* tn,
-                         mp_srcptr up, mp_size_t un, mp_srcptr vp) {
+mp_size_t lmmp_gcdext_2_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* restrict sn, mp_ptr dstt, mp_ssize_t* restrict tn, mp_srcptr up, mp_size_t un, mp_srcptr vp) {
     lmmp_param_assert(un > 2);
     lmmp_param_assert(up != NULL && vp != NULL && dstg != NULL && dsts != NULL && sn != NULL);
     lmmp_param_assert(vp[1] != 0);
 
+    /* r = u mod v。s*r 与 s*u 模 v 同余，求 t 时仍需原数 u。 */
     mp_limb_t r[2] = {vp[0], vp[1]};
     lmmp_mod_2_(up, un, r);
     if (r[0] == 0 && r[1] == 0) {
-        // v | u：g = v，s = 0、t = 1
         lmmp_copy(dstg, vp, 2);
         dsts[0] = 0;
         *sn = 0;
@@ -70,23 +58,18 @@ mp_size_t lmmp_gcdext_2_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, 
     mp_ssize_t snn;
     mp_size_t gn = lmmp_gcdext_lehmer_(gb, sb, &snn, NULL, NULL, r, rn, vp, 2);
     mp_size_t snabs = snn < 0 ? -snn : snn;
-    lmmp_debug_assert(snabs > 0 && snabs <= 2); // r>0 且 v∤r → s≠0，|s| <= v/(2g) <= 2 limb
+    lmmp_debug_assert(snabs > 0 && snabs <= 2);
 
-    /* t = (g - s*u)/v：X = |s|*u；s>0 时 N = -(X-g)（X >= u > g），s<0 时 N = X+g */
     if (snabs >= un)
         lmmp_mul_(x, sb, snabs, up, un);
     else
         lmmp_mul_(x, up, un, sb, snabs);
-    mp_size_t xn = snabs + un;
-    while (xn > 0 && x[xn - 1] == 0)
-        --xn;
+    mp_size_t xn = lmmp_gcd_norm_(x, snabs + un);
     mp_size_t nn;
     int tneg = 0;
     if (snn > 0) {
         lmmp_sub_(nb, x, xn, gb, gn);
-        nn = xn;
-        while (nn > 0 && nb[nn - 1] == 0)
-            --nn;
+        nn = lmmp_gcd_norm_(nb, xn);
         tneg = nn != 0;
     } else {
         mp_limb_t cy = lmmp_add_(nb, x, xn, gb, gn);
@@ -97,10 +80,8 @@ mp_size_t lmmp_gcdext_2_(mp_ptr dstg, mp_ptr dsts, mp_ssize_t* sn, mp_ptr dstt, 
     mp_size_t tqn = 0;
     if (nn != 0) {
         lmmp_div_(tq, NULL, nb, nn, vp, 2);
-        /* 商至多 nn-2+1 个limb（div 契约），高位未写区域不可读 */
-        tqn = nn - 1;
-        while (tqn > 0 && tq[tqn - 1] == 0)
-            --tqn;
+        /* 双 limb 除法只写 nn-1 个 limb。 */
+        tqn = lmmp_gcd_norm_(tq, nn - 1);
     }
 
     lmmp_copy(dstg, gb, gn);

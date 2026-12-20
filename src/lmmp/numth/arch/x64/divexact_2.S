@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_divexact_2_
 // ======================================
-.globl ASM_GSYM(lmmp_divexact_2_)
+ASM_FUNC(lmmp_divexact_2_)
 .p2align 4
 ASM_GSYM(lmmp_divexact_2_):
     cmp     rx2, 4

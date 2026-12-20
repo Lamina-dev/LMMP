@@ -41,6 +41,8 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "prime/is_prime.h"
+#include "prime/prime_ctx_2.h"
+#include "prime/prime_ctx_n.h"
 
 
 #define K2N_RIESEL_WITNESS_MAX 65535u
@@ -65,32 +67,6 @@ static inline mp_qlimb_t k2n_trial_bound(mp_size_t nn) {
     mp_limb_t u = (mp_limb_t)(nn > 65535 ? 65535 : nn);
     mp_limb_t b = u * u * 20 + 350;
     return (mp_qlimb_t)(b > 65535 ? 65535 : b);
-}
-
-/**
- * @brief 计算单字奇数模数下的 Jacobi 符号 (b | A)
- * @param b 余数（满足 0 <= b < A）
- * @param A 奇整数模数（A >= 3）
- * @warning A >= 3, A % 2 == 1, b < A
- * @return 返回 Jacobi 符号值：-1、0 或 1
- */
-static inline int k2n_jacobi_small(mp_limb_t b, mp_limb_t A) {
-    int sign = 1;
-    if (b == 0) return 0;
-    for (;;) {
-        int tz = lmmp_tailing_zeros_(b);
-        b >>= tz;
-        if ((tz & 1) && ((A & 7) == 3 || (A & 7) == 5)) sign = -sign;
-        if (b == 1) return sign;
-        if (b < A) {
-            mp_limb_t s = b;
-            b = A;
-            A = s;
-            if ((b & 3) == 3 && (A & 3) == 3) sign = -sign;
-        }
-        b -= A;
-        if (b == 0) return 0;
-    }
 }
 
 /**
@@ -130,7 +106,7 @@ static int proth_find_witness(mp_limb_t kk, mp_bitcnt_t ne, mp_hlimb_t* a_out) {
     for (mp_qlimb_t i = 1; i < PRIME_SHORT_TABLE_SIZE; i++) {
         mp_limb_t p = prime_short_table[i];
         mp_limb_t b = k2n_mod_small(kk, ne, 1, p);
-        int j = k2n_jacobi_small(b, p);
+        int j = lmmp_jacobi_11_(b, p);
         if (j == 0) return 0;
         if (j == -1) {
             *a_out = (mp_hlimb_t)p;
@@ -162,7 +138,7 @@ static int riesel_find_witness(mp_limb_t kk, mp_bitcnt_t ne, mp_hlimb_t* p_out) 
             j = sign;
         } else {
             mp_limb_t b = k2n_mod_small(kk, ne, -1, A);
-            j = sign * k2n_jacobi_small(b, A);
+            j = sign * lmmp_jacobi_11_(b, A);
         }
         if (j == 0) return 0;
         if (j == -1) {
@@ -171,20 +147,6 @@ static int riesel_find_witness(mp_limb_t kk, mp_bitcnt_t ne, mp_hlimb_t* p_out) 
         }
     }
     return -1;
-}
-
-/**
- * @brief 128 位蒙域加法（计算 (a + b) mod n）
- * @param a 加数 a（0 <= a < n）
- * @param b 加数 b（0 <= b < n）
- * @param n 奇数模数
- * @warning a < n, b < n, n % 2 == 1
- * @return 返回归一化余数 (a + b) mod n
- */
-static inline u128 ip2_mont_add(u128 a, u128 b, u128 n) {
-    u128 s = a + b;
-    if (s < a || s >= n) s -= n;
-    return s;
 }
 
 /**
@@ -671,28 +633,120 @@ static int ipn_riesel_i(mp_limb_t kk, mp_bitcnt_t ne) {
     return ret;
 }
 
-int lmmp_is_proth_prime_(mp_hlimb_t k, mp_bitcnt_t n) {
-    lmmp_param_assert(k > 0 && n > 0);
-    lmmp_param_assert((k & 1) == 1);
-    mp_limb_t kk = k;
-    mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
+#if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
+/* 核对 [np,nn] 是否精确等于 kk * 2^ne + sign（用于绑定上下文参数断言） */
+static bool k2n_matches_ctx_(
+    mp_srcptr np, mp_size_t nn, mp_limb_t kk, mp_bitcnt_t ne, int sign
+) {
+    mp_limb_t hi_val = (sign > 0) ? kk : (kk - 1);
+    mp_size_t w = (mp_size_t)(ne / LIMB_BITS);
+    mp_bitcnt_t sh = ne % LIMB_BITS;
+    mp_limb_t lo_part = hi_val << sh;
+    mp_limb_t hi_part = (sh != 0) ? (hi_val >> (LIMB_BITS - sh)) : 0;
 
-    if (n <= 64 - bk) return lmmp_is_prime_ulong_((kk << n) + 1) ? 1 : 0;
-    if (n <= 128 - bk) return ip2_proth_i_(kk, n);
-    return ipn_proth_i(kk, n);
+    mp_size_t expected_nn = w + (hi_part != 0 ? 2 : 1);
+    if (lo_part == 0 && hi_part == 0) {
+        /* 仅当 kk == 1 && sign == -1（即 2^ne - 1）时发生 */
+        expected_nn = (w > 0 && sh == 0) ? w : (w + 1);
+    }
+    if (nn != expected_nn) return false;
+
+    for (mp_size_t i = 0; i < nn; i++) {
+        mp_limb_t v = (sign > 0) ? (i == 0 ? 1ULL : 0ULL) : LIMB_MAX;
+        if (i == w) {
+            if (sign > 0) v |= lo_part;
+            else v = ((sh == 0) ? 0ULL : (LIMB_MAX >> (LIMB_BITS - sh))) | lo_part;
+        } else if (i == w + 1) {
+            v = hi_part;
+        } else if (i > w + 1) {
+            v = 0;
+        }
+        if (np[i] != v) return false;
+    }
+    return true;
+}
+#endif
+
+/* 2^n - 1 恰好占 n bit；其余奇数 k 对应的位长为 n + bits(k)。
+   用减法比较，避免指数临近类型上限时溢出。 */
+static inline mp_bitcnt_t special_extra_bits_(mp_hlimb_t k, int sign) {
+    return (sign < 0 && k == 1) ? 0 : lmmp_limb_bits_(k);
+}
+
+static inline int special_prime_(mp_hlimb_t k, mp_bitcnt_t n, int sign) {
+    lmmp_param_assert(k > 0 && (k & 1) && n > 0);
+    if (sign < 0 && k == 1 && (n == 64 || n == 128)) return LMMP_PRIME_COMPOSITE;
+    mp_bitcnt_t extra = special_extra_bits_(k, sign);
+    if (n <= 64 - extra) {
+        mp_limb_t x = (mp_limb_t)k << n;
+        return lmmp_is_prime_ulong_(sign > 0 ? x + 1 : x - 1) ? LMMP_PRIME_PROVEN : LMMP_PRIME_COMPOSITE;
+    }
+    if (n <= 128 - extra)
+        return sign > 0 ? ip2_proth_i_(k, n) : ip2_riesel_i_(k, n);
+    return sign > 0 ? ipn_proth_i(k, n) : ipn_riesel_i(k, n);
+}
+
+static int special_prime_2_(mp_hlimb_t k, mp_bitcnt_t n, int sign, lmmp_prime_2_ctx_t* ctx) {
+    lmmp_param_assert(k > 0 && (k & 1) && n > 0);
+    mp_bitcnt_t extra = special_extra_bits_(k, sign);
+    lmmp_param_assert(n > 64 - extra && n <= 128 - extra);
+    if (ctx) {
+        /* n == 128 仅允许 2^128 - 1，避免移位 128 bit。 */
+        u128 x = n == 128 ? 0 : (u128)k << n;
+        x = sign > 0 ? x + 1 : x - 1;
+        prime_ctx_enter_2_(ctx, (mp_limb_t)x, (mp_limb_t)(x >> 64));
+        if (ctx->current.result == LMMP_PRIME_COMPOSITE || ctx->current.result == LMMP_PRIME_PROVEN)
+            return ctx->current.result;
+    }
+    int r;
+    if (sign > 0) r = ip2_proth_i_(k, n);
+    else if (n == 128) r = LMMP_PRIME_COMPOSITE;
+    else r = ip2_riesel_i_(k, n);
+    if (ctx && r != LMMP_PRIME_UNKNOWN) ctx->current.result = (signed char)r;
+    return r;
+}
+
+static int special_prime_n_(mp_hlimb_t k, mp_bitcnt_t n, int sign, lmmp_prime_n_ctx_t* ctx) {
+    lmmp_param_assert(k > 0 && (k & 1) && n > 0);
+    mp_bitcnt_t extra = special_extra_bits_(k, sign);
+    lmmp_param_assert(n > 128 - extra);
+    if (ctx) {
+        if (ctx->np) {
+#if LMMP_DEBUG_PARAM_ASSERT_CHECK == 1
+            lmmp_param_assert(k2n_matches_ctx_(ctx->np, ctx->nn, k, n, sign));
+#endif
+        } else {
+            lmmp_prime_n_ctx_reset_(ctx);
+            ctx->current.n_lo = sign > 0 ? 1 : LIMB_MAX;
+        }
+        if (ctx->current.result == LMMP_PRIME_COMPOSITE || ctx->current.result == LMMP_PRIME_PROVEN)
+            return ctx->current.result;
+    }
+    int r = sign > 0 ? ipn_proth_i(k, n) : ipn_riesel_i(k, n);
+    if (ctx && r != LMMP_PRIME_UNKNOWN) ctx->current.result = r;
+    return r;
+}
+
+int lmmp_is_proth_prime_(mp_hlimb_t k, mp_bitcnt_t n) {
+    return special_prime_(k, n, 1);
+}
+
+int lmmp_is_proth_prime_2_ctx_(mp_hlimb_t k, mp_bitcnt_t n, lmmp_prime_2_ctx_t* ctx) {
+    return special_prime_2_(k, n, 1, ctx);
+}
+
+int lmmp_is_proth_prime_n_ctx_(mp_hlimb_t k, mp_bitcnt_t n, lmmp_prime_n_ctx_t* ctx) {
+    return special_prime_n_(k, n, 1, ctx);
 }
 
 int lmmp_is_riesel_prime_(mp_hlimb_t k, mp_bitcnt_t n) {
-    lmmp_param_assert(k > 0 && n > 0);
-    lmmp_param_assert((k & 1) == 1);
-    mp_limb_t kk = k;
-    if (kk == 1 && (n == 64 || n == 128))
-        return 0;
-    mp_hlimb_t bk = (mp_hlimb_t)lmmp_limb_bits_(kk);
+    return special_prime_(k, n, -1);
+}
 
-    if (n <= 64 - bk)
-        return lmmp_is_prime_ulong_((kk << n) - 1) ? 1 : 0;
-    if (n <= 128 - bk)
-        return ip2_riesel_i_(kk, n);
-    return ipn_riesel_i(kk, n);
+int lmmp_is_riesel_prime_2_ctx_(mp_hlimb_t k, mp_bitcnt_t n, lmmp_prime_2_ctx_t* ctx) {
+    return special_prime_2_(k, n, -1, ctx);
+}
+
+int lmmp_is_riesel_prime_n_ctx_(mp_hlimb_t k, mp_bitcnt_t n, lmmp_prime_n_ctx_t* ctx) {
+    return special_prime_n_(k, n, -1, ctx);
 }

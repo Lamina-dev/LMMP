@@ -33,7 +33,7 @@
 // ======================================
 // lmmp_addmul_1_
 // ======================================
-.globl ASM_GSYM(lmmp_addmul_1_)
+ASM_FUNC(lmmp_addmul_1_)
 .p2align 4
 ASM_GSYM(lmmp_addmul_1_):
 #ifdef LMMP_WINDOWS

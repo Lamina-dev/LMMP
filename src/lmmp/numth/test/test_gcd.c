@@ -30,8 +30,7 @@
 /*
     gcd 标量与小尺寸入口验证（铁律：无自建算法 oracle）：
       1. 标量参考：gcd_11/gcd_1 用 64 位 % 欧几里得标量循环 + 写死锚点
-      2. 库内交叉：gcd_22/gcd_2（特化核）与 gcd_lehmer_（通用 Lehmer 路径，
-         bn>=2 时不经特化核）同输入比对
+      2. 库内交叉：gcd_22/gcd_2（特化核）与 gcdext_lehmer_（独立处理双 limb）同输入比对
       3. 写死形状锚点：低 limb 为 0 的移位组合给出精确已知 gcd（B 的倍数）
       4. 恒等式：整除性（g|u、g|v）、u=k*v 时 gcd 恰为 v、gcd(u,0)=u
 */
@@ -90,24 +89,26 @@ TEST_CASE("numth/gcd", gcd_1) {
 TEST_CASE("numth/gcd", gcd_22_and_gcd_2) {
     u64 seed = 0x9e3779b97f4a7c15ull;
     mp_ptr u = alloc_limbs(2), v = alloc_limbs(2), dst = alloc_limbs(2), gr = alloc_limbs(2);
-    // gcd_22：与 gcd_lehmer_（通用 Lehmer 路径）交叉 + 整除性
+    // 普通 Lehmer 的尾段复用 gcd_22，改用扩展 Lehmer 交叉验证。
+    mp_limb_t s[2];
+    mp_ssize_t sn;
     for (int iter = 0; iter < 200; ++iter) {
         random_limbs(u, 2, &seed);
         random_limbs(v, 2, &seed);
         mp_size_t gn = lmmp_gcd_22_(dst, u, v);
-        mp_size_t ln = lmmp_gcd_lehmer_(gr, u, 2, v, 2);
+        mp_size_t ln = lmmp_gcdext_lehmer_(gr, s, &sn, NULL, NULL, u, 2, v, 2);
         TEST_CHECK(mpn_eq(dst, gn, gr, ln));
         TEST_CHECK_MSG(divides_all(dst, gn, u, 2), "gcd_22 divides u");
         TEST_CHECK_MSG(divides_all(dst, gn, v, 2), "gcd_22 divides v");
     }
-    // gcd_2：多 limb u 对 2 limb v —— 与 gcd_lehmer_ 交叉（Lehmer 原生处理不平衡）
+    // gcd_2：多 limb u 对 2 limb v —— 与扩展 Lehmer 的完整除法路径交叉
     for (int iter = 0; iter < 100; ++iter) {
         mp_size_t un = 3 + (iter % 40);
         mp_ptr ub = alloc_limbs(un);
         random_limbs(ub, un, &seed);
         random_limbs(v, 2, &seed);
         mp_size_t gn = lmmp_gcd_2_(dst, ub, un, v);
-        mp_size_t ln = lmmp_gcd_lehmer_(gr, ub, un, v, 2);
+        mp_size_t ln = lmmp_gcdext_lehmer_(gr, s, &sn, NULL, NULL, ub, un, v, 2);
         TEST_CHECK(mpn_eq(dst, gn, gr, ln));
         TEST_CHECK_MSG(divides_all(dst, gn, ub, un), "gcd_2 divides u");
         lmmp_free(ub);

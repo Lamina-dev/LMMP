@@ -295,6 +295,7 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_li
     lmmp_param_assert(na > 0 && numa != NULL && numa[na - 1] != 0);
     lmmp_param_assert(root >= 4 && root <= (1ull << 56));
     lmmp_param_assert(dsts != NULL && tp != NULL);
+    lmmp_param_assert(dstr == NULL || (dstr != dsts && dstr != tp));
     mp_size_t nr = (na + (mp_size_t)root - 1) / (mp_size_t)root;  // 根长
 
     // 平凡域：A < 2^(64na) <= 2^root → 根为 1
@@ -568,6 +569,7 @@ void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_li
                 nl = tl;
             }
             if (c) np[nl++] = c;
+            lmmp_debug_assert(nl <= (np == Nseg ? NW : XW));
             lmmp_div_1_(np, np, nl, root);  // 原地（契约 eqsep），商高位补零
 
             /*

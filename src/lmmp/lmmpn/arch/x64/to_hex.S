@@ -36,7 +36,7 @@
 // ======================================
 // lmmp_to_hex_
 // ======================================
-.globl ASM_GSYM(lmmp_to_hex_)
+ASM_FUNC(lmmp_to_hex_)
 .p2align 4
 ASM_GSYM(lmmp_to_hex_):
     // LUT base (r10)
@@ -151,7 +151,11 @@ ASM_GSYM(lmmp_to_hex_):
     xor          eax, eax
     ret
 
+#ifdef LMMP_MACOS
+.const
+#else
 .section .rodata
+#endif
 .p2align 4
 .Lhex_lower:
     .ascii "0123456789abcdef"

@@ -21,7 +21,7 @@
  */
 
 #include "impl/str_conv.h"
-#include "mparam.h"
+#include <mparam.h>
 #include "lmmp/lmmpn.h"
 
 // ASCII -> nibble 值表，非法字符映射为 0（契约要求输入全为合法十六进制数字）

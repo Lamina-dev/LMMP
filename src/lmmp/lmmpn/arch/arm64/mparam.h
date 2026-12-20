@@ -20,6 +20,21 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+// 单 limb 取余：按除数范围选择预计算的幂数，再按被除数长度切换到 8 链
+#define MOD_1_1P_THRESHOLD 14
+#define MOD_1S_2P_THRESHOLD 10
+#define MOD_1S_4P_THRESHOLD 14
+#define MOD_1_4P_THRESHOLD 48
+#define MOD_1_MID_4P_THRESHOLD 384
+#define MOD_1_CHUNK_THRESHOLD 80
+#define MOD_1_MID_CHUNK_THRESHOLD 384
+#define MOD_1_SMALL_CHUNK_THRESHOLD 1025
+// 奇除数的幂表已就绪，按小于 B/4、介于 B/4 和 B/2、至少 B/2 分档
+#define MOD_1_PRE_4P_THRESHOLD 2
+#define MOD_1_PRE_SMALL_CHUNK_THRESHOLD 513
+#define MOD_1_PRE_MID_CHUNK_THRESHOLD 384
+#define MOD_1_PRE_CHUNK_THRESHOLD 80
+
 // 除法阈值：当操作数规模超过此值时，使用分治除法算法
 #define DIV_DIVIDE_THRESHOLD 16
 // 预逆除法阈值：除数长度不低于 L 且被除数长度不低于 2*N 时改走 lmmp_div_mulinv_

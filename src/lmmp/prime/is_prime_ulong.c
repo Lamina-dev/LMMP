@@ -31,6 +31,7 @@
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "prime/is_prime.h"
+#include "prime/prime_ctx_1.h"
 
 /*
     强伪素数第二阶段检查：v = b^d（蒙域）已算出。
@@ -416,6 +417,241 @@ bool lmmp_is_prime_ulong_(mp_limb_t n) {
     if (trial_div35711(n))
         return false;
     return lmmp_is_prime_ulong_notrial_(n);
+}
+
+bool lmmp_is_prime_ulong_ctx_(mp_limb_t n, lmmp_prime_1_ctx_t* ctx) {
+    prime_ctx_enter_1_(ctx, n);
+    if (ctx != NULL) {
+        if (ctx->current.result == LMMP_PRIME_COMPOSITE) return false;
+        if (ctx->current.result == LMMP_PRIME_PROVEN) return true;
+    }
+
+    if (n == 2) {
+        prime_1_ctx_record_proven_(ctx);
+        return true;
+    }
+    if (n % 2 == 0 || n <= 1) {
+        prime_1_ctx_record_composite_(ctx);
+        return false;
+    }
+    if (n <= MP_HLIMB_MAX) {
+        int judge = lmmp_is_prime_table_((mp_hlimb_t)n);
+        if (judge == 0) {
+            prime_1_ctx_record_composite_(ctx);
+            return false;
+        } else if (judge == 1) {
+            prime_1_ctx_record_proven_(ctx);
+            return true;
+        }
+    }
+    if (prime_1_ctx_effective_sieved_(ctx) < 11) {
+        if (trial_div35711(n)) {
+            prime_1_ctx_record_composite_(ctx);
+            return false;
+        }
+        prime_1_ctx_record_sieved_(ctx, 1, 11);
+    }
+
+    bool ok = lmmp_is_prime_ulong_notrial_(n);
+    if (ok)
+        prime_1_ctx_record_proven_(ctx);
+    else
+        prime_1_ctx_record_composite_(ctx);
+    return ok;
+}
+
+/* 1 limb 蒙域模加：a+b mod n（a,b < n） */
+static inline mp_limb_t u64_mont_add(mp_limb_t a, mp_limb_t b, mp_limb_t n) {
+    mp_limb_t s = a + b;
+    if (s < a || s >= n) s -= n;
+    return s;
+}
+
+/* 1 limb 蒙域模减：a-b mod n（a,b < n） */
+static inline mp_limb_t u64_mont_sub(mp_limb_t a, mp_limb_t b, mp_limb_t n) {
+    mp_limb_t r = a - b;
+    if (a < b) r += n;
+    return r;
+}
+
+/* 1 limb 蒙域取负：-a mod n（a < n） */
+static inline mp_limb_t u64_mont_neg(mp_limb_t a, mp_limb_t n) {
+    return a == 0 ? 0 : n - a;
+}
+
+/* 1 limb 蒙域模幂：bm^d（蒙域表示，ebits 为 d 的有效位数） */
+static inline mp_limb_t u64_powmod_mont(
+    mp_limb_t bm, mp_limb_t d, int ebits, mp_limb_t n, mp_limb_t ninv, mp_limb_t one
+) {
+    mp_limb_t v = one;
+    for (int bit = ebits - 1; bit >= 0; bit--) {
+        v = mont1_mul(v, v, n, ninv);
+        if ((d >> bit) & 1) v = mont1_mul(v, bm, n, ninv);
+    }
+    return v;
+}
+
+bool lmmp_sprp_test_ulong_(mp_limb_t n, mp_limb_t base, lmmp_prime_1_ctx_t* ctx) {
+    lmmp_param_assert(n > 2);
+    lmmp_param_assert((n & 1) == 1);
+    lmmp_param_assert(base >= 2);
+    lmmp_param_assert(base <= n - 2);
+
+    prime_ctx_enter_1_(ctx, n);
+    if (ctx != NULL) {
+        int cached = lmmp_prime_1_ctx_query_sprp_1_(ctx, base);
+        if (cached != LMMP_PRIME_TRUTH_UNKNOWN) return cached == LMMP_PRIME_TRUTH_YES;
+    }
+
+    mp_limb_t ninv, R2, one, m1, d, t;
+    int ebits;
+    if (ctx != NULL) {
+        prime_ctx_prepare_1_(ctx, n);
+        ninv = ctx->cache.ninv;
+        R2 = ctx->cache.R2;
+        one = ctx->cache.one;
+        m1 = ctx->cache.m1;
+        d = ctx->cache.d;
+        t = ctx->cache.t;
+        ebits = ctx->cache.ebits;
+    } else {
+        ninv = lmmp_binvert_ulong_(n);
+#if defined(LMMP_ASM_X64) && (defined(__GNUC__) || defined(__clang__))
+        _udiv128by64to64_(1, 0, n, &one);
+        _udiv128by64to64_(one, 0, n, &R2);
+#else
+        R2 = mont1_R2(n);
+        one = mont1_redc(R2, n, ninv);
+#endif
+        m1 = n - one;
+        ctz_shr_u64(d, n - 1, t);
+        ebits = lmmp_limb_bits_(d);
+    }
+
+    mp_limb_t bm = mont1_mul(base, R2, n, ninv);
+    mp_limb_t v = u64_powmod_mont(bm, d, ebits, n, ninv, one);
+    bool pass = sprp_check(v, t, n, ninv, one, m1) != 0;
+    prime_1_ctx_record_sprp_1_(ctx, base, pass);
+    return pass;
+}
+
+bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_1_ctx_t* ctx) {
+    lmmp_param_assert(n > 2);
+    lmmp_param_assert((n & 1) == 1);
+
+    prime_ctx_enter_1_(ctx, n);
+    bool want_bfw = prime_1_ctx_want_bfw_(ctx);
+    if (ctx != NULL) {
+        int cached = want_bfw ? ctx->current.lucas_bfw : ctx->current.lucas_std;
+        if (cached != LMMP_PRIME_TRUTH_UNKNOWN) return cached == LMMP_PRIME_TRUTH_YES;
+    }
+
+    mp_hlimb_t Dabs = 5;
+    int Dneg = 0;
+    for (;;) {
+        mp_slimb_t D = Dneg ? -(mp_slimb_t)Dabs : (mp_slimb_t)Dabs;
+        int j = lmmp_jacobi_s11_(D, n);
+        if (j == 0) {
+            mp_limb_t g = lmmp_gcd_1_(&n, 1, (mp_limb_t)Dabs);
+            if (g < n) {
+                prime_1_ctx_record_lucas_(ctx, 0, 0);
+                return false;
+            }
+            /* g == n（如 n = 5, 7, 11 等）：跳过该 D 继续搜索 */
+        } else if (j == -1) {
+            break;
+        }
+        Dabs += 2;
+        Dneg ^= 1;
+        if (Dabs == 17) {
+            mp_limb_t root = lmmp_sqrt_ulong_(n);
+            bool is_sq = (root * root == n);
+            prime_1_ctx_record_square_(ctx, is_sq);
+            if (is_sq) {
+                prime_1_ctx_record_lucas_(ctx, 0, 0);
+                return false;
+            }
+        }
+    }
+    prime_1_ctx_record_square_(ctx, false);
+
+    mp_limb_t ninv, R2, one;
+    if (ctx != NULL) {
+        prime_ctx_prepare_1_(ctx, n);
+        ninv = ctx->cache.ninv;
+        R2 = ctx->cache.R2;
+        one = ctx->cache.one;
+    } else {
+        ninv = lmmp_binvert_ulong_(n);
+#if defined(LMMP_ASM_X64) && (defined(__GNUC__) || defined(__clang__))
+        _udiv128by64to64_(1, 0, n, &one);
+        _udiv128by64to64_(one, 0, n, &R2);
+#else
+        R2 = mont1_R2(n);
+        one = mont1_redc(R2, n, ninv);
+#endif
+    }
+
+    mp_limb_t Qabs = Dneg ? (mp_limb_t)((Dabs + 1) / 4) : (mp_limb_t)((Dabs - 1) / 4);
+    mp_limb_t Qm = mont1_mul(Qabs % n, R2, n, ninv);
+    if (!Dneg) Qm = u64_mont_neg(Qm, n);
+
+    mp_limb_t d, s;
+    if (n == LIMB_MAX) {
+        s = 64;
+        d = 1;
+    } else {
+        ctz_shr_u64(d, n + 1, s);
+    }
+
+    mp_limb_t Vk = one;
+    mp_limb_t Vk1 = u64_mont_sub(one, u64_mont_add(Qm, Qm, n), n);
+    mp_limb_t Qk = Qm;
+    mp_limb_t Qk1 = mont1_mul(Qm, Qm, n, ninv);
+
+    for (int i = lmmp_limb_bits_(d) - 2; i >= 0; i--) {
+        if ((d >> i) & 1) {
+            mp_limb_t u = mont1_mul(Vk, Vk1, n, ninv);
+            mp_limb_t w = mont1_mul(Vk1, Vk1, n, ninv);
+            mp_limb_t r = u64_mont_add(Qk1, Qk1, n);
+            Vk = u64_mont_sub(u, Qk, n);
+            Vk1 = u64_mont_sub(w, r, n);
+            Qk = mont1_mul(Qk, Qk1, n, ninv);
+            Qk1 = mont1_mul(Qk1, Qk1, n, ninv);
+        } else {
+            mp_limb_t u = mont1_mul(Vk, Vk, n, ninv);
+            mp_limb_t w = mont1_mul(Vk, Vk1, n, ninv);
+            mp_limb_t r = u64_mont_add(Qk, Qk, n);
+            Vk = u64_mont_sub(u, r, n);
+            Vk1 = u64_mont_sub(w, Qk, n);
+            w = mont1_mul(Qk, Qk, n, ninv);
+            Qk1 = mont1_mul(w, Qm, n, ninv);
+            Qk = w;
+        }
+    }
+
+    int std_ok = (Vk == 0) || (u64_mont_add(Vk1, Vk1, n) == Vk);
+    mp_limb_t u = mont1_mul(Vk, Vk, n, ninv);
+    for (s--; s > 0; s--) {
+        mp_limb_t r = u64_mont_add(Qk, Qk, n);
+        Vk = u64_mont_sub(u, r, n);
+        Qk = mont1_mul(Qk, Qk, n, ninv);
+        u = mont1_mul(Vk, Vk, n, ninv);
+        if (Vk == 0) std_ok = 1;
+    }
+
+    int bfw_ok = std_ok ? -1 : 0;
+    if (std_ok && want_bfw) {
+        bfw_ok = 1;
+        if (u64_mont_sub(u, u64_mont_add(Qk, Qk, n), n) != u64_mont_add(Qm, Qm, n)) {
+            bfw_ok = 0;
+        } else if (Qk != Qm && Qk != u64_mont_neg(Qm, n)) {
+            bfw_ok = 0;
+        }
+    }
+
+    prime_1_ctx_record_lucas_(ctx, std_ok, bfw_ok);
+    return want_bfw ? (bfw_ok != 0) : (std_ok != 0);
 }
 
 // 64位内最大的质数

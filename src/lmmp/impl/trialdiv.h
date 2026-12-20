@@ -28,17 +28,32 @@
 
 
 /**
+ * @brief 区间试除法：判定 [np,nn] 是否存在 prime_short_table[start_pi ..] 中 <= N 档位的奇素数因子
+ * @param np 被除数（长度为 nn 个limb）
+ * @param nn 被除数的 limb 长度
+ * @param start_pi 起始素数下标（>=1，跳过已试除的素数前缀，素数2即下标0）
+ * @param N 试除上界提示
+ * @warning np!=NULL, nn>0, start_pi>=1, N>=3
+ * @note 同 lmmp_trialdiv_，跳过末尾下标 <= start_pi 的整块；边界块从 max(b->p0, start_pi)
+ *       开始检查。若 start_pi >= lmmp_prime_cnt16_(N)（待测区间为空），直接返回 false
+ * @return 存在整除素数则返回 true，否则返回 false
+ */
+bool lmmp_trialdiv_range_(mp_srcptr np, mp_size_t nn, mp_qlimb_t start_pi, mp_qlimb_t N);
+
+/**
  * @brief 试除法：判定 [np,nn] 是否存在小奇素数因子
  * @param np 被除数（长度为 nn 个limb）
  * @param nn 被除数的 limb 长度
  * @param N 试除上界提示
- * @warning np!=NULL, nn>0
+ * @warning np!=NULL, nn>0, N>=3
  * @note 试除素数自 3 起（因子 2 由调用方自理）；N 仅为上界提示——实际试除
  *       范围为所有含 <=N 素数的块之并（块粒度向上取整，可能试除 N 之后的
  *       素数）
  * @return 存在能整除 [np,nn] 的试除素数则返回true，否则返回false
  */
-bool lmmp_trialdiv_(mp_srcptr np, mp_size_t nn, mp_qlimb_t N);
+static inline bool lmmp_trialdiv_(mp_srcptr np, mp_size_t nn, mp_qlimb_t N) {
+    return lmmp_trialdiv_range_(np, nn, 1, N);
+}
 
 /**
  * @brief 双 limb 试除法：判定 [lo|hi] 是否存在 prime_short_table[start_pi ..] 中 <= N 档位的奇素数因子
@@ -79,6 +94,14 @@ void lmmp_trialdiv_2_extract_(mp_ptr q, mp_ptr F, mp_qlimb_t N);
 bool lmmp_trialdiv_k2n_pm1_(mp_limb_t k, mp_bitcnt_t n, int sign, mp_qlimb_t N);
 
 /**
+ * @brief 将全局试除块表扩展至至少覆盖前 cnt 个素数
+ * @param cnt 目标素数计数（含素数 2，即 lmmp_prime_cnt16_(N)）
+ * @warning 1 < cnt <= PRIME_SHORT_TABLE_SIZE
+ * @note 若块表已覆盖至 cnt 则直接返回
+ */
+void lmmp_trialdiv_extend_(mp_qlimb_t cnt);
+
+/**
  * @brief 释放全局试除块表
  */
 void lmmp_trialdiv_table_free_(void);
@@ -90,6 +113,14 @@ typedef struct trialdiv_gm64 {
     mp_limb_t inv;    // p^(-1) mod 2^64
     mp_limb_t bound;  // floor((2^64 - 1) / p)
 } trialdiv_gm64;
+
+/**
+ * @brief 将全局 64 位 GM 试除表扩展至至少覆盖前 cnt 个素数
+ * @param cnt 目标素数计数（含素数 2，下标 [1, cnt) 保证已就绪）
+ * @warning 1 < cnt <= PRIME_SHORT_TABLE_SIZE
+ * @note 若表已覆盖至 cnt 则直接返回
+ */
+void lmmp_trialdiv_gm64_extend_(mp_qlimb_t cnt);
 
 /**
  * @brief 获取至少覆盖前 cnt 个素数的 64 位 GM 试除表
@@ -105,34 +136,20 @@ const trialdiv_gm64* lmmp_trialdiv_gm64_get_(mp_qlimb_t cnt);
 void lmmp_trialdiv_gm64_free_(void);
 
 /**
- * @brief 4 条链并行的取模：r = [numa,na] mod d。[numa,na] 去掉最低 na mod 4 个 limb 后
- *        分成连续的 4 段，每段用一条互不依赖的链各自累加，最后按各段位置加权合并
- * @param numa 被除数（长度为 na 个limb）
- * @param na 被除数的 limb 长度
- * @param d 除数（单个 limb）
- * @param dinv 除数的逆元（d*dinv==1 mod 2^64）
- * @param r2 蒙域预处理（r2=B^2 mod d）
- * @param base 蒙域预处理（base=B mod d）
- * @warning na>0, numa!=NULL, d%2==1, d*dinv==1 mod 2^64, r2=B^2 mod d, base=B mod d
- * @return [numa,na] mod d
+ * @brief 8 路批量求模 2^64 逆元（dst[i] * src[i] == 1 mod 2^64，i = 0..7）
+ * @param dst 输出数组 [dst, 8]（允许与 src 重叠）
+ * @param src 输入数组 [src, 8]（每项均须为奇数）
+ * @warning dst!=NULL, src!=NULL, src[i]%2==1
  */
-mp_limb_t lmmp_mod_4chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv,
-                             mp_limb_t r2, mp_limb_t base);
+void lmmp_binvert_ulong_x8_(mp_ptr dst, mp_srcptr src);
 
 /**
- * @brief 8 条链并行的取模：r = [numa,na] mod d。[numa,na] 去掉最低 na mod 8 个 limb 后
- *        分成连续的 8 段，每段用一条互不依赖的链各自累加，最后按各段位置加权合并
- * @param numa 被除数（长度为 na 个limb）
- * @param na 被除数的 limb 长度
- * @param d 除数（单个 limb）
- * @param dinv 除数的逆元（d*dinv==1 mod 2^64）
- * @param r2 蒙域预处理（r2=B^2 mod d）
- * @param base 蒙域预处理（base=B mod d）
- * @warning na>0, numa!=NULL, d%2==1, d*dinv==1 mod 2^64, r2=B^2 mod d, base=B mod d
- * @return [numa,na] mod d
+ * @brief 8 路批量计算归一化单 limb 2-by-1 倒数
+ * @param dst 输出数组 [dst, 8]（允许与 src 重叠）
+ * @param src 输入数组 [src, 8]（每项均须满足 >= B/2）
+ * @warning dst!=NULL, src!=NULL, src[i]>=B/2
  */
-mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv,
-                             mp_limb_t r2, mp_limb_t base);
+void lmmp_inv_1_x8_(mp_ptr dst, mp_srcptr src);
 
 // 3,5,7,11的余数掩码表
 extern const mp_limb_t r35711_mask_map[19];

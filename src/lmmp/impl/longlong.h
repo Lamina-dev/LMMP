@@ -611,18 +611,34 @@ static inline void _umullo128x64_(uint64_t a_high, uint64_t a_low, uint64_t b, u
         (q) = _qh_;                                                          \
     } while (0)
 
-// ret nh*B mod m
-// m>=2^63, inv=lmmp_inv_1_(m), nh<m
-static inline uint64_t _bpow_step_(uint64_t nh, uint64_t m, uint64_t inv) {
-    __uint128_t s = (__uint128_t)nh * inv + ((__uint128_t)(nh + 1) << 64);
-    uint64_t r = 0 - (uint64_t)(s >> 64) * m;
-    uint64_t mask = -(uint64_t)(r > (uint64_t)s);
-    r += mask & m;
-    if (r >= m) r -= m;
-    return r;
+/**
+ * @brief 计算单步乘 B 取模的结果 x*B mod m
+ * @param x 被乘数（单个 limb）
+ * @param m 归一化模数（单个 limb）
+ * @param inv m 的预计算倒数 lmmp_inv_1_(m)
+ * @warning x<m, MSB(m)==1, inv==lmmp_inv_1_(m)
+ * @note 令 x*(B+inv) = h*B+l，e = B^2-m*(B+inv)，则 0 < e <= m。
+ *       D = x*B-h*m = (l*m+x*e)/B 在 [0,2m) 内。当 D < m 时 (D-m) mod B > l，
+ *       否则 D-m < l，因此按低积比较修正一次即可得到精确余数。
+ * @return x*B mod m
+ */
+static inline uint64_t _bpow_step_(uint64_t x, uint64_t m, uint64_t inv) {
+    const u128 prod = (u128)x * inv;
+    const uint64_t r = (x + _u128high(prod) + 1) * (0 - m);
+    return r + (m & -(uint64_t)(r > (uint64_t)prod));
 }
 
-// r = B^nb mod t, while nb=[1|2], k=clz(t), m=t<<k >= 2^63, inv=lmmp_inv_1_(m)
+/**
+ * @brief 利用预计算倒数计算 B^nb mod t，其中 t = m >> k
+ * @param m 归一化模数 t << k（单个 limb）
+ * @param k 原模数 t 的前导零位数 clz(t)
+ * @param nb 幂次，仅支持 1 或 2
+ * @param inv m 的预计算倒数 lmmp_inv_1_(m)
+ * @warning k<=62, MSB(m)==1, (m & (((uint64_t)1 << k) - 1)) == 0,
+ *          ((uint64_t)1 << k) < m, nb=[1|2], inv == lmmp_inv_1_(m)
+ * @note 通过调用 _bpow_step_ 推进一次或两次后右移 k 位还原模 t 余数。
+ * @return B^nb mod (m >> k)
+ */
 static inline uint64_t _bpow_preinv_(uint64_t m, uint64_t k, int nb, uint64_t inv) {
     uint64_t r = _bpow_step_((uint64_t)1 << k, m, inv);
     if (nb >= 2) r = _bpow_step_(r, m, inv);

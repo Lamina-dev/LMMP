@@ -32,7 +32,7 @@
 // ======================================
 // lmmp_mod_preinv_1_
 // ======================================
-.globl ASM_GSYM(lmmp_mod_preinv_1_)
+ASM_FUNC(lmmp_mod_preinv_1_)
 .p2align 4
 ASM_GSYM(lmmp_mod_preinv_1_):
 #ifdef LMMP_WINDOWS

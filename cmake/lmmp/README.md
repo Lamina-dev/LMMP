@@ -68,7 +68,7 @@ lmmp_config targets tune --module numth
 lmmp_config targets perf
 lmmp_config targets --list
 lmmp_config targets --list -a numth perf
-lmmp_config build tune_numth_trialdiv
+lmmp_config build tune_lmmpn_mod_1_pre
 lmmp_config build tune:trialdiv
 lmmp_config build tune_numth
 lmmp_config run trialdiv -- --info

@@ -33,7 +33,7 @@
 // ======================================
 // lmmp_div_1_
 // ======================================
-.globl ASM_GSYM(lmmp_div_1_)
+ASM_FUNC(lmmp_div_1_)
 .p2align 4
 ASM_GSYM(lmmp_div_1_):
     test    rx0, rx0
@@ -158,7 +158,7 @@ ASM_GSYM(lmmp_div_1_):
 // ======================================
 // lmmp_div_1_s_
 // ======================================
-.globl ASM_GSYM(lmmp_div_1_s_)
+ASM_FUNC(lmmp_div_1_s_)
 .p2align 4
 ASM_GSYM(lmmp_div_1_s_):
     push    rbp

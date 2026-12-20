@@ -51,7 +51,7 @@
 // ======================================
 // lmmp_divexact_residue_odd_1_
 // ======================================
-.globl ASM_GSYM(lmmp_divexact_residue_odd_1_)
+ASM_FUNC(lmmp_divexact_residue_odd_1_)
 .p2align 4
 ASM_GSYM(lmmp_divexact_residue_odd_1_):
     cmp     rx2, 2
@@ -246,7 +246,7 @@ Lret:
 // ======================================
 // lmmp_divexact_residue_1_
 // ======================================
-.globl ASM_GSYM(lmmp_divexact_residue_1_)
+ASM_FUNC(lmmp_divexact_residue_1_)
 .p2align 4
 ASM_GSYM(lmmp_divexact_residue_1_):
 #ifdef LMMP_WINDOWS

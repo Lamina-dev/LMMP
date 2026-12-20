@@ -43,7 +43,7 @@
 // ======================================
 // lmmp_limb_bits_
 // ======================================
-.globl ASM_GSYM(lmmp_limb_bits_)
+ASM_FUNC(lmmp_limb_bits_)
 .p2align 4
 ASM_GSYM(lmmp_limb_bits_):
     lzcnt   rax, rx0
@@ -54,7 +54,7 @@ ASM_GSYM(lmmp_limb_bits_):
 // ======================================
 // lmmp_leading_zeros_
 // ======================================
-.globl ASM_GSYM(lmmp_leading_zeros_)
+ASM_FUNC(lmmp_leading_zeros_)
 .p2align 4
 ASM_GSYM(lmmp_leading_zeros_):
     lzcnt   rax, rx0
@@ -63,7 +63,7 @@ ASM_GSYM(lmmp_leading_zeros_):
 // ======================================
 // lmmp_tailing_zeros_
 // ======================================
-.globl ASM_GSYM(lmmp_tailing_zeros_)
+ASM_FUNC(lmmp_tailing_zeros_)
 .p2align 4
 ASM_GSYM(lmmp_tailing_zeros_):
     tzcnt   rax, rx0
@@ -72,7 +72,7 @@ ASM_GSYM(lmmp_tailing_zeros_):
 // ======================================
 // lmmp_limb_popcnt_
 // ======================================
-.globl ASM_GSYM(lmmp_limb_popcnt_)
+ASM_FUNC(lmmp_limb_popcnt_)
 .p2align 4
 ASM_GSYM(lmmp_limb_popcnt_):
     xor     rax, rax
@@ -82,7 +82,7 @@ ASM_GSYM(lmmp_limb_popcnt_):
 // ======================================
 // lmmp_mulh_
 // ======================================
-.globl ASM_GSYM(lmmp_mulh_)
+ASM_FUNC(lmmp_mulh_)
 .p2align 4
 ASM_GSYM(lmmp_mulh_):
 #ifdef LMMP_WINDOWS
@@ -96,7 +96,7 @@ ASM_GSYM(lmmp_mulh_):
 // ======================================
 // lmmp_mullh_
 // ======================================
-.globl ASM_GSYM(lmmp_mullh_)
+ASM_FUNC(lmmp_mullh_)
 .p2align 4
 ASM_GSYM(lmmp_mullh_):
 #ifdef LMMP_WINDOWS
@@ -115,7 +115,7 @@ ASM_GSYM(lmmp_mullh_):
 // ======================================
 // lmmp_mulmod_ulong_
 // ======================================
-.globl ASM_GSYM(lmmp_mulmod_ulong_)
+ASM_FUNC(lmmp_mulmod_ulong_)
 .p2align 4
 ASM_GSYM(lmmp_mulmod_ulong_):
     mov     rax, rx0

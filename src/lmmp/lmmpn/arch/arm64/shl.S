@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_shl_c_
 // ======================================
-.globl ASM_GSYM(lmmp_shl_c_)
+ASM_FUNC(lmmp_shl_c_)
 .p2align 2
 ASM_GSYM(lmmp_shl_c_):
 
@@ -92,7 +92,7 @@ Lshl_ret:
 // ======================================
 // lmmp_shl_
 // ======================================
-.globl ASM_GSYM(lmmp_shl_)
+ASM_FUNC(lmmp_shl_)
 .p2align 2
 ASM_GSYM(lmmp_shl_):
     mov     x4, xzr                  // c = 0

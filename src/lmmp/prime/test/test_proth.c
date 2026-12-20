@@ -200,7 +200,7 @@ TEST_CASE("prime/riesel", is_riesel_prime_2_and_n) {
             if (nn != 2) continue;
             int r = lmmp_is_riesel_prime_(k, t);
             TEST_CHECK_MSG(r == 0 || r == 1, "riesel 2-limb tri-state valid");
-            int ref = lmmp_is_prime_2_(N[0], N[1]) ? 1 : 0;
+            int ref = lmmp_is_prime_2_(N[0], N[1], NULL) ? 1 : 0;
             TEST_CHECK_MSG(r == ref, "riesel 2-limb matches is_prime_2");
         }
     }
@@ -236,7 +236,7 @@ TEST_CASE("prime/riesel", is_riesel_prime_2_and_n) {
             if (nn <= 2) continue;
             int r = lmmp_is_riesel_prime_(k, t);
             TEST_CHECK_MSG(r == 0 || r == 1, "riesel multi-limb tri-state valid");
-            int pr = lmmp_prob_prime_n_(N, nn, 4);
+            int pr = lmmp_prob_prime_n_(N, nn, NULL);
             if (r == 1)
                 TEST_CHECK_MSG(pr == 2, "riesel multi-limb prime passes bpsw");
             else
@@ -258,7 +258,7 @@ TEST_CASE("prime/riesel", is_riesel_prime_2_and_n) {
             mp_size_t nn = riesel_limbs(N, span_cases[i].t, span_cases[i].k);
             int r = lmmp_is_riesel_prime_(span_cases[i].k, span_cases[i].t);
             TEST_CHECK_MSG(r == 0 || r == 1, "riesel hbits>64 tri-state valid");
-            int pr = lmmp_prob_prime_n_(N, nn, 4);
+            int pr = lmmp_prob_prime_n_(N, nn, NULL);
             TEST_CHECK_MSG(r == 1 ? (pr == 2) : (pr == 0), "riesel hbits>64 matches bpsw");
         }
     }

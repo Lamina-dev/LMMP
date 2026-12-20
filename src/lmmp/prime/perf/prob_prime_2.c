@@ -37,7 +37,7 @@ static mp_ptr pool_2(mp_hlimb_t bits, mp_limb_t seed, PrimePool kind) {
             /* 步进只改低 limb、回绕不进位到高 limb，值恒在指定位宽内 */
             while (small_factor_q(a + 2 * i, 2)) a[2 * i] += 2;
         } else if (kind == PRIME_POOL_PRIME) {
-            while (lmmp_prob_prime_2_(a[2 * i], a[2 * i + 1]) == 0) a[2 * i] += 2;
+            while (lmmp_prob_prime_2_(a[2 * i], a[2 * i + 1], NULL) == 0) a[2 * i] += 2;
         }
     }
     return a;
@@ -51,7 +51,7 @@ static double bench_prob_prime_2(mp_hlimb_t bits, PrimePool kind, const bench_op
     double us;
     BENCH_MEASURE(us, o,
         bench_sink += (mp_limb_t)lmmp_prob_prime_2_(a[2 * (idx & (POOL - 1))],
-                                            a[2 * (idx & (POOL - 1)) + 1]);
+                                            a[2 * (idx & (POOL - 1)) + 1], NULL);
         idx++;
     );
     lmmp_free(a);
@@ -64,11 +64,14 @@ static double bench_prob_prime_2_notrial(mp_hlimb_t bits, PrimePool kind, const 
     mp_ptr a = pool_2(bits, 0xdeadbeefca02ull + bits, kind);
     size_t idx = 0;
     double us;
+    lmmp_prime_2_ctx_t* ctx = lmmp_prime_2_ctx_init_(LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_2_ctx_set_sieved_hint_(ctx, LIMB_MAX);
     BENCH_MEASURE(us, o,
-        bench_sink += (mp_limb_t)lmmp_prob_prime_2_notrial_(a[2 * (idx & (POOL - 1))],
-                                                    a[2 * (idx & (POOL - 1)) + 1]);
+        bench_sink += (mp_limb_t)lmmp_prob_prime_2_(a[2 * (idx & (POOL - 1))],
+                                                    a[2 * (idx & (POOL - 1)) + 1], ctx);
         idx++;
     );
+    lmmp_prime_2_ctx_free_(ctx);
     lmmp_free(a);
     return us;
 }

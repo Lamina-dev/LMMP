@@ -150,3 +150,24 @@ int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1) {
     if (m1) return 1;
     return ps_find_m1_extra(&ctx, d, ebits, t, cnt);
 }
+
+bool lmmp_ip2_psquare_m1_(mp_limb_t lo, mp_limb_t hi) {
+    lmmp_param_assert(hi > 0 && (lo & 7) == 1);
+    mp_limb_t n[2] = {lo, hi};
+    if (lmmp_perfsqr_(n, 2)) return false;
+
+    /* n ≡ 1 (mod 8)，故 (2|n) = 1 且奇数 b 满足 (b|n) = (n|b)。
+       由积性，首个符号不为 1 的奇数必为素数。符号为 0 时找到真因子，
+       为 -1 时素数必须满足 Euler 判据，成功即补齐伪平方所需的见证。 */
+    for (mp_limb_t b = 3; b < LIMB_MAX; b += 2) {
+        int j = lmmp_jacobi_1_(n, 2, b);
+        if (j == 1) continue;
+        if (j == 0) return false;
+        mp_limb_t base[2] = {b, 0}, e[2], y[2];
+        lmmp_shr_(e, n, 2, 1);
+        lmmp_powmod_2_(y, base, e, e[1] != 0 ? 2 : 1, n);
+        return y[0] == lo - 1 && y[1] == hi;
+    }
+    /* 2 limb 奇合数必有小于 LIMB_MAX 的奇素因子。 */
+    return true;
+}

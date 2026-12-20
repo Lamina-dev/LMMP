@@ -22,22 +22,29 @@
 
 #include "prime_pool.h"
 
-static double bench_prob_prime_n(mp_size_t n, int strength, PrimePool kind, const bench_options *o) {
+static double bench_prob_prime_n(mp_size_t n, lmmp_prime_effort_t effort, PrimePool kind, const bench_options *o) {
     int cnt = pool_cnt(n);
-    mp_ptr a = pool_n(n, cnt, 0x51ce77ac01ull + (mp_limb_t)strength * 131 + n, kind);
+    mp_ptr a = pool_n(n, cnt, 0x51ce77ac01ull + (mp_limb_t)effort * 131 + n, kind);
+    lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_n_ctx_set_effort_(ctx, effort);
     size_t idx = 0;
     double us;
-    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_prob_prime_n_(a + n * (idx++ % cnt), n, strength););
+    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_prob_prime_n_(a + n * (idx++ % cnt), n, ctx););
+    lmmp_prime_n_ctx_free_(ctx);
     lmmp_free(a);
     return us;
 }
 
-static double bench_prob_prime_n_notrial(mp_size_t n, int strength, PrimePool kind, const bench_options *o) {
+static double bench_prob_prime_n_notrial(mp_size_t n, lmmp_prime_effort_t effort, PrimePool kind, const bench_options *o) {
     int cnt = pool_cnt(n);
-    mp_ptr a = pool_n(n, cnt, 0x51ce77ac03ull + (mp_limb_t)strength * 131 + n, kind);
+    mp_ptr a = pool_n(n, cnt, 0x51ce77ac03ull + (mp_limb_t)effort * 131 + n, kind);
+    lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_n_ctx_set_effort_(ctx, effort);
+    lmmp_prime_n_ctx_set_sieved_hint_(ctx, LIMB_MAX);
     size_t idx = 0;
     double us;
-    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_prob_prime_n_notrial_(a + n * (idx++ % cnt), n, strength););
+    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_prob_prime_n_(a + n * (idx++ % cnt), n, ctx););
+    lmmp_prime_n_ctx_free_(ctx);
     lmmp_free(a);
     return us;
 }
@@ -50,7 +57,7 @@ static void run_prob_prime_n(void) {
     const mp_size_t SZ[] = {3, 8, 16, 32, 64, 200};
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
         mp_size_t n = SZ[i];
-        report_n("prob_prime_n s4 coprime", n, bench_prob_prime_n(n, 4, PRIME_POOL_COPRIME, &bench_default), 0);
+        report_n("prob_prime_n default coprime", n, bench_prob_prime_n(n, LMMP_PRIME_EFFORT_DEFAULT, PRIME_POOL_COPRIME, &bench_default), 0);
     }
 }
 
@@ -59,7 +66,7 @@ static void run_prob_prime_n_prime(void) {
     const mp_size_t SZ[] = {8, 64};
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
         mp_size_t n = SZ[i];
-        report_n("prob_prime_n s4 prime", n, bench_prob_prime_n(n, 4, PRIME_POOL_PRIME, &bench_default), 0);
+        report_n("prob_prime_n default prime", n, bench_prob_prime_n(n, LMMP_PRIME_EFFORT_DEFAULT, PRIME_POOL_PRIME, &bench_default), 0);
     }
 }
 
@@ -68,16 +75,18 @@ static void run_prob_prime_n_notrial(void) {
     const mp_size_t SZ[] = {3, 8, 16, 64};
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
         mp_size_t n = SZ[i];
-        report_n("prob_prime_n_notrial s4 coprime", n, bench_prob_prime_n_notrial(n, 4, PRIME_POOL_COPRIME, &bench_default), 0);
+        report_n("prob_prime_n_notrial default coprime", n, bench_prob_prime_n_notrial(n, LMMP_PRIME_EFFORT_DEFAULT, PRIME_POOL_COPRIME, &bench_default), 0);
     }
 }
 
 static void run_prob_prime_n_tier(void) {
-    const int STR[] = {0, 2, 4, 7};
+    const lmmp_prime_effort_t STR[] = {
+        LMMP_PRIME_EFFORT_FAST, LMMP_PRIME_EFFORT_DEFAULT, LMMP_PRIME_EFFORT_THOROUGH
+    };
     for (size_t i = 0; i < ARRAY_SIZE(STR); ++i) {
-        int s = STR[i];
+        lmmp_prime_effort_t s = STR[i];
         char buf[64];
-        snprintf(buf, sizeof(buf), "prob_prime_n s%d prime(8L)", s);
+        snprintf(buf, sizeof(buf), "prob_prime_n effort=%d prime(8L)", (int)s);
         report(buf, bench_prob_prime_n(8, s, PRIME_POOL_PRIME, &bench_default), 0);
     }
 }

@@ -37,6 +37,11 @@ typedef struct {
     bool fixed;
 } lmmp_tune_param_value;
 
+/**
+ * @brief 输出阈值的默认值与现值，保留 MP_SIZE_MAX 的精确十进制表示
+ */
+void lmmp_tune_print_param_values(FILE* out, const lmmp_tune_param_value* param);
+
 /** @brief 一次 tune 运行的固定元数据；运行头、进度和最终结果共用。 */
 typedef struct {
     const char* program;
