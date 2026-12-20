@@ -25,12 +25,12 @@
 static double bench_prob_prime_n(mp_size_t n, lmmp_prime_effort_t effort, PrimePool kind, const bench_options *o) {
     int cnt = pool_cnt(n);
     mp_ptr a = pool_n(n, cnt, 0x51ce77ac01ull + (mp_limb_t)effort * 131 + n, kind);
-    lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_set_effort_(ctx, effort);
+    lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_n_ctx_set_effort_(ctx, effort);
     size_t idx = 0;
     double us;
     BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_prob_prime_n_(a + n * (idx++ % cnt), n, ctx););
-    lmmp_prime_ctx_free_(ctx);
+    lmmp_prime_n_ctx_free_(ctx);
     lmmp_free(a);
     return us;
 }
@@ -38,13 +38,13 @@ static double bench_prob_prime_n(mp_size_t n, lmmp_prime_effort_t effort, PrimeP
 static double bench_prob_prime_n_notrial(mp_size_t n, lmmp_prime_effort_t effort, PrimePool kind, const bench_options *o) {
     int cnt = pool_cnt(n);
     mp_ptr a = pool_n(n, cnt, 0x51ce77ac03ull + (mp_limb_t)effort * 131 + n, kind);
-    lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_set_effort_(ctx, effort);
-    lmmp_prime_ctx_set_sieved_hint_(ctx, LIMB_MAX);
+    lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_n_ctx_set_effort_(ctx, effort);
+    lmmp_prime_n_ctx_set_sieved_hint_(ctx, LIMB_MAX);
     size_t idx = 0;
     double us;
     BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_prob_prime_n_(a + n * (idx++ % cnt), n, ctx););
-    lmmp_prime_ctx_free_(ctx);
+    lmmp_prime_n_ctx_free_(ctx);
     lmmp_free(a);
     return us;
 }

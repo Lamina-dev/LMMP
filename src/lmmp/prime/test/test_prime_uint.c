@@ -122,8 +122,8 @@ TEST_CASE("prime/prime", is_prime_u32_tiers) {
     }
 
     /* 随机 u32 大样本 + 档界邻域加密 */
-    lmmp_prime_ctx_t* ctx_nt = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
+    lmmp_prime_1_ctx_t* ctx_nt = lmmp_prime_1_ctx_init_(LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_1_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
     for (int i = 0; i < 20000; ++i) {
         u32 m = (u32)(xorshift64(&seed) >> (i % 2 ? 32 : 0));
         if (i % 3 == 0) m = 0x7fffffffu - (m & 0xffffu);
@@ -137,7 +137,7 @@ TEST_CASE("prime/prime", is_prime_u32_tiers) {
         TEST_CHECK_MSG(lmmp_is_prime_ulong_ctx_(m, ctx_nt) == expect, "is_prime_ulong_ctx random u32");
         TEST_CHECK_MSG(lmmp_is_prime_ulong_notrial_(m) == expect, "notrial random u32");
     }
-    lmmp_prime_ctx_free_(ctx_nt);
+    lmmp_prime_1_ctx_free_(ctx_nt);
 
     /* next_prime u32 区段拐角：返回值与间隔无素数 */
     const u32 starts[] = {65521, 65522, 0x7ffffff0u, 0xfffff000u};

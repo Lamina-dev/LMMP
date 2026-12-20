@@ -23,7 +23,7 @@
 #include "impl/prime_table.h"
 #include "impl/trialdiv.h"
 #include "prime/is_prime.h"
-#include "prime/prime_ctx.h"
+#include "prime/prime_ctx_2.h"
 
 
 /* 预计算 REDC 所需的逆元，并取 [nn,5] 除以 n 的余数作为 R2。 */
@@ -75,10 +75,10 @@ static inline int is_square_2(u128 n) {
     2 limb 强 Lucas-Selfridge 内核（V-only 阶梯）：
     use_astar 控制 D=5 时是否改用 (P,Q)=(1,1/5) 规避脆弱区；
     分别输出标准强 Lucas（std_ok_out，开启 A* 且 D=5 时置 -1 避免污染标准版）、
-    BFW 强化版（bfw_ok_out）与完全平方检测结果（is_sq_out）。
+    BFW 强化版（bfw_ok_out，标准版通过但未要求加强检查时置 -1）与完全平方检测结果（is_sq_out）。
 */
 static void mont2_lucas_core_(
-    u128 n, u128 ninv, u128 R2, bool use_astar,
+    u128 n, u128 ninv, u128 R2, bool use_astar, bool need_bfw,
     int* std_ok_out, int* bfw_ok_out, int* is_sq_out
 ) {
     u128 one, Qm, Qk, Qk1, Vk, Vk1, d, u, w, r;
@@ -169,8 +169,8 @@ static void mont2_lucas_core_(
         if (Vk == 0) hit = 1;
     }
 
-    int bfw_ok = 0;
-    if (hit) {
+    int bfw_ok = hit ? -1 : 0;
+    if (hit && need_bfw) {
         bfw_ok = 1;
         if (ip2_mont_sub_(u, ip2_mont_dbl_(Qk, n), n) != ip2_mont_dbl_(Qm, n)) bfw_ok = 0;
         if (Qk != Qm && Qk != ip2_mont_neg_(Qm, n)) bfw_ok = 0;
@@ -234,23 +234,23 @@ static inline u128 ip2_mont_pow_u128_(
     return v;
 }
 
-bool lmmp_sprp_test_2_1_(mp_limb_t lo, mp_limb_t hi, mp_limb_t base, lmmp_prime_ctx_t* ctx) {
+bool lmmp_sprp_test_2_1_(mp_limb_t lo, mp_limb_t hi, mp_limb_t base, lmmp_prime_2_ctx_t* ctx) {
     lmmp_param_assert(hi > 0);
     lmmp_param_assert((lo & 1) == 1);
     lmmp_param_assert(base >= 2);
 
     prime_ctx_enter_2_(ctx, lo, hi);
     if (ctx != NULL) {
-        int cached = lmmp_prime_ctx_query_sprp_1_(ctx, base);
+        int cached = lmmp_prime_2_ctx_query_sprp_1_(ctx, base);
         if (cached != LMMP_PRIME_TRUTH_UNKNOWN) return cached == LMMP_PRIME_TRUTH_YES;
     }
 
     u128 n = ((u128)hi << 64) | lo;
     if (base == 2 && hi < LMMP_IP2_LL_SPRP2_HI_BOUND &&
-        (ctx == NULL || ctx->cache.tier != 2 || ctx->cache.c2.n != n)) {
+        (ctx == NULL || ctx->cache.n != n)) {
         int m1 = 0;
         bool pass = lmmp_ip2_ll_sprp2_(lo, hi, &m1);
-        prime_ctx_record_sprp2_(ctx, pass, m1);
+        prime_2_ctx_record_sprp2_(ctx, pass, m1);
         return pass;
     }
 
@@ -259,13 +259,13 @@ bool lmmp_sprp_test_2_1_(mp_limb_t lo, mp_limb_t hi, mp_limb_t base, lmmp_prime_
     int ebits;
     if (ctx != NULL) {
         prime_ctx_prepare_2_(ctx, lo, hi);
-        ninv = ctx->cache.c2.ninv;
-        R2 = ctx->cache.c2.R2;
-        one = ctx->cache.c2.one;
-        m_1 = ctx->cache.c2.m1;
-        d = ctx->cache.c2.d;
-        t = ctx->cache.c2.t;
-        ebits = ctx->cache.c2.ebits;
+        ninv = ctx->cache.ninv;
+        R2 = ctx->cache.R2;
+        one = ctx->cache.one;
+        m_1 = ctx->cache.m1;
+        d = ctx->cache.d;
+        t = ctx->cache.t;
+        ebits = ctx->cache.ebits;
     } else {
         lmmp_ip2_mont_preinv_(&ninv, &R2, n);
         one = ip2_mont_to_mont1_(1, R2, n, ninv);
@@ -280,13 +280,13 @@ bool lmmp_sprp_test_2_1_(mp_limb_t lo, mp_limb_t hi, mp_limb_t base, lmmp_prime_
     int m1 = 0;
     bool pass = ip2_mont_sprp_stage2_(y, t, one, m_1, n, ninv, base == 2 ? &m1 : NULL) != 0;
     if (base == 2)
-        prime_ctx_record_sprp2_(ctx, pass, m1);
+        prime_2_ctx_record_sprp2_(ctx, pass, m1);
     else
-        prime_ctx_record_sprp_1_(ctx, base, pass);
+        prime_2_ctx_record_sprp_1_(ctx, base, pass);
     return pass;
 }
 
-bool lmmp_sprp_test_2_(mp_limb_t lo, mp_limb_t hi, mp_limb_t blo, mp_limb_t bhi, lmmp_prime_ctx_t* ctx) {
+bool lmmp_sprp_test_2_(mp_limb_t lo, mp_limb_t hi, mp_limb_t blo, mp_limb_t bhi, lmmp_prime_2_ctx_t* ctx) {
     lmmp_param_assert(hi > 0);
     lmmp_param_assert((lo & 1) == 1);
     u128 n = ((u128)hi << 64) | lo;
@@ -302,13 +302,13 @@ bool lmmp_sprp_test_2_(mp_limb_t lo, mp_limb_t hi, mp_limb_t blo, mp_limb_t bhi,
     int ebits;
     if (ctx != NULL) {
         prime_ctx_prepare_2_(ctx, lo, hi);
-        ninv = ctx->cache.c2.ninv;
-        R2 = ctx->cache.c2.R2;
-        one = ctx->cache.c2.one;
-        m_1 = ctx->cache.c2.m1;
-        d = ctx->cache.c2.d;
-        t = ctx->cache.c2.t;
-        ebits = ctx->cache.c2.ebits;
+        ninv = ctx->cache.ninv;
+        R2 = ctx->cache.R2;
+        one = ctx->cache.one;
+        m_1 = ctx->cache.m1;
+        d = ctx->cache.d;
+        t = ctx->cache.t;
+        ebits = ctx->cache.ebits;
     } else {
         lmmp_ip2_mont_preinv_(&ninv, &R2, n);
         one = ip2_mont_to_mont1_(1, R2, n, ninv);
@@ -320,16 +320,16 @@ bool lmmp_sprp_test_2_(mp_limb_t lo, mp_limb_t hi, mp_limb_t blo, mp_limb_t bhi,
     u128 bm = ip2_mont_to_mont2_(b, R2, n, ninv);
     u128 y = ip2_mont_pow_u128_(bm, d, ebits, n, ninv, one);
     bool pass = ip2_mont_sprp_stage2_(y, t, one, m_1, n, ninv, NULL) != 0;
-    if (!pass) prime_ctx_record_composite_(ctx);
+    if (!pass) prime_2_ctx_record_composite_(ctx);
     return pass;
 }
 
-bool lmmp_strong_lucas_test_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
+bool lmmp_strong_lucas_test_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_2_ctx_t* ctx) {
     lmmp_param_assert(hi > 0);
     lmmp_param_assert((lo & 1) == 1);
 
     prime_ctx_enter_2_(ctx, lo, hi);
-    bool want_bfw = prime_ctx_want_bfw_(ctx);
+    bool want_bfw = prime_2_ctx_want_bfw_(ctx);
     if (ctx != NULL) {
         int cached = want_bfw ? ctx->current.lucas_bfw : ctx->current.lucas_std;
         if (cached != LMMP_PRIME_TRUTH_UNKNOWN) return cached == LMMP_PRIME_TRUTH_YES;
@@ -339,74 +339,75 @@ bool lmmp_strong_lucas_test_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx
     u128 ninv, R2;
     if (ctx != NULL) {
         prime_ctx_prepare_2_(ctx, lo, hi);
-        ninv = ctx->cache.c2.ninv;
-        R2 = ctx->cache.c2.R2;
+        ninv = ctx->cache.ninv;
+        R2 = ctx->cache.R2;
     } else {
         lmmp_ip2_mont_preinv_(&ninv, &R2, n);
     }
 
     int std_ok = -1, bfw_ok = -1, is_sq = -1;
-    mont2_lucas_core_(n, ninv, R2, false, &std_ok, &bfw_ok, &is_sq);
-    if (is_sq >= 0) prime_ctx_record_square_(ctx, is_sq != 0);
-    prime_ctx_record_lucas_(ctx, std_ok, bfw_ok);
+    mont2_lucas_core_(n, ninv, R2, false, want_bfw, &std_ok, &bfw_ok, &is_sq);
+    if (is_sq >= 0) prime_2_ctx_record_square_(ctx, is_sq != 0);
+    prime_2_ctx_record_lucas_(ctx, std_ok, bfw_ok);
     return want_bfw ? (bfw_ok != 0) : (std_ok != 0);
 }
 
-int lmmp_prob_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
+int lmmp_prob_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_2_ctx_t* ctx) {
     lmmp_param_assert(hi > 0);
     prime_ctx_enter_2_(ctx, lo, hi);
 
     if ((lo & 1) == 0) {
-        prime_ctx_record_composite_(ctx);
+        prime_2_ctx_record_composite_(ctx);
         return LMMP_PRIME_COMPOSITE;
     }
     if (ctx != NULL) {
         if (ctx->current.result == LMMP_PRIME_COMPOSITE) return LMMP_PRIME_COMPOSITE;
         if (ctx->current.result == LMMP_PRIME_PROVEN) return LMMP_PRIME_PROVEN;
-        if (ctx->current.has_probable) return LMMP_PRIME_PROBABLE;
+        if (ctx->current.result == LMMP_PRIME_PROBABLE) return LMMP_PRIME_PROBABLE;
     }
 
-    mp_limb_t eff = prime_ctx_effective_sieved_(ctx);
+    mp_limb_t eff = prime_2_ctx_effective_sieved_(ctx);
     if (eff < 137) {
-        bool hit = (eff < 3)
+        mp_qlimb_t start_pi = eff < 3 ? 1 : lmmp_prime_cnt16_((mp_qlimb_t)eff);
+        bool hit = (start_pi == 1)
                  ? (!ip2_trial_3_137_(lo, hi))
-                 : lmmp_trialdiv_2_range_(lo, hi, lmmp_prime_cnt16_((mp_qlimb_t)eff), 137);
+                 : lmmp_trialdiv_2_range_(lo, hi, start_pi, 137);
         if (hit) {
-            prime_ctx_record_composite_(ctx);
+            prime_2_ctx_record_composite_(ctx);
             return LMMP_PRIME_COMPOSITE;
         }
-        prime_ctx_record_sieved_verified_(ctx, 137);
+        prime_2_ctx_record_sieved_(ctx, start_pi, 137);
     }
 
     u128 n = ((u128)hi << 64) | lo;
     u128 ninv, R2;
     if (ctx != NULL) {
         if (ctx->current.sprp2 == LMMP_PRIME_TRUTH_NO) {
-            prime_ctx_record_composite_(ctx);
+            prime_2_ctx_record_composite_(ctx);
             return LMMP_PRIME_COMPOSITE;
         }
         if (ctx->current.sprp2 == LMMP_PRIME_TRUTH_UNKNOWN) {
             if (hi < LMMP_IP2_LL_SPRP2_HI_BOUND) {
                 int m1 = 0;
                 bool pass = lmmp_ip2_ll_sprp2_(lo, hi, &m1);
-                prime_ctx_record_sprp2_(ctx, pass, m1);
+                prime_2_ctx_record_sprp2_(ctx, pass, m1);
                 if (!pass) return LMMP_PRIME_COMPOSITE;
                 prime_ctx_prepare_2_(ctx, lo, hi);
             } else {
                 prime_ctx_prepare_2_(ctx, lo, hi);
-                u128 y = ip2_mont_pow2_(ctx->cache.c2.d, ctx->cache.c2.ebits, ctx->cache.c2.R2, n, ctx->cache.c2.ninv);
+                u128 y = ip2_mont_pow2_(ctx->cache.d, ctx->cache.ebits, ctx->cache.R2, n, ctx->cache.ninv);
                 int m1 = 0;
                 bool pass = ip2_mont_sprp_stage2_(
-                    y, ctx->cache.c2.t, ctx->cache.c2.one, ctx->cache.c2.m1, n, ctx->cache.c2.ninv, &m1
+                    y, ctx->cache.t, ctx->cache.one, ctx->cache.m1, n, ctx->cache.ninv, &m1
                 ) != 0;
-                prime_ctx_record_sprp2_(ctx, pass, m1);
+                prime_2_ctx_record_sprp2_(ctx, pass, m1);
                 if (!pass) return LMMP_PRIME_COMPOSITE;
             }
         } else {
             prime_ctx_prepare_2_(ctx, lo, hi);
         }
-        ninv = ctx->cache.c2.ninv;
-        R2 = ctx->cache.c2.R2;
+        ninv = ctx->cache.ninv;
+        R2 = ctx->cache.R2;
     } else {
         if (hi < LMMP_IP2_LL_SPRP2_HI_BOUND) {
             if (!lmmp_ip2_ll_sprp2_(lo, hi, NULL)) return LMMP_PRIME_COMPOSITE;
@@ -416,23 +417,24 @@ int lmmp_prob_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
         }
     }
 
-    if (ctx != NULL && ctx->current.lucas_bfw != LMMP_PRIME_TRUTH_UNKNOWN) {
-        if (ctx->current.lucas_bfw == LMMP_PRIME_TRUTH_NO) {
-            prime_ctx_record_composite_(ctx);
-            return LMMP_PRIME_COMPOSITE;
-        }
-    } else {
+    /* 当 (5|n) = -1 时，A* 与单项判据 A 的 Q 不同，两个方向均不能共用
+       Lucas 记录。B ≡ 1 (mod 5)，故可直接由两个 limb 算出 n mod 5。 */
+    bool reuse = ctx != NULL && ctx->current.lucas_bfw == LMMP_PRIME_TRUTH_YES;
+    if (reuse) {
+        mp_limb_t r5 = (hi % 5 + lo % 5) % 5;
+        reuse = r5 != 2 && r5 != 3;
+    }
+    if (!reuse) {
         int std_ok = -1, bfw_ok = -1, is_sq = -1;
-        mont2_lucas_core_(n, ninv, R2, true, &std_ok, &bfw_ok, &is_sq);
-        if (is_sq >= 0) prime_ctx_record_square_(ctx, is_sq != 0);
-        prime_ctx_record_lucas_(ctx, std_ok, bfw_ok);
+        mont2_lucas_core_(n, ninv, R2, true, true, &std_ok, &bfw_ok, &is_sq);
+        if (is_sq >= 0) prime_2_ctx_record_square_(ctx, is_sq != 0);
+        if (std_ok >= 0)
+            prime_2_ctx_record_lucas_(ctx, std_ok, bfw_ok);
+        else if (!bfw_ok)
+            prime_2_ctx_record_composite_(ctx);
         if (!bfw_ok) return LMMP_PRIME_COMPOSITE;
     }
 
-    prime_ctx_record_probable_(
-        ctx,
-        ctx ? ctx->effort : LMMP_PRIME_EFFORT_DEFAULT,
-        ctx ? ctx->source : LMMP_PRIME_SOURCE_GENERAL
-    );
+    if (ctx) ctx->current.result = LMMP_PRIME_PROBABLE;
     return LMMP_PRIME_PROBABLE;
 }

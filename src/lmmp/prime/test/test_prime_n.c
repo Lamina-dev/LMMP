@@ -49,7 +49,7 @@
    此处抽 {0,4,7}（MR-only / BPSW / 最重混合档）控制耗时 */
 TEST_CASE("prime/prime", prob_prime_n_proven_primes) {
     mp_limb_t buf[512];
-    lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
     const lmmp_prime_effort_t efforts[] = {
         LMMP_PRIME_EFFORT_FAST, LMMP_PRIME_EFFORT_DEFAULT, LMMP_PRIME_EFFORT_THOROUGH
     };
@@ -57,11 +57,11 @@ TEST_CASE("prime/prime", prob_prime_n_proven_primes) {
         int p = MP_EXP[p_index];
         mp_size_t nn = mersenne_limbs(buf, p);
         for (size_t s_index = 0; s_index < ARRAY_SIZE(efforts); ++s_index) {
-            lmmp_prime_ctx_set_effort_(ctx, efforts[s_index]);
+            lmmp_prime_n_ctx_set_effort_(ctx, efforts[s_index]);
             TEST_CHECK_MSG(lmmp_prob_prime_n_(buf, nn, ctx) == 2, "proven mersenne prime tiers");
         }
     }
-    lmmp_prime_ctx_free_(ctx);
+    lmmp_prime_n_ctx_free_(ctx);
 #ifdef NDEBUG
     /* 梅森折叠 REDC 层（312 limb >= REDC_MERSENNE_THRESHOLD=309）：单档 BPSW，
        秒级成本，仅 release 执行 */
@@ -74,9 +74,9 @@ TEST_CASE("prime/prime", prob_prime_n_proven_primes) {
    小因子合数在全函数走试除拒、在 notrial 走 MR 拒，结论须相同；
    随机奇数流按档位全量对照 */
 TEST_CASE("prime/prime", prob_prime_n_notrial_agree) {
-    lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_t* ctx_nt = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
+    lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_n_ctx_t* ctx_nt = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_n_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
     const lmmp_prime_effort_t STR[] = {
         LMMP_PRIME_EFFORT_FAST, LMMP_PRIME_EFFORT_DEFAULT, LMMP_PRIME_EFFORT_THOROUGH
     };
@@ -85,8 +85,8 @@ TEST_CASE("prime/prime", prob_prime_n_notrial_agree) {
     /* 已证素数（Mersenne）：免试除提示与全函数同为 2 */
     mp_size_t pn = mersenne_limbs(p, 521);
     for (size_t s_index = 0; s_index < ARRAY_SIZE(STR); ++s_index) {
-        lmmp_prime_ctx_set_effort_(ctx, STR[s_index]);
-        lmmp_prime_ctx_set_effort_(ctx_nt, STR[s_index]);
+        lmmp_prime_n_ctx_set_effort_(ctx, STR[s_index]);
+        lmmp_prime_n_ctx_set_effort_(ctx_nt, STR[s_index]);
         TEST_CHECK_MSG(lmmp_prob_prime_n_(p, pn, ctx_nt) == lmmp_prob_prime_n_(p, pn, ctx), "proven prime agree");
     }
 
@@ -94,8 +94,8 @@ TEST_CASE("prime/prime", prob_prime_n_notrial_agree) {
     lmmp_copy(t1, p, pn);
     lmmp_dec(t1);
     for (size_t s_index = 0; s_index < ARRAY_SIZE(STR); ++s_index) {
-        lmmp_prime_ctx_set_effort_(ctx, STR[s_index]);
-        lmmp_prime_ctx_set_effort_(ctx_nt, STR[s_index]);
+        lmmp_prime_n_ctx_set_effort_(ctx, STR[s_index]);
+        lmmp_prime_n_ctx_set_effort_(ctx_nt, STR[s_index]);
         TEST_CHECK_MSG(lmmp_prob_prime_n_(t1, pn, ctx_nt) == lmmp_prob_prime_n_(t1, pn, ctx), "even agree");
     }
 
@@ -107,8 +107,8 @@ TEST_CASE("prime/prime", prob_prime_n_notrial_agree) {
         lmmp_mul_(t1, p, pn, fb, 1);
         mp_size_t fn = limbs_norm(t1, pn + 1);
         for (size_t s_index = 0; s_index < ARRAY_SIZE(STR); ++s_index) {
-            lmmp_prime_ctx_set_effort_(ctx, STR[s_index]);
-            lmmp_prime_ctx_set_effort_(ctx_nt, STR[s_index]);
+            lmmp_prime_n_ctx_set_effort_(ctx, STR[s_index]);
+            lmmp_prime_n_ctx_set_effort_(ctx_nt, STR[s_index]);
             TEST_CHECK_MSG(lmmp_prob_prime_n_(t1, fn, ctx_nt) == lmmp_prob_prime_n_(t1, fn, ctx),
                            "small factor agree");
         }
@@ -124,16 +124,16 @@ TEST_CASE("prime/prime", prob_prime_n_notrial_agree) {
             for (mp_size_t j = 0; j < n; ++j) a[j] = xorshift64(&seed);
             a[0] |= 1;
             for (size_t s_index = 0; s_index < ARRAY_SIZE(STR); ++s_index) {
-                lmmp_prime_ctx_set_effort_(ctx, STR[s_index]);
-                lmmp_prime_ctx_set_effort_(ctx_nt, STR[s_index]);
+                lmmp_prime_n_ctx_set_effort_(ctx, STR[s_index]);
+                lmmp_prime_n_ctx_set_effort_(ctx_nt, STR[s_index]);
                 TEST_CHECK_MSG(lmmp_prob_prime_n_(a, n, ctx_nt) == lmmp_prob_prime_n_(a, n, ctx),
                                "random odd agree");
             }
         }
         lmmp_free(a);
     }
-    lmmp_prime_ctx_free_(ctx);
-    lmmp_prime_ctx_free_(ctx_nt);
+    lmmp_prime_n_ctx_free_(ctx);
+    lmmp_prime_n_ctx_free_(ctx_nt);
 }
 
 /* 确定性拒绝：偶数 / 小因子（<= 全档最小试除上界 100）/ 素数平方（Lucas 半部） */
@@ -145,10 +145,10 @@ TEST_CASE("prime/prime", prob_prime_n_deterministic_reject) {
     lmmp_copy(t1, p, pn);
     lmmp_dec(t1);
     for (int s = 0; s <= 2; ++s) {
-        lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-        lmmp_prime_ctx_set_effort_(ctx, (lmmp_prime_effort_t)s);
+        lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+        lmmp_prime_n_ctx_set_effort_(ctx, (lmmp_prime_effort_t)s);
         TEST_CHECK_MSG(lmmp_prob_prime_n_(t1, pn, ctx) == 0, "even rejected");
-        lmmp_prime_ctx_free_(ctx);
+        lmmp_prime_n_ctx_free_(ctx);
     }
 
     /* 小因子 3 / 97：试除必拦（全档上界 >= 100） */
@@ -177,10 +177,10 @@ TEST_CASE("prime/prime", prob_prime_n_deterministic_reject) {
         mp_limb_t fb[1] = {9973ull};
         lmmp_mul_(t2, p, pn8, fb, 1);
         mp_size_t fn = limbs_norm(t2, pn8 + 1);
-        lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-        lmmp_prime_ctx_set_effort_(ctx, LMMP_PRIME_EFFORT_THOROUGH);
+        lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+        lmmp_prime_n_ctx_set_effort_(ctx, LMMP_PRIME_EFFORT_THOROUGH);
         TEST_CHECK_MSG(lmmp_prob_prime_n_(t2, fn, ctx) == 0, "small factor k8 function full sweep rejected");
-        lmmp_prime_ctx_free_(ctx);
+        lmmp_prime_n_ctx_free_(ctx);
     }
 
     /* 素数平方：s >= 4 的 Lucas 半部（D 搜索必行至延迟 perfsqr/gcd 出口）
@@ -192,10 +192,10 @@ TEST_CASE("prime/prime", prob_prime_n_deterministic_reject) {
         lmmp_sqr_(t2, t1, qn);
         mp_size_t sn = limbs_norm(t2, 2 * qn);
         for (int s = 0; s <= 2; ++s) {
-            lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-            lmmp_prime_ctx_set_effort_(ctx, (lmmp_prime_effort_t)s);
+            lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+            lmmp_prime_n_ctx_set_effort_(ctx, (lmmp_prime_effort_t)s);
             int r = lmmp_prob_prime_n_(t2, sn, ctx);
-            lmmp_prime_ctx_free_(ctx);
+            lmmp_prime_n_ctx_free_(ctx);
             TEST_CHECK_MSG(r == 0, "prime square rejected by lucas tiers");
         }
     }
@@ -213,10 +213,10 @@ TEST_CASE("prime/prime", strong_lucas_test_n) {
         int e = MP_EXP[e_index];
         mp_size_t pn = mersenne_limbs(p, e);
         TEST_CHECK_MSG(lmmp_strong_lucas_test_n_(p, pn, NULL) == true, "lucas proven prime pass");
-        lmmp_prime_ctx_t* ctx_bfw = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-        lmmp_prime_ctx_set_lucas_mode_(ctx_bfw, LMMP_PRIME_LUCAS_BFW);
+        lmmp_prime_n_ctx_t* ctx_bfw = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+        lmmp_prime_n_ctx_set_lucas_mode_(ctx_bfw, LMMP_PRIME_LUCAS_BFW);
         TEST_CHECK_MSG(lmmp_strong_lucas_test_n_(p, pn, ctx_bfw) == true, "lucas bfw proven prime pass");
-        lmmp_prime_ctx_free_(ctx_bfw);
+        lmmp_prime_n_ctx_free_(ctx_bfw);
     }
 
     /* 素数平方必拒 */
@@ -283,10 +283,10 @@ TEST_CASE("prime/prime", prob_prime_n_constructive_spsp) {
         int p = MC_EXP[p_index];
         mp_size_t nn = mersenne_limbs(buf, p);
         for (int s = 0; s <= 2; ++s) {
-            lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-            lmmp_prime_ctx_set_effort_(ctx, (lmmp_prime_effort_t)s);
+            lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+            lmmp_prime_n_ctx_set_effort_(ctx, (lmmp_prime_effort_t)s);
             int r = lmmp_prob_prime_n_(buf, nn, ctx);
-            lmmp_prime_ctx_free_(ctx);
+            lmmp_prime_n_ctx_free_(ctx);
             if (p == 131)
                 TEST_CHECK_MSG(r == 0, "M131 factor 263 caught by trial bound >=294");
             else
@@ -372,10 +372,10 @@ TEST_CASE("prime/prime", prob_prime_n_v2_boundary) {
         mp_size_t nn = k2t_limbs(n, t, 3, 1);
         bool prime = proth_certified(n, nn, t);
         for (int s = 0; s <= 2; ++s) {
-            lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-            lmmp_prime_ctx_set_effort_(ctx, (lmmp_prime_effort_t)s);
+            lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+            lmmp_prime_n_ctx_set_effort_(ctx, (lmmp_prime_effort_t)s);
             int r = lmmp_prob_prime_n_(n, nn, ctx);
-            lmmp_prime_ctx_free_(ctx);
+            lmmp_prime_n_ctx_free_(ctx);
             if (prime)
                 TEST_CHECK_MSG(r == 2, "proth-certified prime at v2 boundary");
             else

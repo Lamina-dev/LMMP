@@ -241,10 +241,10 @@ static void check_prime_2_all(mp_limb_t lo, mp_limb_t hi, bool expect_prime, con
     TEST_CHECK_MSG(bp == exp_bp, what);
     if ((lo & 1) == 0) return;
 
-    lmmp_prime_ctx_t* ctx_nt = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
+    lmmp_prime_2_ctx_t* ctx_nt = lmmp_prime_2_ctx_init_(LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_2_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
     int bp_nt = lmmp_prob_prime_2_(lo, hi, ctx_nt);
-    lmmp_prime_ctx_free_(ctx_nt);
+    lmmp_prime_2_ctx_free_(ctx_nt);
     TEST_CHECK_MSG(bp_nt == bp, what);
 
     if (less_sw(lo, hi)) {
@@ -258,10 +258,10 @@ static void check_prime_2_all(mp_limb_t lo, mp_limb_t hi, bool expect_prime, con
 /* 随机流互证：不预先假设素性，要求全部适用入口达成一致 */
 static void check_prime_2_random_agree(mp_limb_t lo, mp_limb_t hi, const char *what) {
     int bp = lmmp_prob_prime_2_(lo, hi, NULL);
-    lmmp_prime_ctx_t* ctx_nt = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
+    lmmp_prime_2_ctx_t* ctx_nt = lmmp_prime_2_ctx_init_(LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_2_ctx_set_sieved_hint_(ctx_nt, LIMB_MAX);
     int bp_nt = lmmp_prob_prime_2_(lo, hi, ctx_nt);
-    lmmp_prime_ctx_free_(ctx_nt);
+    lmmp_prime_2_ctx_free_(ctx_nt);
     TEST_CHECK_MSG(bp == 0 || bp == 2, what);
     TEST_CHECK_MSG(bp_nt == bp, what);
     bool is_p = (bp != 0);
@@ -660,8 +660,18 @@ TEST_CASE("prime/prime", is_prime_2_adjacent) {
     }
 }
 
+TEST_CASE("prime/prime", psquare_m1_search) {
+    /* 直接验证短表耗尽后的见证搜索，覆盖半指数为 1 和 2 limb 的情况。 */
+    TEST_CHECK(lmmp_ip2_psquare_m1_(81, 1));  /* 2^64+81，首个负号为 5 */
+    TEST_CHECK(lmmp_ip2_psquare_m1_(0x8616cb9f6f263bb1ULL, 0x17ca5342cf4859dbULL));
+    TEST_CHECK(!lmmp_ip2_psquare_m1_(17, 1));           /* 3 整除 */
+    TEST_CHECK(!lmmp_ip2_psquare_m1_(1, 1));            /* F6，基底 3 半指数幂不为 -1 */
+    TEST_CHECK(!lmmp_ip2_psquare_m1_(0x200000001ULL, 1)); /* (2^32+1)^2 */
+}
+
 void test_prime2(void) {
     TEST_RUN("prime/prime", prob_prime_2_notrial);
     TEST_RUN("prime/prime", prob_prime_2);
     TEST_RUN("prime/prime", is_prime_2_adjacent);
+    TEST_RUN("prime/prime", psquare_m1_search);
 }

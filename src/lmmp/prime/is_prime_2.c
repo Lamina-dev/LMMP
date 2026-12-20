@@ -23,7 +23,7 @@
 #include "impl/lmmp_macro.h"
 #include "impl/trialdiv.h"
 #include "prime/is_prime.h"
-#include "prime/prime_ctx.h"
+#include "prime/prime_ctx_2.h"
 
 /*
     2-limb 统一判素入口（不对 n 本身试除，要求输入为奇数）：
@@ -78,7 +78,7 @@ static inline bool ip2_pow2_not_one(
     return lmmp_ip2_ll_pow2_not_one_(lo, hi, F);
 }
 
-/* 对已过基底 2 强测试且 >= SWbound 的候选因子 q 完成确定性/GRH 证明 */
+/* 对已过基底 2 强测试且 >= SWbound 的候选因子 q 完成确定性证明 */
 static inline int ip2_prove_large_q(
     u128 q, mp_limb_t q_lo, mp_limb_t q_hi,
     int q_have_mont, u128 q_ninv, u128 q_R2, int q_m1
@@ -94,7 +94,7 @@ static inline int ip2_prove_large_q(
     return lmmp_ip2_grhmr_from_sprp2_(q, q_ninv, q_R2);
 }
 
-bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
+bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_2_ctx_t* ctx) {
     lmmp_param_assert(hi > 0);
     lmmp_param_assert((lo & 1) == 1);
 
@@ -108,9 +108,9 @@ bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
     if (n < LMMP_IP2_SWBOUND) {
         bool ok = lmmp_ip2_sw_(lo, hi);
         if (ok)
-            prime_ctx_record_proven_(ctx, false);
+            prime_2_ctx_record_proven_(ctx);
         else
-            prime_ctx_record_composite_(ctx);
+            prime_2_ctx_record_composite_(ctx);
         return ok;
     }
 
@@ -119,30 +119,30 @@ bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
     int have_mont = 0;
     if (ctx != NULL && ctx->current.sprp2 != LMMP_PRIME_TRUTH_UNKNOWN) {
         if (ctx->current.sprp2 == LMMP_PRIME_TRUTH_NO) {
-            prime_ctx_record_composite_(ctx);
+            prime_2_ctx_record_composite_(ctx);
             return false;
         }
         m1 = (ctx->current.sprp2_m1 == LMMP_PRIME_TRUTH_YES) ? 1 : 0;
         if (hi >= LMMP_IP2_LL_SPRP2_HI_BOUND || n > LMMP_IP2_PS_MAX) {
             prime_ctx_prepare_2_(ctx, lo, hi);
-            ninv = ctx->cache.c2.ninv;
-            R2 = ctx->cache.c2.R2;
+            ninv = ctx->cache.ninv;
+            R2 = ctx->cache.R2;
             have_mont = 1;
         }
     } else if (hi < LMMP_IP2_LL_SPRP2_HI_BOUND) {
         bool pass = lmmp_ip2_ll_sprp2_(lo, hi, &m1);
-        prime_ctx_record_sprp2_(ctx, pass, m1);
+        prime_2_ctx_record_sprp2_(ctx, pass, m1);
         if (!pass) return false;
     } else {
         if (ctx != NULL) {
             prime_ctx_prepare_2_(ctx, lo, hi);
-            ninv = ctx->cache.c2.ninv;
-            R2 = ctx->cache.c2.R2;
-            u128 y = ip2_mont_pow2_(ctx->cache.c2.d, ctx->cache.c2.ebits, R2, n, ninv);
+            ninv = ctx->cache.ninv;
+            R2 = ctx->cache.R2;
+            u128 y = ip2_mont_pow2_(ctx->cache.d, ctx->cache.ebits, R2, n, ninv);
             bool pass = ip2_mont_sprp_stage2_(
-                y, ctx->cache.c2.t, ctx->cache.c2.one, ctx->cache.c2.m1, n, ninv, &m1
+                y, ctx->cache.t, ctx->cache.one, ctx->cache.m1, n, ninv, &m1
             ) != 0;
-            prime_ctx_record_sprp2_(ctx, pass, m1);
+            prime_2_ctx_record_sprp2_(ctx, pass, m1);
             if (!pass) return false;
         } else {
             if (!lmmp_ip2_mont_sprp2_(lo, hi, &ninv, &R2, &m1)) return false;
@@ -151,14 +151,14 @@ bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
     }
     /* n == 5 (mod 8) 时素数恒有 (2|n) = -1，即 2^((n-1)/2) == -1 (mod n) */
     if ((lo & 7) == 5 && !m1) {
-        prime_ctx_record_composite_(ctx);
+        prime_2_ctx_record_composite_(ctx);
         return false;
     }
 
     /* 单步 n-1 试除缩减（平方根界 F < q） */
     mp_slimb_t t;
     u128 d = ip2_factor_2adic_(n - 1, &t);
-    prime_ctx_record_v2_nm1_(ctx, (mp_bitcnt_t)t);
+    prime_2_ctx_record_v2_nm1_(ctx, (mp_bitcnt_t)t);
     if (t < 64) {
         mp_limb_t q_arr[2] = {_u128low(d), _u128high(d)};
         mp_limb_t f_arr[2] = {(mp_limb_t)1 << t, 0};
@@ -174,13 +174,13 @@ bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
                 if (q_hi == 0) {
                     if (lmmp_is_prime_ulong_notrial_(q_lo) &&
                         ip2_pow2_not_one(n, lo, hi, F_u64, have_mont, ninv, R2)) {
-                        prime_ctx_record_proven_(ctx, false);
+                        prime_2_ctx_record_proven_(ctx);
                         return true;
                     }
                 } else if (q < LMMP_IP2_SWBOUND) {
                     if (lmmp_ip2_sw_(q_lo, q_hi) &&
                         ip2_pow2_not_one(n, lo, hi, F_u64, have_mont, ninv, R2)) {
-                        prime_ctx_record_proven_(ctx, false);
+                        prime_2_ctx_record_proven_(ctx);
                         return true;
                     }
                 } else {
@@ -196,7 +196,7 @@ bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
                     if (q_pass && ((q_lo & 7) != 5 || q_m1) &&
                         ip2_pow2_not_one(n, lo, hi, F_u64, have_mont, ninv, R2) &&
                         ip2_prove_large_q(q, q_lo, q_hi, q_have_mont, q_ninv, q_R2, q_m1) == 1) {
-                        prime_ctx_record_proven_(ctx, q > LMMP_IP2_PS_MAX);
+                        prime_2_ctx_record_proven_(ctx);
                         return true;
                     }
                 }
@@ -206,20 +206,22 @@ bool lmmp_is_prime_2_(mp_limb_t lo, mp_limb_t hi, lmmp_prime_ctx_t* ctx) {
 
     /* 未能由 q 完成归约时，回退判定原数 n */
     if (n <= LMMP_IP2_PS_MAX) {
-        bool ok = (hi < LMMP_IP2_LL_6N_HI_BOUND)
-                ? (lmmp_ip2_psquare_ll_(lo, hi) == 1)
-                : (lmmp_ip2_psquare_from_sprp2_(n, ninv, R2, m1) == 1);
+        int r = hi < LMMP_IP2_LL_6N_HI_BOUND
+              ? lmmp_ip2_psquare_ll_(lo, hi)
+              : lmmp_ip2_psquare_from_sprp2_(n, ninv, R2, m1);
+        /* 短表耗尽仅表示尚缺 -1 见证，此时不能记录合数结论。 */
+        bool ok = r < 0 ? lmmp_ip2_psquare_m1_(lo, hi) : r == 1;
         if (ok)
-            prime_ctx_record_proven_(ctx, false);
+            prime_2_ctx_record_proven_(ctx);
         else
-            prime_ctx_record_composite_(ctx);
+            prime_2_ctx_record_composite_(ctx);
         return ok;
     }
     lmmp_debug_assert(have_mont);
     bool ok = (lmmp_ip2_grhmr_from_sprp2_(n, ninv, R2) == 1);
     if (ok)
-        prime_ctx_record_proven_(ctx, true);
+        prime_2_ctx_record_proven_(ctx);
     else
-        prime_ctx_record_composite_(ctx);
+        prime_2_ctx_record_composite_(ctx);
     return ok;
 }

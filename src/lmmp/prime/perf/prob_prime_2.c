@@ -64,14 +64,14 @@ static double bench_prob_prime_2_notrial(mp_hlimb_t bits, PrimePool kind, const 
     mp_ptr a = pool_2(bits, 0xdeadbeefca02ull + bits, kind);
     size_t idx = 0;
     double us;
-    lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_set_sieved_hint_(ctx, LIMB_MAX);
+    lmmp_prime_2_ctx_t* ctx = lmmp_prime_2_ctx_init_(LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_2_ctx_set_sieved_hint_(ctx, LIMB_MAX);
     BENCH_MEASURE(us, o,
         bench_sink += (mp_limb_t)lmmp_prob_prime_2_(a[2 * (idx & (POOL - 1))],
                                                     a[2 * (idx & (POOL - 1)) + 1], ctx);
         idx++;
     );
-    lmmp_prime_ctx_free_(ctx);
+    lmmp_prime_2_ctx_free_(ctx);
     lmmp_free(a);
     return us;
 }

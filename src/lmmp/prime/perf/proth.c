@@ -54,7 +54,7 @@ static ProthPool pool_proth(mp_hlimb_t t, int cnt, bool want_prime) {
     for (int i = 0; i < cnt; i++) {
         for (;;) {
             mp_size_t nn = proth_limbs(p.a + p.stride * i, k, t);
-            bool ok = want_prime ? lmmp_is_proth_prime_(k, (mp_bitcnt_t)t, NULL) == 1
+            bool ok = want_prime ? lmmp_is_proth_prime_(k, (mp_bitcnt_t)t) == 1
                                  : (!lmmp_trialdiv_k2n_pm1_(k, (mp_bitcnt_t)t, 1, 65535) &&
                                     !lmmp_trialdiv_(p.a + p.stride * i, nn, 65535));
             if (ok) break;
@@ -72,7 +72,7 @@ static double bench_is_proth_prime(mp_hlimb_t t, bool prime_pool, const bench_op
     ProthPool p = pool_proth(t, 8, prime_pool);
     size_t idx = 0;
     double us;
-    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_is_proth_prime_(p.ks[idx++ % p.cnt], t, NULL););
+    BENCH_MEASURE(us, o, bench_sink += (mp_limb_t)lmmp_is_proth_prime_(p.ks[idx++ % p.cnt], t););
     lmmp_free(p.a);
     return us;
 }
@@ -80,8 +80,8 @@ static double bench_is_proth_prime(mp_hlimb_t t, bool prime_pool, const bench_op
 static double bench_prob_prime_n_proth(mp_hlimb_t t, lmmp_prime_effort_t effort, bool prime_pool, const bench_options *o) {
     if (t < 1) t = 1;  /* 同 bench_is_proth_prime：契约 n>0 */
     ProthPool p = pool_proth(t, 8, prime_pool);
-    lmmp_prime_ctx_t* ctx = lmmp_prime_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
-    lmmp_prime_ctx_set_effort_(ctx, effort);
+    lmmp_prime_n_ctx_t* ctx = lmmp_prime_n_ctx_init_(NULL, 0, LMMP_PRIME_CTX_DEFAULT);
+    lmmp_prime_n_ctx_set_effort_(ctx, effort);
     size_t idx = 0;
     double us;
     BENCH_MEASURE(us, o,
@@ -89,7 +89,7 @@ static double bench_prob_prime_n_proth(mp_hlimb_t t, lmmp_prime_effort_t effort,
                                             p.nn[idx % p.cnt], ctx);
         idx++;
     );
-    lmmp_prime_ctx_free_(ctx);
+    lmmp_prime_n_ctx_free_(ctx);
     lmmp_free(p.a);
     return us;
 }

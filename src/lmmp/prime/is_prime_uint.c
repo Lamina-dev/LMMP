@@ -29,7 +29,7 @@
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "prime/is_prime.h"
-#include "prime/prime_ctx.h"
+#include "prime/prime_ctx_1.h"
 
 
 /* dinv = ceil(2^64/n)。t < 2^64，商至多高估 1，只有回绕时 r >= n。 */
@@ -143,7 +143,7 @@ bool lmmp_is_prime_uint_(mp_hlimb_t n) {
     return lmmp_is_prime_uint_notrial_(n);
 }
 
-bool lmmp_is_prime_uint_ctx_(mp_hlimb_t n, lmmp_prime_ctx_t* ctx) {
+bool lmmp_is_prime_uint_ctx_(mp_hlimb_t n, lmmp_prime_1_ctx_t* ctx) {
     prime_ctx_enter_1_(ctx, (mp_limb_t)n);
     if (ctx != NULL) {
         if (ctx->current.result == LMMP_PRIME_COMPOSITE) return false;
@@ -151,35 +151,35 @@ bool lmmp_is_prime_uint_ctx_(mp_hlimb_t n, lmmp_prime_ctx_t* ctx) {
     }
 
     if (n == 2) {
-        prime_ctx_record_proven_(ctx, false);
+        prime_1_ctx_record_proven_(ctx);
         return true;
     }
     if (n % 2 == 0 || n <= 1) {
-        prime_ctx_record_composite_(ctx);
+        prime_1_ctx_record_composite_(ctx);
         return false;
     }
 
     int judge = lmmp_is_prime_table_(n);
     if (judge == 0) {
-        prime_ctx_record_composite_(ctx);
+        prime_1_ctx_record_composite_(ctx);
         return false;
     } else if (judge == 1) {
-        prime_ctx_record_proven_(ctx, false);
+        prime_1_ctx_record_proven_(ctx);
         return true;
     }
 
-    if (prime_ctx_effective_sieved_(ctx) < 11) {
+    if (prime_1_ctx_effective_sieved_(ctx) < 11) {
         if (trial_div35711(n)) {
-            prime_ctx_record_composite_(ctx);
+            prime_1_ctx_record_composite_(ctx);
             return false;
         }
-        prime_ctx_record_sieved_verified_(ctx, 11);
+        prime_1_ctx_record_sieved_(ctx, 1, 11);
     }
 
     bool ok = lmmp_is_prime_uint_notrial_(n);
     if (ok)
-        prime_ctx_record_proven_(ctx, false);
+        prime_1_ctx_record_proven_(ctx);
     else
-        prime_ctx_record_composite_(ctx);
+        prime_1_ctx_record_composite_(ctx);
     return ok;
 }

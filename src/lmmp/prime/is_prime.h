@@ -401,11 +401,18 @@ int lmmp_ip2_psquare_ll_(mp_limb_t lo, mp_limb_t hi);
 int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1);
 
 /**
+ * @brief 伪平方测试用完短表后，继续核对半指数幂为 -1 的见证
+ * @warning hi>0, lo%8==1，判素时须已通过对应范围的全部必测基底
+ * @return 找到见证或已排除所有可能的小素因子时返回 true，确认合数时返回 false
+ */
+bool lmmp_ip2_psquare_m1_(mp_limb_t lo, mp_limb_t hi);
+
+/**
  * @brief 复用基底 2 SPRP 蒙域预计算的 GRH-MR 确定性测试
  * @param n 待测 2-limb 奇数（须满足 hi >= LMMP_IP2_GRH_MIN_HI）
  * @param ninv n 对 B^2 的正逆元
  * @param R2 B^4 mod n
- * @return 0 = 合数；1 = GRH 条件下素数
+ * @return 0 = 合数；1 = 素数
  */
 int lmmp_ip2_grhmr_from_sprp2_(u128 n, u128 ninv, u128 R2);
 

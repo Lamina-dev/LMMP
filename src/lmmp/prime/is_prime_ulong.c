@@ -31,7 +31,7 @@
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "prime/is_prime.h"
-#include "prime/prime_ctx.h"
+#include "prime/prime_ctx_1.h"
 
 /*
     强伪素数第二阶段检查：v = b^d（蒙域）已算出。
@@ -419,7 +419,7 @@ bool lmmp_is_prime_ulong_(mp_limb_t n) {
     return lmmp_is_prime_ulong_notrial_(n);
 }
 
-bool lmmp_is_prime_ulong_ctx_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
+bool lmmp_is_prime_ulong_ctx_(mp_limb_t n, lmmp_prime_1_ctx_t* ctx) {
     prime_ctx_enter_1_(ctx, n);
     if (ctx != NULL) {
         if (ctx->current.result == LMMP_PRIME_COMPOSITE) return false;
@@ -427,36 +427,36 @@ bool lmmp_is_prime_ulong_ctx_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
     }
 
     if (n == 2) {
-        prime_ctx_record_proven_(ctx, false);
+        prime_1_ctx_record_proven_(ctx);
         return true;
     }
     if (n % 2 == 0 || n <= 1) {
-        prime_ctx_record_composite_(ctx);
+        prime_1_ctx_record_composite_(ctx);
         return false;
     }
     if (n <= MP_HLIMB_MAX) {
         int judge = lmmp_is_prime_table_((mp_hlimb_t)n);
         if (judge == 0) {
-            prime_ctx_record_composite_(ctx);
+            prime_1_ctx_record_composite_(ctx);
             return false;
         } else if (judge == 1) {
-            prime_ctx_record_proven_(ctx, false);
+            prime_1_ctx_record_proven_(ctx);
             return true;
         }
     }
-    if (prime_ctx_effective_sieved_(ctx) < 11) {
+    if (prime_1_ctx_effective_sieved_(ctx) < 11) {
         if (trial_div35711(n)) {
-            prime_ctx_record_composite_(ctx);
+            prime_1_ctx_record_composite_(ctx);
             return false;
         }
-        prime_ctx_record_sieved_verified_(ctx, 11);
+        prime_1_ctx_record_sieved_(ctx, 1, 11);
     }
 
     bool ok = lmmp_is_prime_ulong_notrial_(n);
     if (ok)
-        prime_ctx_record_proven_(ctx, false);
+        prime_1_ctx_record_proven_(ctx);
     else
-        prime_ctx_record_composite_(ctx);
+        prime_1_ctx_record_composite_(ctx);
     return ok;
 }
 
@@ -491,7 +491,7 @@ static inline mp_limb_t u64_powmod_mont(
     return v;
 }
 
-bool lmmp_sprp_test_ulong_(mp_limb_t n, mp_limb_t base, lmmp_prime_ctx_t* ctx) {
+bool lmmp_sprp_test_ulong_(mp_limb_t n, mp_limb_t base, lmmp_prime_1_ctx_t* ctx) {
     lmmp_param_assert(n > 2);
     lmmp_param_assert((n & 1) == 1);
     lmmp_param_assert(base >= 2);
@@ -499,7 +499,7 @@ bool lmmp_sprp_test_ulong_(mp_limb_t n, mp_limb_t base, lmmp_prime_ctx_t* ctx) {
 
     prime_ctx_enter_1_(ctx, n);
     if (ctx != NULL) {
-        int cached = lmmp_prime_ctx_query_sprp_1_(ctx, base);
+        int cached = lmmp_prime_1_ctx_query_sprp_1_(ctx, base);
         if (cached != LMMP_PRIME_TRUTH_UNKNOWN) return cached == LMMP_PRIME_TRUTH_YES;
     }
 
@@ -507,13 +507,13 @@ bool lmmp_sprp_test_ulong_(mp_limb_t n, mp_limb_t base, lmmp_prime_ctx_t* ctx) {
     int ebits;
     if (ctx != NULL) {
         prime_ctx_prepare_1_(ctx, n);
-        ninv = ctx->cache.c1.ninv;
-        R2 = ctx->cache.c1.R2;
-        one = ctx->cache.c1.one;
-        m1 = ctx->cache.c1.m1;
-        d = ctx->cache.c1.d;
-        t = ctx->cache.c1.t;
-        ebits = ctx->cache.c1.ebits;
+        ninv = ctx->cache.ninv;
+        R2 = ctx->cache.R2;
+        one = ctx->cache.one;
+        m1 = ctx->cache.m1;
+        d = ctx->cache.d;
+        t = ctx->cache.t;
+        ebits = ctx->cache.ebits;
     } else {
         ninv = lmmp_binvert_ulong_(n);
 #if defined(LMMP_ASM_X64) && (defined(__GNUC__) || defined(__clang__))
@@ -531,16 +531,16 @@ bool lmmp_sprp_test_ulong_(mp_limb_t n, mp_limb_t base, lmmp_prime_ctx_t* ctx) {
     mp_limb_t bm = mont1_mul(base, R2, n, ninv);
     mp_limb_t v = u64_powmod_mont(bm, d, ebits, n, ninv, one);
     bool pass = sprp_check(v, t, n, ninv, one, m1) != 0;
-    prime_ctx_record_sprp_1_(ctx, base, pass);
+    prime_1_ctx_record_sprp_1_(ctx, base, pass);
     return pass;
 }
 
-bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
+bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_1_ctx_t* ctx) {
     lmmp_param_assert(n > 2);
     lmmp_param_assert((n & 1) == 1);
 
     prime_ctx_enter_1_(ctx, n);
-    bool want_bfw = prime_ctx_want_bfw_(ctx);
+    bool want_bfw = prime_1_ctx_want_bfw_(ctx);
     if (ctx != NULL) {
         int cached = want_bfw ? ctx->current.lucas_bfw : ctx->current.lucas_std;
         if (cached != LMMP_PRIME_TRUTH_UNKNOWN) return cached == LMMP_PRIME_TRUTH_YES;
@@ -554,7 +554,7 @@ bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
         if (j == 0) {
             mp_limb_t g = lmmp_gcd_1_(&n, 1, (mp_limb_t)Dabs);
             if (g < n) {
-                prime_ctx_record_lucas_(ctx, 0, 0);
+                prime_1_ctx_record_lucas_(ctx, 0, 0);
                 return false;
             }
             /* g == n（如 n = 5, 7, 11 等）：跳过该 D 继续搜索 */
@@ -564,24 +564,23 @@ bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
         Dabs += 2;
         Dneg ^= 1;
         if (Dabs == 17) {
-            mp_limb_t rem;
-            (void)lmmp_sqrt_1_(&rem, n);
-            bool is_sq = (rem == 0);
-            prime_ctx_record_square_(ctx, is_sq);
+            mp_limb_t root = lmmp_sqrt_ulong_(n);
+            bool is_sq = (root * root == n);
+            prime_1_ctx_record_square_(ctx, is_sq);
             if (is_sq) {
-                prime_ctx_record_lucas_(ctx, 0, 0);
+                prime_1_ctx_record_lucas_(ctx, 0, 0);
                 return false;
             }
         }
     }
-    prime_ctx_record_square_(ctx, false);
+    prime_1_ctx_record_square_(ctx, false);
 
     mp_limb_t ninv, R2, one;
     if (ctx != NULL) {
         prime_ctx_prepare_1_(ctx, n);
-        ninv = ctx->cache.c1.ninv;
-        R2 = ctx->cache.c1.R2;
-        one = ctx->cache.c1.one;
+        ninv = ctx->cache.ninv;
+        R2 = ctx->cache.R2;
+        one = ctx->cache.one;
     } else {
         ninv = lmmp_binvert_ulong_(n);
 #if defined(LMMP_ASM_X64) && (defined(__GNUC__) || defined(__clang__))
@@ -641,8 +640,8 @@ bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
         if (Vk == 0) std_ok = 1;
     }
 
-    int bfw_ok = 0;
-    if (std_ok) {
+    int bfw_ok = std_ok ? -1 : 0;
+    if (std_ok && want_bfw) {
         bfw_ok = 1;
         if (u64_mont_sub(u, u64_mont_add(Qk, Qk, n), n) != u64_mont_add(Qm, Qm, n)) {
             bfw_ok = 0;
@@ -651,7 +650,7 @@ bool lmmp_strong_lucas_test_ulong_(mp_limb_t n, lmmp_prime_ctx_t* ctx) {
         }
     }
 
-    prime_ctx_record_lucas_(ctx, std_ok, bfw_ok);
+    prime_1_ctx_record_lucas_(ctx, std_ok, bfw_ok);
     return want_bfw ? (bfw_ok != 0) : (std_ok != 0);
 }
 
