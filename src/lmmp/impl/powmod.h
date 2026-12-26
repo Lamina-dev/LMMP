@@ -27,7 +27,7 @@
 #include "lmmp/numth.h"
 #include "impl/longlong.h"
 #include "mparam.h"
-#include "impl/mul_cache.h"
+#include "impl/mul_plan.h"
 
 /*
     记 R = B^n，m 为奇模数（n limb），ninv = -m^(-1) mod B^n。
@@ -45,13 +45,10 @@
          成本约一次 basecase 乘法（其 clobber 输入的特性见各调用点）。
          addmul_2 双 limb 步进。
       2. 全积取高半：lmmp_mul_n_ 后读高 n limb（中尺寸段）；
-      3. 梅森折叠（n >= REDC_MERSENNE_CACHE_THRESHOLD）：由于 (q*m) mod B^n
-         = -t_lo mod B^n 是已知量 L，与 binvert_mulhi_ 同构——先算 V = q*m
-         mod (B^msz-1)（msz 为 admissible 尺寸，模数 m 一侧的变换全程缓存
-         复用），从 V 中减去 L 后按位置取出高半：高半积的第 j 个 limb 就是结果的第 (j+n) mod msz 个
-         limb。两操作数均 < B^n 保证
-         hi <= B^n-2，拼接表示不会落在 B^msz-1 的二义点上；而 L==0 强制
-         q==0、积为零，也不与零类的非规范表示冲突。
+      3. 梅森折叠（lmmp_mul_hi_known_lo_ 内部按规模与复用次数自动选路）：
+         由于 (q*m) mod B^n = -t_lo mod B^n 是已知量，由原语完成半长循环
+         卷积、模数侧计划缓存与高半积恢复（LMMP_KNOWN_LO_NEG 模式已含
+         [t_lo!=0] 进位），上层仅需加 t_hi 并做一次模 m 规范化。
 
     蒙域值 x̃ = x*R mod m；进蒙域（redcify）用一次 (x*B^n) mod m 除法（低位
     补 n 零 limb 实现 <<B^n），比 RR=B^2n mod m 加乘加归约的旧路径省约两个
@@ -63,13 +60,11 @@
     免去出蒙域归约。
 */
 
-/* REDC 梯子上下文：模数一侧的全部预计算（ninv/one/m1/梅森折叠分派）与工作区。
+/* REDC 梯子上下文：模数一侧的全部预计算（ninv/one/m1）与工作区。
    arena 分段布局（lmmp_mont_need_，随规模与 anchors 裁剪）：
      anchors：one(n) | m1(n)          —— 蒙域 ±1 探测基准（prob_prime_n 用）
      basecase（n < REDC_BASECASE_THRESHOLD）：无 core 段
-     中层：ninv(n) | q(n) | mscratch(2n) | mulhi(2n)                == 6n
-     梅森折叠层（n >= REDC_MERSENNE_THRESHOLD）：mulhi(2n) 换
-           Lbuf(n) | hi(n) | V(msz)                                 == 6n + msz
+     非 basecase：ninv(n) | q(n) | mscratch(2n) | hi(n)             == 5n
    one/m1 之后的段与调用者的梯子段续接（单块打包） */
 typedef struct {
     mp_size_t n;
@@ -77,21 +72,13 @@ typedef struct {
     mp_ptr ninv;     /* -m^(-1) mod B^n（basecase 层不使用，为 NULL） */
     mp_limb_t ninv1; /* -m^(-1) mod B（basecase 层专用）              */
     mp_limb_t ninv2; /* -m^(-1) mod B^2 的高 limb（basecase 层专用）      */
-    int fold;        /* 梅森折叠模式：2=梅森缓存(fft)，1=梅森分发(不缓存)，0=朴素全积 */
-
-    mp_size_t msz;   /* 梅森折叠尺寸（fold 时有效）                    */
     mp_ptr one;      /* [n] B^n mod m（蒙域 1，无 anchors 档为 NULL） */
     mp_ptr m1;       /* [n] m - one（蒙域 -1，无 anchors 档为 NULL）  */
-    mp_ptr q;        /* [n]        q = t_lo * ninv mod B^n           */
-    mp_ptr Lbuf;     /* [n]        -t_lo mod B^n                     */
-    mp_ptr hi;       /* [n]        q*m 的高 n limb（梅森折叠路径输出） */
-    mp_ptr mulhi;    /* [2n]       全积路径的 q*m（非梅森折叠路径）    */
-    mp_ptr V;        /* [msz]      梅森折叠积 q*m mod B^msz-1         */
-    mp_ptr mscratch; /* [2n]       mullo scratch                     */
-    fft_gr_cache mcache;
-    int mcache_on;
-    fft_mullo_cache ncache;
-    int ncache_on;
+    mp_ptr q;        /* [n]  q = t_lo * ninv mod B^n                 */
+    mp_ptr hi;       /* [n]  mulhi(q, m) + [t_lo != 0]               */
+    mp_ptr mscratch; /* [2n] mullo scratch                           */
+    lmmp_mul_plan_t mplan;
+    lmmp_mul_plan_t nplan;
 } lmmp_mont_t;
 
 /**
@@ -102,49 +89,7 @@ typedef struct {
  */
 static inline mp_size_t lmmp_mont_need_(mp_size_t n, int anchors) {
     if (n < REDC_BASECASE_THRESHOLD) return anchors ? 2 * n : 0;
-    if (n >= REDC_MERSENNE_THRESHOLD) {
-        mp_size_t msz = n >= REDC_MERSENNE_CACHE_THRESHOLD
-                      ? lmmp_fft_next_size_((2 * n + 1) >> 1)      /* 缓存档：仅 fft 尺寸可用 */
-                      : lmmp_mersenne_next_size_((2 * n + 1) >> 1); /* 分发档：细粒度低 padding */
-        return 6 * n + msz + (anchors ? 2 * n : 0);
-    }
-    return 6 * n + (anchors ? 2 * n : 0);
-}
-
-/**
- * @brief 从梅森折叠积中提取高半积（低位已知变体的 mulhi）
- * @param hi 结果指针（n 个limb），接收 [q,n]*[mp,n] div B^n
- * @param V 输入兼工作区（msz 个limb），入口为 q*m mod B^msz-1，出口被破坏
- * @param L 已知低位（n 个limb），满足 q*m ≡ L (mod B^n)，此处 L = -t_lo mod B^n
- * @param n 操作数长度
- * @param msz 梅森折叠尺寸，admissible 且 n <= msz < 2n
- * @warning sep(hi,V), V 的 msz-n 个高位 limb 亦会被读写
- * @note 设 P = q*m = hi*B^n + L，则 W = (V-L) mod B^msz-1 = hi*B^n mod B^msz-1，
- *       即 hi 的第 j limb 恰位于 W[(j+n) mod msz]，按这个位置取出即得
- */
-static inline void lmmp_mont_fold_hi_(
-    mp_ptr    restrict  hi,
-    mp_ptr    restrict   V,
-    mp_srcptr restrict   L,
-    mp_size_t            n,
-    mp_size_t          msz
-) {
-    mp_size_t fn = msz - n; /* hi 中线性对位部分长度（取自 V+n） */
-    mp_size_t sn = n - fn;  /* hi 中环绕部分长度（取自 V 头部） */
-    lmmp_debug_assert(msz >= n && 2 * n > msz);
-
-    mp_limb_t bor = lmmp_sub_n_(V, V, L, n);
-    if (bor) {
-        /* 数组当前值 = V - L + B^n（借位等价于吸收在第 n 个 limb 上） */
-        if (msz > n)
-            bor = lmmp_sub_1_(V + n, V + n, msz - n, 1);
-        /* 若高位段借位（此时 V < L，高位段必为全零，减 1 后变全 1），
-           或 msz==n（借位即 V<L），整体再减 1 补回 B^msz-1 */
-        if (msz == n || bor)
-            lmmp_dec(V);
-    }
-    lmmp_copy(hi, V + n, fn);
-    lmmp_copy(hi + fn, V, sn);
+    return 5 * n + (anchors ? 2 * n : 0);
 }
 
 /**
@@ -238,18 +183,8 @@ static inline void lmmp_mont_init_(
 ) {
     mc->n = n;
     mc->m = mp;
-    /* basecase 档不进梅森折叠路径，fold 置 0：避免 REDC_MERSENNE_THRESHOLD <
-       REDC_BASECASE_THRESHOLD 时（当前默认 40 < 41）basecase 分支残留
-       未配套的 fold=1 死状态；mont_redc_ 与此处的档位判定保持同一谓词 */
-    mc->fold = n < REDC_BASECASE_THRESHOLD ? 0
-             : n >= REDC_MERSENNE_CACHE_THRESHOLD ? 2
-             : (n >= REDC_MERSENNE_THRESHOLD ? 1 : 0);
-    mc->msz = mc->fold == 2 ? lmmp_fft_next_size_((2 * n + 1) >> 1)
-            : mc->fold == 1 ? lmmp_mersenne_next_size_((2 * n + 1) >> 1) : 0;
-    mc->mcache_on = 0;
-    mc->ncache_on = 0;
-    if (mc->fold)
-        lmmp_debug_assert(2 * n > mc->msz && mc->msz >= n);
+    mc->mplan = NULL;
+    mc->nplan = NULL;
 
     if (anchors) {
         mc->one = arena;
@@ -268,22 +203,14 @@ static inline void lmmp_mont_init_(
         } else {
             mc->ninv2 = 0;
         }
-        mc->q = mc->Lbuf = mc->hi = mc->mscratch = mc->mulhi = mc->V = NULL;
+        mc->q = mc->hi = mc->mscratch = NULL;
     } else {
         mp_size_t core = anchors ? 2 * n : 0;
         mc->ninv1 = mc->ninv2 = 0;
         mc->ninv = arena + core;
         mc->q = arena + core + n;
         mc->mscratch = arena + core + 2 * n;
-        if (mc->fold) {
-            mc->Lbuf = arena + core + 4 * n;
-            mc->hi = arena + core + 5 * n;
-            mc->V = arena + core + 6 * n;
-            mc->mulhi = NULL;
-        } else {
-            mc->mulhi = arena + core + 4 * n;
-            mc->Lbuf = mc->hi = mc->V = NULL;
-        }
+        mc->hi = arena + core + 4 * n;
         /* ninv = -m^(-1) mod B^n：m 奇故其逆亦奇，取反加一不会越顶 */
         lmmp_binvert_(mc->ninv, mp, n, n);
         lmmp_not_(mc->ninv, mc->ninv, n);
@@ -303,10 +230,10 @@ static inline void lmmp_mont_init_(
 
 /* 释放蒙域上下文的 FFT 变换缓存（TEMP 工作区由调用者 TEMP_FREE 统一回收） */
 static inline void lmmp_mont_free_(lmmp_mont_t* mc) {
-    if (mc->mcache_on)
-        lmmp_fft_gr_cache_free_(&mc->mcache);
-    if (mc->ncache_on)
-        lmmp_mullo_cache_free_(&mc->ncache);
+    lmmp_mul_plan_free_(mc->mplan);
+    mc->mplan = NULL;
+    lmmp_mul_plan_free_(mc->nplan);
+    mc->nplan = NULL;
 }
 
 /**

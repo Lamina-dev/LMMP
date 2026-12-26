@@ -20,12 +20,13 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "mparam.h"
-#include "impl/mul_hard.h"
-#include "impl/tmp_alloc.h"
 #include "impl/inlines.h"
+#include "impl/mul_hard.h"
+#include "impl/mul_plan.h"
+#include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 
 
 /*
@@ -244,7 +245,7 @@ void lmmp_invsqrt_newton_(mp_ptr restrict dstis, mp_size_t ns, mp_srcptr restric
     lmmp_param_assert(na > 0);
     lmmp_param_assert(numa != NULL && dstis != NULL);
     lmmp_param_assert(numa[na - 1] >= LIMB_B_4);
-    mp_size_t nr = ns, namax = na, mn;
+    mp_size_t nr = ns, namax = na;
     mp_size_t sizes[LIMB_BITS], *sizp = sizes;
 
     do {
@@ -286,61 +287,18 @@ void lmmp_invsqrt_newton_(mp_ptr restrict dstis, mp_size_t ns, mp_srcptr restric
 
         mp_size_t naz = LMMP_MIN(na, namax);
         // mp_size_t zeros = na - naz;
-        mp_size_t nsqr, nres = naz + nr + 1;
+        mp_size_t nres = naz + nr + 1;
         mp_ptr dp = xp + 2 * nr + 1, dip = xp + nr + 1;
-        int cmod;  // 1=mod b^mn-1, 0=mod b^(naz+nr+1)
         int sign;  // 1:d<0, 0:d>=0
-        mn = lmmp_mersenne_next_size_(nres);
+        int neg = lmmp_sqrmul_signed_res_(dp, dstis - nr, nr + 1, numa - naz, naz, nres, naz + 2 * nr);
 
-        // ir^2
-        if (2 * SQRT_NEWTON_MODM_THRESHOLD + mn >= nr * 2 + 1) {
-            cmod = 0;
-            lmmp_sqr_(xp, dstis - nr, nr + 1);
-            nsqr = 2 * nr + 1;
-        } else {
-            cmod = 1;
-            lmmp_sqr_mersenne_(xp, mn, dstis - nr, nr + 1);
-            nsqr = mn;
-        }
-
-        // ir^2*an
-        if (naz < SQRT_NEWTON_MODM_THRESHOLD || naz * 8 < nsqr || mn >= nsqr + naz) {
-            if (cmod == 0)
-                nsqr = LMMP_MIN(nsqr, nres);
-            lmmp_mul_(dp, xp, nsqr, numa - naz, naz);
-            if (cmod == 1) {
-                if (lmmp_add_(dp, dp, mn, dp + mn, naz))
-                    lmmp_inc(dp);
-            }
-        } else {
-            if (nsqr > mn) {  // cmod==0
-                if (lmmp_add_(xp, xp, mn, xp + mn, nsqr - mn))
-                    lmmp_inc(xp);
-                nsqr = mn;
-            }
-            lmmp_mul_mersenne_(dp, mn, xp, nsqr, numa - naz, naz);
-            cmod = 1;
-        }
-
-        if (cmod == 1) {
-            // naz+nr < mn <= naz+2*nr
-            //[dp,mn] -= B^(naz+2*nr) mod (B^mn-1)
-            dp[mn] = 1;
-            lmmp_dec(dp + naz + 2 * nr - mn);
-            if (dp[mn] == 0)
-                lmmp_dec(dp);
-        }
-
-        if (dp[nres - 1] > 3) {  //-d<0
-            if (cmod == 0)
-                lmmp_dec(dp);  // for neg to not
-            // else (neg to not) compensate (mod transfer)
+        if (neg) {  //-d<0（dp 已为 1 的补码 ~|d|）
             dp += naz;
             lmmp_shlnot_(xp, dp + 1, nr, LIMB_BITS - 1);
             xp[0] ^= dp[0] >> 1;
             xp[nr] = ~dp[nr] >> 1;
             sign = 0;
-        } else {  //-d>0
+        } else {  //-d>=0
             lmmp_shr_(xp, dp + naz, nr + 1, 1);
             if ((dp[naz] & 1) || !lmmp_zero_q_(dp, naz))
                 lmmp_inc(xp);

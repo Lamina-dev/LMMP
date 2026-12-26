@@ -21,6 +21,7 @@
  */
 
 #include "support/perf.h"
+#include "impl/fft_ssa.h"
 #include "lmmp/lmmpn.h"
 
 static double bench_mul_mersenne_fft(mp_size_t n, const bench_options *o) {

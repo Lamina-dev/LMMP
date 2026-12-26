@@ -121,7 +121,7 @@ TEST_CASE("numth/divexact", divexact_2) {
 }
 
 TEST_CASE("numth/divexact", divexact_divide_mersenne) {
-    const mp_size_t threshold = LMMP_MAX(3, DIVEXACT_DIVIDE_MODM_THRESHOLD);
+    const mp_size_t threshold = LMMP_MAX(3, MULMID_MODM_THRESHOLD);
     const mp_size_t sizes[] = {threshold - 1, threshold, threshold + 1, 4096, 4097};
     const mp_limb_t canary = UINT64_C(0x5a5af00dcafebeef);
     for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {

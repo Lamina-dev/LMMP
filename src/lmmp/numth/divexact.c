@@ -21,28 +21,11 @@
  */
 
 #include "impl/inlines.h"
+#include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
-
-#if defined(LMMP_TUNE)
-#include "tune/kernels.h"
-#endif
-
-static inline void lmmp_mullo_n_(
-    mp_ptr    restrict  dst,
-    mp_srcptr restrict numa,
-    mp_srcptr restrict numb,
-    mp_size_t             n,
-    mp_ptr    restrict   tp
-) {
-    if (n < MULLO_DC_THRESHOLD) {
-        lmmp_mullo_dc_(dst, numa, numb, tp, n);
-    } else {
-        lmmp_mullo_fft_(dst, numa, numb, n, tp);
-    }
-}
 
 void lmmp_divexact_divide_(mp_ptr restrict dst, mp_srcptr restrict np, mp_size_t nn, mp_srcptr restrict dp, mp_size_t dn) {
     lmmp_param_assert(dst != NULL && np != NULL && dp != NULL);
@@ -57,36 +40,17 @@ void lmmp_divexact_divide_(mp_ptr restrict dst, mp_srcptr restrict np, mp_size_t
 
     TEMP_DECL;
     mp_ptr restrict dinv = TALLOC_TYPE(ln, mp_limb_t);
-    mp_ptr restrict tp = TALLOC_TYPE(3 * ln, mp_limb_t);
+    mp_ptr restrict tp = TALLOC_TYPE(LMMP_MAX(3 * ln, hn + qn + ln), mp_limb_t);
     lmmp_binvert_n_dc_(dinv, dp, ln, tp);
-    lmmp_mullo_n_(dst, np, dinv, ln, tp);
+    lmmp_mullo_n_plan_(dst, np, dinv, ln, tp, 1, NULL);
     if (hn == 0) {
         TEMP_FREE;
         return;
     }
 
-    const mp_size_t pn = qn + ln;
-    const mp_size_t m = qn >= DIVEXACT_DIVIDE_MODM_THRESHOLD ? lmmp_fft_next_size_(qn) : pn;
-    int carry = 0;
-    if (m < pn) {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_divexact_divide_modm_hits;
-#endif
-        /*
-          P = [dp,qn]*[dst,ln] = U + T*B^m，U < B^m，T <= B^ln-2（m >= qn）。
-          R = U + T - e*(B^m-1)，e 为 0 或 1。T+e < B^ln，因此低 ln limb
-          的进位等于 (R mod B^ln) < [np,ln]，其中 [np,ln] = U mod B^ln。
-          从 [tp+ln,hn] 减去该进位即得 P 的中段。先相减，再将进位加回差值。
-        */
-        lmmp_mul_mersenne_(tp, m, dp, qn, dst, ln);
-        carry = lmmp_cmp_(tp, np, ln) < 0;
-    } else {
-        lmmp_mul_(tp, dp, qn, dst, ln);
-    }
-    lmmp_sub_n_(tp, np + ln, tp + ln, hn);
-    if (carry)
-        lmmp_add_1_(tp, tp, hn, 1);
-    lmmp_mullo_n_(dst + ln, tp, dinv, hn, tp + ln);
+    lmmp_mul_mid_known_lo_(tp, dp, qn, dst, ln, np, tp + hn);
+    lmmp_sub_n_(tp, np + ln, tp, hn);
+    lmmp_mullo_n_plan_(dst + ln, tp, dinv, hn, tp + ln, 1, NULL);
     TEMP_FREE;
 }
 
@@ -103,7 +67,7 @@ static void lmmp_divexact_bidirectional_(mp_ptr dst, mp_srcptr np, mp_size_t nn,
     mp_ptr dinv = tp + 3 * ln;
     mp_ptr lp = inplace ? dinv + ln : dst;
     lmmp_binvert_n_dc_(dinv, dp, ln, tp);
-    lmmp_mullo_n_(lp, np, dinv, ln, tp);
+    lmmp_mullo_n_plan_(lp, np, dinv, ln, tp, 1, NULL);
 
     /* D' = floor(D/B^cut)。截断 D 时，D' >= B^(hn+1)，而 Q/B^(ln-1) < B^(hn+1)，
        所以 D 的截断使放大一位的商增加不到 1。截断 N 与除法向下取整可合并。

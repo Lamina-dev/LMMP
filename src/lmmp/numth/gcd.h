@@ -715,7 +715,6 @@ static inline mp_size_t lmmp_hgcd_bound_(
  * @param ap 完整数对第一分量 [ap, n]
  * @param bp 完整数对第二分量 [bp, n]
  * @param n 完整数对公共 limb 长度
- * @param use_cache 非零时启用 FFT 前向变换缓存，供同行两次乘法复用
  * @param sc 临时工作空间
  * @warning sep(dap,dbp), sep([dap|dbp],[ap|bp]), blen!=NULL
  * @return 新公共长度；若模长越界或检测到负差模表示则返回 0
@@ -729,7 +728,6 @@ mp_size_t lmmp_hgcd_apply_mod_(
     mp_srcptr           restrict        ap,
     mp_srcptr           restrict        bp,
     mp_size_t                            n,
-    int                          use_cache,
     lmmp_hgcd_scratch_t                 sc
 );
 

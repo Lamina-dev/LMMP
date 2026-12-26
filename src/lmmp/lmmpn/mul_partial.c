@@ -1,0 +1,462 @@
+/**
+ *  Copyright (C) 2026 HJimmyK (Jericho Knox)
+ *
+ *  This file is part of LMMP.
+ *
+ *  LMMP is free software: you can redistribute it and/or modify it
+ *  under the terms of the GNU Lesser General Public License as
+ *  published by the Free Software Foundation; either version 3 of
+ *  the License, or (at your option) any later version.
+ *
+ *  This library is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU Lesser General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Lesser General Public
+ *  License along with this library.  If not, see
+ *  <https://www.gnu.org/licenses/>.
+ *
+ *  SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#include "impl/fft_ssa.h"
+#include "impl/inlines.h"
+#include "impl/mul_plan.h"
+#include "impl/tmp_alloc.h"
+#include "lmmp/lmmpn.h"
+#include "mparam.h"
+
+
+static int partial_all_ones_(mp_srcptr p, mp_size_t n) {
+    for (mp_size_t i = 0; i < n; ++i)
+        if (p[i] != ~(mp_limb_t)0)
+            return 0;
+    return 1;
+}
+
+/* m < n < 2m，允许用全 1 表示零余数 */
+static void partial_fold_once_(mp_ptr dst, mp_srcptr src, mp_size_t n, mp_size_t m) {
+    if (lmmp_add_(dst, src, m, src + m, n - m))
+        lmmp_add_1_(dst, dst, m, 1);
+}
+
+void lmmp_mul_n_plan_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n,
+                      mp_size_t repeats, lmmp_mul_plan_t* plan) {
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL && n > 0);
+    if (plan != NULL && (*plan != NULL || lmmp_should_cache_mul_fft_(n, repeats))) {
+        if (*plan == NULL) {
+            mp_size_t hn = lmmp_fft_next_size_(n);
+            *plan = lmmp_mul_fft_plan_create_(hn, numb, n);
+        }
+        lmmp_mul_fft_plan_exec_(dst, numa, n, *plan);
+    } else {
+        lmmp_mul_n_(dst, numa, numb, n);
+    }
+}
+
+void lmmp_mullo_n_plan_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n,
+                        mp_ptr scratch, mp_size_t repeats, lmmp_mul_plan_t* plan) {
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL && scratch != NULL && n > 0);
+    if (plan != NULL && (*plan != NULL || lmmp_should_cache_mullo_(n, repeats))) {
+        if (*plan == NULL)
+            *plan = lmmp_mullo_plan_create_(numb, n);
+        lmmp_mullo_plan_exec_(dst, numa, scratch, *plan);
+    } else if (n < MULLO_DC_THRESHOLD) {
+        lmmp_mullo_dc_(dst, numa, numb, scratch, n);
+    } else {
+        lmmp_mullo_fft_(dst, numa, numb, n, scratch);
+    }
+}
+
+static void mul_hi_full_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr var, mp_size_t nb,
+                         mp_srcptr lo, lmmp_known_lo_mode_t mode) {
+    TEMP_DECL;
+    mp_ptr tp = TALLOC_TYPE(na + nb, mp_limb_t);
+    lmmp_mul_(tp, fixed, na, var, nb);
+    if (mode == LMMP_KNOWN_LO_NEG) {
+        mp_limb_t cy = !lmmp_zero_q_(lo, nb);
+        (void)lmmp_add_1_(dst, tp + nb, na, cy);
+    } else {
+        lmmp_copy(dst, tp + nb, na);
+    }
+    TEMP_FREE;
+}
+
+static void mul_hi_recover_exact_(mp_ptr dst, mp_ptr w, mp_ptr v, mp_srcptr lo,
+                                  mp_size_t na, mp_size_t nb, mp_size_t m) {
+    lmmp_zero(v, m - nb);
+    lmmp_copy(v + m - nb, lo, nb);
+    if (lmmp_sub_n_(w, w, v, m))
+        lmmp_sub_1_(w, w, m, 1);
+    if (partial_all_ones_(w, m))
+        lmmp_zero(w, m);
+    lmmp_copy(dst, w, na);
+}
+
+static void mul_hi_recover_one_(mp_ptr dst, mp_ptr v, mp_size_t na, mp_size_t nb, mp_size_t m) {
+    mp_size_t fn = m - nb;
+    (void)lmmp_sub_1_(v, v, nb, 1);
+    if (fn < na) {
+        lmmp_copy(dst, v + nb, fn);
+        lmmp_copy(dst + fn, v, na - fn);
+    } else {
+        lmmp_copy(dst, v + nb, na);
+    }
+}
+
+static void mul_hi_recover_neg_(mp_ptr dst, mp_ptr v, mp_srcptr lo,
+                                mp_size_t na, mp_size_t nb, mp_size_t m) {
+    mp_size_t fn = m - nb;
+    mp_size_t sn = na - fn;
+    mp_limb_t cy = lmmp_add_(v, v, m, lo, nb);
+    if (cy)
+        lmmp_inc(v);
+    if (fn < na) {
+        lmmp_copy(dst, v + nb, fn);
+        lmmp_copy(dst + fn, v, sn);
+    } else {
+        lmmp_copy(dst, v + nb, na);
+    }
+}
+
+static void mul_hi_short_exact_(mp_ptr dst, mp_srcptr fixed, mp_size_t na,
+                                mp_srcptr var, mp_size_t nb, mp_srcptr lo, mp_size_t m) {
+    mp_size_t g = na - m;
+    mp_size_t s = LMMP_MIN(nb, g + 1);
+    mp_size_t shift = m - 1 - s;
+    mp_size_t rot = nb < m ? nb : nb - m;
+
+    TEMP_DECL;
+    mp_ptr work = TALLOC_TYPE(3 * m, mp_limb_t);
+    mp_ptr dpad = work + 2 * m;
+    mp_ptr z = work + m;
+
+    partial_fold_once_(work, fixed, na, m);
+    lmmp_copy(dpad, work + rot, m - rot);
+    lmmp_copy(dpad + m - rot, work, rot);
+
+    if (nb <= m) {
+        lmmp_mul_mersenne_(z, m, dpad, m, var, nb);
+        lmmp_zero(work, m - nb);
+        lmmp_copy(work + m - nb, lo, nb);
+    } else {
+        partial_fold_once_(work, var, nb, m);
+        lmmp_mul_mersenne_(z, m, dpad, m, work, m);
+        mp_size_t tail = nb - m;
+        lmmp_copy(work, lo + tail, m - tail);
+        if (lmmp_add_n_(work + m - tail, lo, lo + m, tail))
+            lmmp_add_1_(work, work, m, 1);
+    }
+
+    if (lmmp_sub_n_(z, z, work, m))
+        lmmp_sub_1_(z, z, m, 1);
+
+    /* 截低位得整数下界 A，满足 0 <= H - A < 2*B^(m-1) < B^m - 1，唯一恢复卷绕次数 */
+    lmmp_mul_(work, fixed + m - 1, g + 1, var + nb - s, s);
+    mp_srcptr a1 = work + s + 1;
+    int cmp = lmmp_cmp_(z + shift, work, s + 1);
+    mp_limb_t up = cmp < 0 || (cmp == 0 && lmmp_zero_q_(z + g, shift - g) && lmmp_cmp_(z, a1, g) < 0);
+
+    mp_limb_t borrow = lmmp_sub_nc_(z, z, a1, g, up);
+    if (borrow)
+        borrow = lmmp_sub_1_(z + g, z + g, m - g, borrow);
+    lmmp_copy(dst, z, m);
+    lmmp_copy(dst + m, a1, g);
+    if (up > borrow)
+        lmmp_add_1_(dst + m, dst + m, g, 1);
+    else if (borrow > up)
+        lmmp_sub_1_(dst + m, dst + m, g, 1);
+    TEMP_FREE;
+}
+
+void lmmp_mul_hi_known_lo_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr var, mp_size_t nb,
+                           mp_srcptr lo, lmmp_known_lo_mode_t mode,
+                           mp_size_t repeats, lmmp_mul_plan_t* plan) {
+    lmmp_param_assert(dst != NULL && fixed != NULL && var != NULL);
+    lmmp_param_assert(nb > 0 && na >= nb);
+    lmmp_param_assert(mode == LMMP_KNOWN_LO_ONE ? lo == NULL : lo != NULL);
+
+    mp_size_t min_m = mode == LMMP_KNOWN_LO_NEG ? na : na + 1;
+    int use_cache = plan != NULL && (*plan != NULL || lmmp_should_cache_mersenne_(min_m, repeats));
+
+    if (use_cache) {
+        mp_size_t m = lmmp_fft_next_size_(min_m);
+        if (m >= na + nb) {
+            mul_hi_full_(dst, fixed, na, var, nb, lo, mode);
+            return;
+        }
+        mp_size_t rot = mode == LMMP_KNOWN_LO_EXACT ? m - nb : 0;
+        if (*plan == NULL)
+            *plan = lmmp_mul_mersenne_plan_create_(m, fixed, na, rot);
+
+        TEMP_DECL;
+        if (mode == LMMP_KNOWN_LO_EXACT) {
+            mp_ptr work = TALLOC_TYPE(2 * m, mp_limb_t);
+            lmmp_mul_mersenne_plan_exec_(work + m, var, nb, *plan);
+            mul_hi_recover_exact_(dst, work + m, work, lo, na, nb, m);
+        } else {
+            mp_ptr v = TALLOC_TYPE(m, mp_limb_t);
+            lmmp_mul_mersenne_plan_exec_(v, var, nb, *plan);
+            if (mode == LMMP_KNOWN_LO_ONE)
+                mul_hi_recover_one_(dst, v, na, nb, m);
+            else
+                mul_hi_recover_neg_(dst, v, lo, na, nb, m);
+        }
+        TEMP_FREE;
+        return;
+    }
+
+    if (na < MUL_MERSENNE_DC_THRESHOLD) {
+        mul_hi_full_(dst, fixed, na, var, nb, lo, mode);
+        return;
+    }
+
+    /* 未缓存精确模式尝试短模长加顶片下界恢复卷绕（需 na >= 9 保证 3g+3 <= na） */
+    if (mode == LMMP_KNOWN_LO_EXACT && na >= 9) {
+        mp_size_t shorter = lmmp_mersenne_next_size_(na - na / 4);
+        if (shorter < na) {
+            mul_hi_short_exact_(dst, fixed, na, var, nb, lo, shorter);
+            return;
+        }
+    }
+
+    mp_size_t m = lmmp_mersenne_next_size_(min_m);
+    if (m >= na + nb) {
+        mul_hi_full_(dst, fixed, na, var, nb, lo, mode);
+        return;
+    }
+
+    TEMP_DECL;
+    if (mode == LMMP_KNOWN_LO_EXACT) {
+        mp_ptr work = TALLOC_TYPE(3 * m, mp_limb_t);
+        mp_ptr dpad = work + 2 * m;
+        lmmp_zero(dpad, m);
+        lmmp_copy(dpad, fixed + nb, na - nb);
+        lmmp_copy(dpad + m - nb, fixed, nb);
+        lmmp_mul_mersenne_(work + m, m, var, nb, dpad, m);
+        mul_hi_recover_exact_(dst, work + m, work, lo, na, nb, m);
+    } else {
+        mp_ptr v = TALLOC_TYPE(m, mp_limb_t);
+        lmmp_mul_mersenne_(v, m, fixed, na, var, nb);
+        if (mode == LMMP_KNOWN_LO_ONE)
+            mul_hi_recover_one_(dst, v, na, nb, m);
+        else
+            mul_hi_recover_neg_(dst, v, lo, na, nb, m);
+    }
+    TEMP_FREE;
+}
+
+void lmmp_mul_mid_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
+                            mp_srcptr lo, mp_ptr tp) {
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
+    lmmp_param_assert(nb > 0 && na > nb && na - nb <= nb);
+
+    mp_size_t k = na - nb;
+    TEMP_DECL;
+    if (tp == NULL)
+        tp = TALLOC_TYPE(na + nb, mp_limb_t);
+
+    if (na < MULMID_SPLIT_THRESHOLD) {
+        lmmp_mul_(tp, numa, na, numb, nb);
+        lmmp_copy(dst, tp + nb, k);
+    } else if (na < MULMID_MODM_THRESHOLD) {
+        /* 拆乘：numa = a0 + B^nb * a1，中段 = floor(a0*numb/B^nb) + (a1*numb mod B^k) */
+        lmmp_mul_n_(tp, numa, numb, nb);
+        lmmp_copy(dst, tp + nb, k);
+        lmmp_mullo_n_plan_(tp, numa + nb, numb, k, tp + k, 1, NULL);
+        (void)lmmp_add_n_(dst, dst, tp, k);
+    } else {
+        mp_size_t m = lmmp_mersenne_next_size_(na);
+        if (m >= na + nb)
+            m = na;
+        lmmp_mul_mersenne_(tp, m, numa, na, numb, nb);
+        mp_limb_t carry = (lo == NULL) ? (mp_limb_t)lmmp_zero_q_(tp, nb) : (mp_limb_t)(lmmp_cmp_(tp, lo, nb) < 0);
+        lmmp_copy(dst, tp + nb, k);
+        if (carry)
+            (void)lmmp_sub_1_(dst, dst, k, 1);
+    }
+    TEMP_FREE;
+}
+
+mp_limb_t lmmp_submul_bounded_(mp_ptr ap, mp_srcptr dp, mp_size_t dn, mp_srcptr qp, mp_size_t qn,
+                               mp_size_t repeats, lmmp_mul_plan_t* plan) {
+    lmmp_param_assert(ap != NULL && dp != NULL && qp != NULL);
+    lmmp_param_assert(qn > 0 && qn <= dn);
+
+    int use_cache = plan != NULL && (*plan != NULL || lmmp_should_cache_mersenne_(dn, repeats));
+    mp_size_t mn = use_cache ? lmmp_fft_next_size_(dn) : lmmp_mersenne_next_size_(dn);
+
+    TEMP_DECL;
+    if ((!use_cache && dn < MUL_MERSENNE_DC_THRESHOLD) || mn >= dn + qn || qn < MUL_TOOM22_THRESHOLD) {
+        mp_ptr tp = TALLOC_TYPE(dn + qn, mp_limb_t);
+        lmmp_mul_(tp, dp, dn, qp, qn);
+        mp_limb_t r = ap[dn] - tp[dn];
+        mp_limb_t cy = lmmp_sub_n_(ap, ap, tp, dn);
+        TEMP_FREE;
+        return r - cy;
+    }
+
+    mp_size_t wn = dn + qn - mn;
+    mp_limb_t r0 = (mn == dn) ? (ap[0] - qp[0] * dp[0]) : 0;
+    mp_ptr tp = TALLOC_TYPE(mn + 1, mp_limb_t);
+
+    if (use_cache) {
+        if (*plan == NULL)
+            *plan = lmmp_mul_mersenne_plan_create_(mn, dp, dn, 0);
+        lmmp_mul_mersenne_plan_exec_(tp, qp, qn, *plan);
+    } else {
+        lmmp_mul_mersenne_(tp, mn, qp, qn, dp, dn);
+    }
+
+    /* tp = (q*D - A_h) mod (B^mn - 1) ≡ A_l - R (mod B^mn - 1)，半归一化（零记为 B^mn - 1） */
+    mp_limb_t cy = lmmp_sub_nc_(tp, tp, ap + mn, wn, 1);
+    if (cy && mn > wn)
+        cy = lmmp_sub_1_(tp + wn, tp + wn, mn - wn, 1);
+    if (!cy)
+        lmmp_inc(tp);
+
+    mp_limb_t r;
+    if (mn == dn) {
+        /* 环长 mn == dn 时由低 limb r0 唯一恢复卷绕次数 t ∈ {-1, 0, ..., floor(R/B^dn)} */
+        cy = lmmp_sub_n_(ap, ap, tp, dn);
+        mp_limb_t t = ap[0] - cy - r0;
+        if (t == LIMB_MAX) {
+            lmmp_zero(ap, dn);
+            r = 0;
+        } else {
+            mp_limb_t corr = cy + t;
+            mp_limb_t bw = corr ? lmmp_sub_1_(ap, ap, dn, corr) : 0;
+            r = t - bw;
+        }
+    } else {
+        if (lmmp_cmp_(ap + dn, tp + dn, mn - dn) < 0) {
+            tp[mn] = 0;
+            lmmp_inc(tp);
+        }
+        r = ap[dn] - tp[dn];
+        cy = lmmp_sub_n_(ap, ap, tp, dn);
+        r -= cy;
+    }
+    TEMP_FREE;
+    return r;
+}
+
+int lmmp_mul_signed_res_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
+                         mp_size_t nres, mp_size_t exp_limbs, int top1) {
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
+    lmmp_param_assert(na > 0 && nb > 0 && nres > 0 && nres <= exp_limbs);
+    lmmp_param_assert(top1 == 0 || top1 == 1);
+
+    mp_size_t mn = lmmp_mersenne_next_size_(nres);
+    int cmod = na >= MULMID_MODM_THRESHOLD && nb * 4 >= na && mn <= exp_limbs && mn < na + nb;
+
+    TEMP_DECL;
+    if (cmod) {
+        mp_ptr work = TALLOC_TYPE(mn + 1, mp_limb_t);
+        lmmp_mul_mersenne_(work, mn, numa, na, numb, nb);
+        if (top1) {
+            /* + [numa,na] * B^nb mod (B^mn - 1) */
+            mp_size_t fn = mn - nb;
+            mp_limb_t cy;
+            if (na <= fn) {
+                cy = lmmp_add_n_(work + nb, work + nb, numa, na);
+                if (cy && na < fn)
+                    cy = lmmp_add_1_(work + nb + na, work + nb + na, fn - na, 1);
+                if (cy)
+                    lmmp_inc(work);
+            } else {
+                cy = lmmp_add_n_(work + nb, work + nb, numa, fn);
+                cy = lmmp_add_nc_(work, work, numa + fn, na - fn, cy);
+                if (cy && mn > na - fn)
+                    cy = lmmp_add_1_(work + na - fn, work + na - fn, mn - (na - fn), 1);
+                if (cy)
+                    lmmp_inc(work);
+            }
+        }
+        /* - B^exp_limbs mod (B^mn - 1) */
+        mp_size_t off = exp_limbs - mn;
+        work[mn] = 1;
+        lmmp_dec(work + off);
+        if (work[mn] == 0)
+            lmmp_dec(work);
+        lmmp_copy(dst, work, nres);
+    } else {
+        mp_ptr work = TALLOC_TYPE(LMMP_MAX(na + nb, nres), mp_limb_t);
+        if (na >= nb)
+            lmmp_mul_(work, numa, na, numb, nb);
+        else
+            lmmp_mul_(work, numb, nb, numa, na);
+        if (top1)
+            (void)lmmp_add_n_(work + nb, work + nb, numa, nres - nb);
+        lmmp_copy(dst, work, nres);
+    }
+    TEMP_FREE;
+
+    int neg = dst[nres - 1] >= LIMB_B_2;
+    if (!cmod && neg)
+        (void)lmmp_sub_1_(dst, dst, nres, 1);
+    return neg;
+}
+
+int lmmp_sqrmul_signed_res_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
+                            mp_size_t nres, mp_size_t exp_limbs) {
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
+    lmmp_param_assert(na > 0 && nb > 0 && nres > 0 && nres <= exp_limbs);
+
+    mp_size_t mn = lmmp_mersenne_next_size_(nres);
+    mp_size_t nsqr;
+    int cmod;
+
+    TEMP_DECL;
+    mp_ptr xp = TALLOC_TYPE(LMMP_MAX(2 * na, mn), mp_limb_t);
+    if (2 * SQR_MERSENNE_DC_THRESHOLD + mn < 2 * na - 1 && mn <= exp_limbs) {
+        cmod = 1;
+        lmmp_sqr_mersenne_(xp, mn, numa, na);
+        nsqr = mn;
+    } else {
+        cmod = 0;
+        lmmp_sqr_(xp, numa, na);
+        nsqr = 2 * na;
+        while (nsqr > 1 && xp[nsqr - 1] == 0)
+            --nsqr;
+    }
+
+    mp_ptr dp = TALLOC_TYPE(LMMP_MAX(nsqr + nb, mn + 1), mp_limb_t);
+    if (nb < MULMID_MODM_THRESHOLD || nb * 8 < nsqr || mn >= nsqr + nb || mn > exp_limbs) {
+        if (cmod == 0)
+            nsqr = LMMP_MIN(nsqr, nres);
+        if (nsqr >= nb)
+            lmmp_mul_(dp, xp, nsqr, numb, nb);
+        else
+            lmmp_mul_(dp, numb, nb, xp, nsqr);
+        if (cmod == 1) {
+            if (nsqr + nb > mn) {
+                if (lmmp_add_(dp, dp, mn, dp + mn, nsqr + nb - mn))
+                    lmmp_inc(dp);
+            }
+        }
+    } else {
+        if (nsqr > mn) {
+            if (lmmp_add_(xp, xp, mn, xp + mn, nsqr - mn))
+                lmmp_inc(xp);
+            nsqr = mn;
+        }
+        lmmp_mul_mersenne_(dp, mn, xp, nsqr, numb, nb);
+        cmod = 1;
+    }
+
+    if (cmod == 1) {
+        dp[mn] = 1;
+        lmmp_dec(dp + exp_limbs - mn);
+        if (dp[mn] == 0)
+            lmmp_dec(dp);
+    }
+    lmmp_copy(dst, dp, nres);
+    TEMP_FREE;
+
+    int neg = dst[nres - 1] >= LIMB_B_2;
+    if (cmod == 0 && neg)
+        (void)lmmp_sub_1_(dst, dst, nres, 1);
+    return neg;
+}

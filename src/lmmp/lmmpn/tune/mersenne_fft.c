@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "impl/fft_ssa.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"

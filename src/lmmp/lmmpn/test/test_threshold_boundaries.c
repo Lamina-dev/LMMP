@@ -158,10 +158,10 @@ TEST_CASE("threshold/divexact", divexact_basecase_boundaries) {
        mu 分块乘积的 plain/截断梅森/截断梅森缓存三路 */
     const mp_size_t dns[] = {DIVEXACT_BASECASE_THRESHOLD > 1 ? DIVEXACT_BASECASE_THRESHOLD - 1 : 1,
                              DIVEXACT_BASECASE_THRESHOLD, DIVEXACT_BASECASE_THRESHOLD + 1,
-                             DIVEXACT_MERSENNE_THRESHOLD > 3 ? DIVEXACT_MERSENNE_THRESHOLD - 1 : 8,
-                             DIVEXACT_MERSENNE_THRESHOLD + 1,
-                             DIVEXACT_MERSENNE_CACHE_THRESHOLD > 3 ? DIVEXACT_MERSENNE_CACHE_THRESHOLD - 1 : 8,
-                             DIVEXACT_MERSENNE_CACHE_THRESHOLD + 1};
+                             MUL_MERSENNE_DC_THRESHOLD > 3 ? MUL_MERSENNE_DC_THRESHOLD - 1 : 8,
+                             MUL_MERSENNE_DC_THRESHOLD + 1,
+                             MUL_MERSENNE_CACHE_INF_THRESHOLD > 3 ? MUL_MERSENNE_CACHE_INF_THRESHOLD - 1 : 8,
+                             MUL_MERSENNE_CACHE_INF_THRESHOLD + 1};
     Case cases[21];
     size_t count = 0;
     for (size_t d_index = 0; d_index < ARRAY_SIZE(dns); ++d_index) {

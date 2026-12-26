@@ -63,7 +63,7 @@ TEST_CASE("prime/prime", prob_prime_n_proven_primes) {
     }
     lmmp_prime_n_ctx_free_(ctx);
 #ifdef NDEBUG
-    /* 梅森折叠 REDC 层（312 limb >= REDC_MERSENNE_THRESHOLD=309）：单档 BPSW，
+    /* 梅森折叠 REDC 层（312 limb）：单档 BPSW，
        秒级成本，仅 release 执行 */
     mp_size_t nn = mersenne_limbs(buf, MP_FOLD_EXP);
     TEST_CHECK_MSG(lmmp_prob_prime_n_(buf, nn, NULL) == 2, "proven mersenne prime fold layer");

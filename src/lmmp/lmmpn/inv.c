@@ -21,9 +21,10 @@
  */
 
 #include "impl/inlines.h"
-#include "mparam.h"
+#include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
 
 
 void lmmp_inv_basecase_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na) {
@@ -62,7 +63,7 @@ void lmmp_invappr_newton_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_
     lmmp_param_assert(numa[na - 1] >= LIMB_B_2);
 
     mp_limb_t cy;
-    mp_size_t nr = na, mn;
+    mp_size_t nr = na;
     mp_size_t sizes[LIMB_BITS], *sizp = sizes;
 
     do {
@@ -87,33 +88,14 @@ void lmmp_invappr_newton_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_
         // rem = ir*an-B^(na+nr)
         //-2*B^na < rem < 2*B^na
 
-        //[xp] = rem
-        if (na < INV_MODM_THRESHOLD || (mn = lmmp_mersenne_next_size_(na + 1)) >= na + nr) {
-            lmmp_mul_(xp, numa - na, na, dst - nr, nr);
-            lmmp_add_n_(xp + nr, xp + nr, numa - na, na + 1 - nr);
-            cy = 1;  // for mod B^(na+1)
-        } else {     // nr < na < mn < na+nr
-
-            //[xp,mn] = [dst,nr] * [numa,na] mod (B^mn-1)
-            lmmp_mul_mersenne_(xp, mn, numa - na, na, dst - nr, nr);
-
-            //[xp,mn] += [numa,na]*B^nr mod (B^mn-1)
-            cy = lmmp_add_n_(xp + nr, xp + nr, numa - na, mn - nr);
-            cy = lmmp_add_nc_(xp, xp, numa - (na - (mn - nr)), na - (mn - nr), cy);
-
-            //[xp,mn] -= B^(na+nr) mod (B^mn-1)
-            xp[mn] = 1;
-            lmmp_dec_1(xp + na + nr - mn, 1 - cy);
-            lmmp_dec_1(xp, 1 - xp[mn]);
-
-            cy = 0;  // for mod (B^mn-1)
-        }
+        //[xp] = rem = ir*an - B^(na+nr), -2*B^na < rem < 2*B^na
+        int neg = lmmp_mul_signed_res_(xp, numa - na, na, dst - nr, nr, na + 1, na + nr, 1);
 
         // adjust ir,rem s.t.
         //  -B^na < rem = ir*an - B^(na+nr) < 0
         //  use this we can prove B^nr <= ir < 2*B^nr
         //  so inc/dec ir won't overflow
-        if (xp[na] < 2) {  // rem>=0
+        if (!neg) {  // rem>=0
 
             // rem-=cy*an s.t. rem[na]=0
             if ((cy = xp[na])) {
@@ -134,11 +116,7 @@ void lmmp_invappr_newton_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_
             ++cy;
 
             lmmp_dec_1(dst - nr, cy);
-        } else {  // rem<0
-            if (cy)
-                lmmp_dec(xp);  // for neg to not
-            // else (neg to not) compensate (mod transfer)
-
+        } else {  // rem<0（xp 已为 1 的补码 ~|rem|）
             if (xp[na] != LIMB_MAX) {
                 mp_limb_t not_xp = lmmp_add_n_(xp, xp, numa - na, na);
                 lmmp_assert(xp[na] + not_xp == LIMB_MAX);

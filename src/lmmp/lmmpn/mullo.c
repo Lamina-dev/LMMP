@@ -20,10 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/fft_ssa.h"
 #include "impl/inlines.h"
 #include "mparam.h"
 #include "impl/tmp_alloc.h"
-#include "impl/mul_cache.h"
 #include "lmmp/lmmpn.h"
 
 
@@ -82,33 +82,6 @@ void lmmp_mullo_fft_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp
 
     lmmp_mullo_crt_(dst, scratch, tp, n, hn);
     TEMP_FREE;
-}
-
-void lmmp_mullo_fft_cache_init_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp_ptr scratch,
-                                fft_mullo_cache* ctx) {
-    lmmp_param_assert(n > 0);
-    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
-    lmmp_param_assert(scratch != NULL && ctx != NULL);
-    mp_size_t hn = lmmp_fft_next_size_(n);
-    lmmp_debug_assert(n <= hn);
-    ctx->n = n;
-    ctx->hn = hn;
-    ctx->mul.hn = hn;
-    ctx->mul.na = n;
-    ctx->mul.nb = n;
-    ctx->mul.tp = TEMP_INDEPENDENT_TYPE(hn + 1, mp_limb_t);
-
-    lmmp_mul_mersenne_cache_init_(scratch, hn, numa, n, numb, n, &ctx->mul.mersenne);
-    lmmp_mul_fermat_cache_init_(ctx->mul.tp, hn, numa, n, numb, n, &ctx->mul.fermat);
-    lmmp_mullo_crt_(dst, scratch, ctx->mul.tp, n, hn);
-}
-
-void lmmp_mullo_fft_cache_(mp_ptr dst, mp_srcptr numa, mp_ptr scratch, fft_mullo_cache* ctx) {
-    lmmp_param_assert(dst != NULL && numa != NULL);
-    lmmp_param_assert(scratch != NULL && ctx != NULL);
-    lmmp_mul_mersenne_cache_(scratch, numa, &ctx->mul.mersenne);
-    lmmp_mul_fermat_cache_(ctx->mul.tp, numa, &ctx->mul.fermat);
-    lmmp_mullo_crt_(dst, scratch, ctx->mul.tp, ctx->n, ctx->hn);
 }
 
 /*

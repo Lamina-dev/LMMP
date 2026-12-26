@@ -40,16 +40,8 @@
 // 预逆除法阈值：除数长度不低于 L 且被除数长度不低于 2*N 时改走 lmmp_div_mulinv_
 #define DIV_MULINV_L_THRESHOLD 527
 #define DIV_MULINV_N_THRESHOLD 1736
-// 预逆除法逆元乘积缓存阈值：块长 ni 不低于此值时启用 FFT 乘法缓存复用 invappr 变换
-#define DIV_MULINV_MUL_CACHE_THRESHOLD 2944
-// 预逆除法余数更新阈值：除数长度 nb 不低于此值时卷绕梅森积改用 FFT 缓存
-#define DIV_MULINV_MODM_CACHE_THRESHOLD 1920
-// 预逆除法余数更新低档阈值：除数长度 nb 不低于此值时由普通乘法改走梅森分发（不缓存）
-#define DIV_MULINV_MODM_THRESHOLD 64
 // 牛顿迭代求逆阈值：超过此规模使用牛顿迭代法求逆
 #define INV_NEWTON_THRESHOLD 16
-// 梅森变换求逆阈值：超过此规模牛顿步残差积走梅森乘法（分发入口，dc/fft）
-#define INV_MODM_THRESHOLD 240
 // Toom-22乘法阈值：超过此规模使用Toom-22乘法
 #define MUL_TOOM22_THRESHOLD 20
 // Toom-33乘法阈值：超过此规模使用Toom-33乘法
@@ -103,5 +95,12 @@
 // 梅森乘法分发阈值（lmmp_mul_mersenne_）：rn 低于此值走分治 dc，否则走 SSA FFT
 #define MUL_MERSENNE_FFT_THRESHOLD 1913
 #define SQR_MERSENNE_FFT_THRESHOLD 543
+// 变换缓存渐近端点阈值（R -> inf）
+#define MUL_MERSENNE_CACHE_INF_THRESHOLD 737
+#define MUL_FFT_CACHE_INF_THRESHOLD 1857
+#define MULLO_CACHE_INF_THRESHOLD 2177
+// 2:1 中段乘与带号窄带残差阈值
+#define MULMID_SPLIT_THRESHOLD 8
+#define MULMID_MODM_THRESHOLD 153
 // 某些计算中，一次性处理的64位数组的长度（此大小为64位数组的长度）
 #define PART_SIZE 256

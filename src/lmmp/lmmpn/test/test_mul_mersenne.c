@@ -21,7 +21,8 @@
  */
 
 #include "lmmp/lmmpn.h"
-#include "impl/mul_cache.h"
+#include "impl/fft_ssa.h"
+#include "impl/mul_plan.h"
 #include "mparam.h"
 #include "cases.h"
 #include "support/lmmp_test_utils.h"
@@ -218,15 +219,15 @@ TEST_CASE("mul/mersenne_fft", mersenne_fft_single_limb) {
     const mp_limb_t a[] = {LIMB_MAX, 0, 1, 0x8123456789abcdefull};
     const mp_limb_t b = 0xfedcba9876543210ull;
     mp_limb_t dst[2] = {0, LIMB_MAX}, ref, full[4];
-    fft_gr_cache cache;
-    lmmp_mul_mersenne_cache_init_(dst, 1, a, 1, &b, 1, &cache);
+    lmmp_mul_plan_t plan = lmmp_mul_mersenne_plan_create_(1, &b, 1, 0);
+    lmmp_mul_mersenne_plan_exec_(dst, a, 1, plan);
     mersenne_oracle(&ref, 1, a, 1, &b, 1, full);
     TEST_CHECK(dst[0] == ref && dst[1] == LIMB_MAX);
 
     for (size_t i = 0; i < ARRAY_SIZE(a); ++i) {
         mersenne_oracle(&ref, 1, a + i, 1, &b, 1, full);
         dst[0] = ~ref;
-        lmmp_mul_mersenne_cache_(dst, a + i, &cache);
+        lmmp_mul_mersenne_plan_exec_(dst, a + i, 1, plan);
         TEST_CHECK(dst[0] == ref && dst[1] == LIMB_MAX);
         dst[0] = ~ref;
         lmmp_mul_mersenne_fft_(dst, 1, a + i, 1, &b, 1);
@@ -236,24 +237,103 @@ TEST_CASE("mul/mersenne_fft", mersenne_fft_single_limb) {
         lmmp_sqr_mersenne_fft_(dst, 1, a + i, 1);
         TEST_CHECK(dst[0] == ref && dst[1] == LIMB_MAX);
     }
-    lmmp_fft_gr_cache_free_(&cache);
+    lmmp_mul_plan_free_(plan);
+    lmmp_mul_plan_free_(NULL);
 }
 
-TEST_CASE("mul/fermat_fft", fermat_cache_single_limb) {
-    const mp_limb_t a = 2, b = LIMB_B_2, next = 1;
-    mp_limb_t dst[3] = {LIMB_MAX, LIMB_MAX, LIMB_MAX};
-    fft_gr_cache cache;
-    lmmp_mul_fermat_cache_init_(dst, 1, &a, 1, &b, 1, &cache);
-    TEST_CHECK(dst[0] == 0 && dst[1] == 1 && dst[2] == LIMB_MAX);
-    lmmp_mul_fermat_cache_(dst, &next, &cache);
-    TEST_CHECK(dst[0] == b && dst[1] == 0 && dst[2] == LIMB_MAX);
-    lmmp_fft_gr_cache_free_(&cache);
+TEST_CASE("mul/plan_variants", plan_rot_full_and_mullo) {
+    u64 seed = 0x3b7d19f52a4c8e01ull;
+    const mp_size_t rn = lmmp_fft_next_size_(256);
+    const mp_size_t nb = 200;
+    const mp_size_t rot = rn - 137;
+    mp_ptr a = alloc_limbs(rn + 1), b = alloc_limbs(rn + 1);
+    mp_ptr rotb = alloc_limbs(rn), dst = alloc_limbs(2 * rn + 2);
+    mp_ptr ref = alloc_limbs(2 * rn + 2), scratch = alloc_limbs(2 * rn + 2);
+    random_limbs(a, rn, &seed);
+    random_limbs(b, nb, &seed);
+
+    /* 旋转梅森计划与可变 na 执行 */
+    lmmp_zero(rotb, rn);
+    mp_size_t fn = LMMP_MIN(nb, rn - rot);
+    lmmp_copy(rotb + rot, b, fn);
+    if (nb > fn)
+        lmmp_copy(rotb, b + fn, nb - fn);
+    lmmp_mul_plan_t mplan = lmmp_mul_mersenne_plan_create_(rn, b, nb, rot);
+    const mp_size_t nas[] = {1, 73, 137, rn};
+    for (size_t i = 0; i < ARRAY_SIZE(nas); ++i) {
+        mp_size_t na = nas[i];
+        dst[rn] = LIMB_MAX;
+        lmmp_mul_mersenne_plan_exec_(dst, a, na, mplan);
+        mersenne_oracle(ref, rn, a, na, rotb, rn, scratch);
+        TEST_CHECK(limbs_same(dst, ref, rn) && dst[rn] == LIMB_MAX);
+    }
+    lmmp_mul_plan_free_(mplan);
+
+    /* 费马单 limb 基础正确性 */
+    const mp_limb_t fa = 2, fb = LIMB_B_2;
+    mp_limb_t fdst[3] = {LIMB_MAX, LIMB_MAX, LIMB_MAX};
+    lmmp_mul_fermat_(fdst, 1, &fa, 1, &fb, 1);
+    TEST_CHECK(fdst[0] == 0 && fdst[1] == 1 && fdst[2] == LIMB_MAX);
+
+    /* 双域全积计划与可变 na */
+    const mp_size_t hn = lmmp_fft_next_size_(256);
+    lmmp_mul_plan_t fplan = lmmp_mul_fft_plan_create_(hn, b, nb);
+    const mp_size_t fnas[] = {hn - nb + 1, hn, 2 * hn - nb};
+    for (size_t i = 0; i < ARRAY_SIZE(fnas); ++i) {
+        mp_size_t na = fnas[i];
+        mp_ptr aa = alloc_limbs(na);
+        random_limbs(aa, na, &seed);
+        dst[na + nb] = LIMB_MAX;
+        lmmp_mul_fft_plan_exec_(dst, aa, na, fplan);
+        if (na >= nb)
+            lmmp_mul_(ref, aa, na, b, nb);
+        else
+            lmmp_mul_(ref, b, nb, aa, na);
+        TEST_CHECK(limbs_same(dst, ref, na + nb) && dst[na + nb] == LIMB_MAX);
+        lmmp_free(aa);
+    }
+    lmmp_mul_plan_free_(fplan);
+
+    /* 双域 mullo 计划 */
+    const mp_size_t n = 256;
+    lmmp_mul_plan_t lplan = lmmp_mullo_plan_create_(b, n);
+    dst[n] = LIMB_MAX;
+    lmmp_mullo_plan_exec_(dst, a, scratch, lplan);
+    lmmp_mul_n_(ref, a, b, n);
+    TEST_CHECK(limbs_same(dst, ref, n) && dst[n] == LIMB_MAX);
+    lmmp_mul_plan_free_(lplan);
+
+    lmmp_free(a); lmmp_free(b); lmmp_free(rotb);
+    lmmp_free(dst); lmmp_free(ref); lmmp_free(scratch);
 }
+
+#ifdef NDEBUG
+TEST_CASE("mul/fft_multilevel_recurse", fft_multilevel_recurse_smoke) {
+    /* 触发至少 2 层 SSA 递归，验证 lmmp_fft_recurse_limbs_ 与线性游标 */
+    const mp_size_t n = 262144;
+    mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
+    mp_ptr r1 = alloc_limbs(2 * n + 1), r2 = alloc_limbs(2 * n + 1);
+    u64 seed = 0x9e3779b97f4a7c15ull;
+    random_limbs(a, n, &seed);
+    random_limbs(b, n, &seed);
+    r1[2 * n] = LIMB_MAX;
+    r2[2 * n] = LIMB_MAX;
+    lmmp_mul_fft_(r1, a, n, b, n);
+    lmmp_mul_plan_t plan = lmmp_mul_fft_plan_create_(lmmp_fft_next_size_(n), b, n);
+    lmmp_mul_fft_plan_exec_(r2, a, n, plan);
+    lmmp_mul_plan_free_(plan);
+    TEST_CHECK(limbs_same(r1, r2, 2 * n) && r1[2 * n] == LIMB_MAX && r2[2 * n] == LIMB_MAX);
+    lmmp_free(a); lmmp_free(b); lmmp_free(r1); lmmp_free(r2);
+}
+#endif
 
 void test_mul_mersenne(void) {
     TEST_RUN("mul/mersenne_dc", mersenne_dc_vs_oracle);
     TEST_RUN("mul/mersenne_dispatch_small", mersenne_dispatch_small_operands);
     TEST_RUN("mul/mersenne_next_size", mersenne_next_size_props);
     TEST_RUN("mul/mersenne_fft", mersenne_fft_single_limb);
-    TEST_RUN("mul/fermat_fft", fermat_cache_single_limb);
+    TEST_RUN("mul/plan_variants", plan_rot_full_and_mullo);
+#ifdef NDEBUG
+    TEST_RUN("mul/fft_multilevel_recurse", fft_multilevel_recurse_smoke);
+#endif
 }

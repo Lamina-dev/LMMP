@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "impl/lmmp_macro.h"
+#include "impl/fft_ssa.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"

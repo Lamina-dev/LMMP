@@ -80,7 +80,7 @@ static void mulmod_limbs(mp_ptr r, const mp_limb_t* a, const mp_limb_t* b, const
 
 TEST_CASE("numth/powmod", redc_value) {
     u64 seed = 0x9e3779b97f4a7c15ull;
-    // 覆盖 REDC 两条路径：小尺寸全积取高半、>= REDC_MERSENNE_THRESHOLD 的梅森折叠
+    // 覆盖 REDC 两条路径：小尺寸全积取高半、大尺寸梅森折叠
     const mp_size_t n_values[] = {1, 2, 3, 5, 9, 17, 33, 50, 402};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
         mp_size_t n = n_values[n_index];
@@ -228,7 +228,7 @@ TEST_CASE("numth/powmod", powmod_odd_and_dispatch) {
         lmmp_free(m); lmmp_free(b); lmmp_free(dst); lmmp_free(ep);
     }
 
-    // 梅森折叠主路径（n >= REDC_MERSENNE_THRESHOLD）：指数律（积经库乘+库除归约）
+    // 梅森折叠主路径：指数律（积经库乘+库除归约）
     const mp_size_t n_values3[] = {402, 405};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values3); ++n_index) {
         mp_size_t n = n_values3[n_index];

@@ -28,8 +28,7 @@
     奇模数模幂性能：Montgomery REDC + 滑动窗口。
 
     输入取 RSA 典型形态：指数与模数同规模（ebits ~ n*64），
-    尺寸跨越 REDC_MERSENNE_THRESHOLD(401) 两侧，覆盖
-    全积取高半与梅森折叠两条归约路径。
+    尺寸跨越梅森折叠边界两侧，覆盖全积取高半与梅森折叠两条归约路径。
 */
 static void fill_odd_mod(mp_ptr m, mp_ptr b, mp_ptr e, size_t n, mp_limb_t seed) {
     lmmp_seed_random_(m, (mp_size_t)n, seed, 1);
@@ -88,7 +87,7 @@ static double bench_powmod_even(mp_size_t n, mp_hlimb_t nb2, const bench_options
 /* ---- 扫描用例：阈值 401 两侧细档，其余几何阶梯 ---- */
 
 /*
-    档位含 REDC_MERSENNE_THRESHOLD(401) 两侧的 400/402。指数与模数同规模
+    档位含 400/402。指数与模数同规模
     意味着单 op 成本随 n^3 增长（64L 已 ~9ms、400L 已 ~1s），默认阶梯到
     阈值上下即止；更大尺寸用 bench_powmod_odd(n, &bench_default) 单点按需测量。
 */

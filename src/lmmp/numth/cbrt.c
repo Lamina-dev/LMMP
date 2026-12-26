@@ -22,6 +22,7 @@
 
 #include "impl/inlines.h"
 #include "impl/mul_hard.h"
+#include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
@@ -443,7 +444,7 @@ void lmmp_invcbrt_newton_(mp_ptr restrict dstis, mp_size_t ns, mp_srcptr restric
     lmmp_param_assert(na > 0);
     lmmp_param_assert(numa != NULL && dstis != NULL);
     lmmp_param_assert(numa[na - 1] >= LIMB_B_8);
-    mp_size_t nr = ns, namax = na, mn;
+    mp_size_t nr = ns, namax = na;
     mp_size_t sizes[LIMB_BITS], *sizp = sizes;
 
     do {
@@ -509,69 +510,21 @@ void lmmp_invcbrt_newton_(mp_ptr restrict dstis, mp_size_t ns, mp_srcptr restric
 
         mp_size_t naz = LMMP_MIN(na, namax);
         mp_size_t nres = naz + 2 * nr + 2;
-        mp_size_t nsqr;
-        mn = lmmp_mersenne_next_size_(nres);
+        mp_size_t nsqr = 2 * nr + 2;
 
-        // 梅森链需 mn 显著小于精确链的最大中间尺寸 3*nr+2（节省立方的完整
-        // 展开），且梅森折叠里的加法偏移 naz+3*nr-mn >= 0
-        int cmod = mn + 2 * CBRT_NEWTON_MODM_THRESHOLD < 3 * nr + 2 && mn <= naz + 3 * nr;
-
-        mp_size_t r0 = LMMP_MAX(LMMP_MAX(nres + nr + 1, mn + 2), 3 * nr + 4);
-        mp_size_t r1 = cmod ? LMMP_MAX(2 * nr + 2, mn) : 2 * nr + 2;
+        mp_size_t r0 = LMMP_MAX(nres + nr + 1, 3 * nr + 4);
+        mp_size_t r1 = nsqr;
         mp_ptr dp = tb, t2 = tb + r0, w1 = tb + r0 + r1, xp = w1, dip = tb;
 
-        if (cmod) {
-            // ---- 梅森链：dp = an*ir^3 mod (B^mn-1)，再经梅森折叠为 -d (mod M) ----
+        // t2 = ir^2, w1 = t2 * an, dp = -d（带号窄带残差）
+        lmmp_sqr_(t2, dstis - nr, nr + 1);
+        lmmp_mul_(w1, t2, nsqr, numa - naz, naz);
+        int neg = lmmp_mul_signed_res_(dp, w1, nres, dstis - nr, nr + 1, nres, naz + 3 * nr, 0);
 
-            // ir^2
-            if (2 * CBRT_NEWTON_MODM_THRESHOLD + mn >= 2 * nr + 1) {
-                lmmp_sqr_(t2, dstis - nr, nr + 1);
-                nsqr = 2 * nr + 2;
-            } else {
-                lmmp_sqr_mersenne_(t2, mn, dstis - nr, nr + 1);
-                nsqr = mn;
-            }
-
-            // w1 = t2*an mod M
-            if (naz < CBRT_NEWTON_MODM_THRESHOLD || naz * 8 < nsqr || mn >= nsqr + naz) {
-                lmmp_mul_(w1, t2, nsqr, numa - naz, naz);
-                if (nsqr + naz > mn) {
-                    if (lmmp_add_(w1, w1, mn, w1 + mn, nsqr + naz - mn))
-                        lmmp_inc(w1);
-                }
-            } else {
-                lmmp_mul_mersenne_(w1, mn, t2, nsqr, numa - naz, naz);
-            }
-
-            // dp = w1*ir mod M,  naz+nr < mn <= naz+3*nr
-            lmmp_mul_mersenne_(dp, mn, w1, mn, dstis - nr, nr + 1);
-            //[dp,mn] -= B^(naz+3*nr) mod (B^mn-1)
-            dp[mn] = 1;
-            lmmp_dec(dp + naz + 3 * nr - mn);
-            if (dp[mn] == 0)
-                lmmp_dec(dp);
-        } else {
-            // ---- 精确截断链：dp = an*ir^3 mod B^nres ----
-            // (X*Y) mod B^k = (X mod B^k)*(Y mod B^k) mod B^k，
-            // t2 与 w1 均短于 B^nres（2*nr+2+naz = nres），无需预截断
-            lmmp_sqr_(t2, dstis - nr, nr + 1);
-            nsqr = 2 * nr + 2;
-            lmmp_mul_(w1, t2, nsqr, numa - naz, naz);  // [w1, nres)
-            lmmp_mul_(dp, w1, nres, dstis - nr, nr + 1);  // 低 nres limb 即 an*ir^3 mod B^nres
-        }
-
-        /*
-            dp limb nres-1 = naz+2*nr+1 编码 d 的符号：
-                d > 0  =>  dp = [B^nres|B^mn] - d，该 limb ∈ [B-16, B-1]
-                d <= 0 =>  dp = |d| < 16*B^(naz+2*nr)，该 limb ∈ [0, 15]
-        */
-        mp_limb_t hi = dp[nres - 1];
         mp_limb_t rem;
 
-        if (hi > 15) {
-            // d > 0：ir 低估，修正相加。取反得 d 的窗口 limb 后除 3 向下取整
-            if (!cmod)
-                lmmp_dec(dp);  // 消除模 B^nres 截断带入的借位（B^nres-d 即 d 按位取反加 1），使取反恰为 d
+        if (neg) {
+            // d > 0：ir 低估，修正相加。dp 已为 1 的补码，取反得 d 的窗口 limb 后除 3 向下取整
             lmmp_not_(xp, dp + naz, 2 * nr + 2);
             rem = lmmp_div_1_(xp, xp, 2 * nr + 2, 3);
         } else {
@@ -584,7 +537,7 @@ void lmmp_invcbrt_newton_(mp_ptr restrict dstis, mp_size_t ns, mp_srcptr restric
         // dip = xp*ir,  C = dip*B^(na-4*nr)
         lmmp_mul_(dip, xp, 2 * nr + 2, dstis - nr, nr + 1);
 
-        if (hi > 15) {
+        if (neg) {
             // i' = ir*B^(na-nr) + C
             lmmp_copy(dstis - na, dip + 4 * nr - na, na - nr);
             lmmp_inc_1(dstis - nr, dip[3 * nr]);

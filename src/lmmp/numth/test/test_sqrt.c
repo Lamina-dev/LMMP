@@ -28,7 +28,7 @@
       sqrt_ 生产入口彼此一致；完全平方构造（sqr 后 ±1）命中精确语义
    4. 逆根语义：invsqrt 下近似区间 [I-1, I]（参照经 div_+sqrt_ 库链构造）
    5. perfsqr：完全平方必过过滤器、sqrtrem 余数为零判据一致
-   6. 牛顿梅森残差链：na 跨越 SQRT_NEWTON_MODM_THRESHOLD 的大形状上 sqrt_newton_
+   6. 牛顿梅森残差链：na 跨越 MULMID_MODM_THRESHOLD 的大形状上 sqrt_newton_
       属于 {floor, floor+1}（此前各档 na 最多 33，从未触达梅森分支）
 */
 
@@ -412,12 +412,12 @@ TEST_CASE("numth/perfsqr", perfsqr_filter_perfsqr) {
 }
 
 TEST_CASE("numth/sqrt", sqrt_newton_mersenne_residual) {
-    // 牛顿逆平方根的梅森残差链：层内 ir^2*an 走梅森乘法要求 naz >= SQRT_NEWTON_MODM_THRESHOLD，
+    // 牛顿逆平方根的梅森残差链：层内 ir^2*an 走梅森乘法要求 naz >= MULMID_MODM_THRESHOLD，
     // na 不超过该阈值的形状从未触达。取 na 跨越阈值的几档、nf >= 2*na，sqrt_newton_ 须属于
     // {floor, floor+1}，floor 取自带余数的精确 sqrtrem 并过 floor 恒等式
     // r^2 <= numa*B^(2nf) < (r+1)^2；另以 nf >= 64*na 经生产入口 lmmp_sqrt_ 复核牛顿分派
     u64 seed = 0xb16b00b5facefeedull;
-    const mp_size_t threshold = SQRT_NEWTON_MODM_THRESHOLD;
+    const mp_size_t threshold = MULMID_MODM_THRESHOLD;
     const mp_size_t na_values[] = {threshold - 1, threshold, threshold + 16, 2 * threshold};
     for (size_t na_index = 0; na_index < ARRAY_SIZE(na_values); ++na_index) {
         mp_size_t na = na_values[na_index];

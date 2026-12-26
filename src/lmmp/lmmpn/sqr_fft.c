@@ -27,21 +27,15 @@
 #include "mparam.h"
 
 
-static void lmmp_sqr_fermat_recurse_(fft_memstack* ms, mp_ptr* pc1, mp_size_t K0) {
-    mp_ptr push_temp_coef = ms->temp_coef;
-    mp_size_t rn = ms->lenw;
-
+static void lmmp_sqr_fermat_recurse_(mp_ptr* pc1, mp_size_t K0, mp_size_t rn, mp_ptr scratch) {
     if (rn < MUL_FFT_MODF_THRESHOLD) {
-        mp_ptr temp_mul = (mp_ptr)lmmp_fft_memstack_(ms, (rn + 1) * 2 * LIMB_BYTES);
+        mp_ptr temp_mul = scratch;
         for (mp_size_t i = 0; i < K0; ++i) {
             lmmp_sqr_(temp_mul, pc1[i], rn + 1);
-
-            // 模 B^rn+1 归一化：temp_mul - temp_mul[rn ...]
             mp_limb_t maxc = lmmp_sub_n_(pc1[i], temp_mul, temp_mul + rn, rn) + temp_mul[rn * 2];
             pc1[i][rn] = 0;
             lmmp_inc_1(pc1[i], maxc);
         }
-        lmmp_fft_memstack_(ms, 0);
     } else {
         mp_size_t N = rn * LIMB_BITS;
         mp_size_t k = lmmp_fft_best_k_(rn);
@@ -53,35 +47,32 @@ static void lmmp_sqr_fermat_recurse_(fft_memstack* ms, mp_ptr* pc1, mp_size_t K0
         n = (n + LIMB_BITS - 1) & (-LIMB_BITS);
         n = (((n - 1) >> k) + 1) << k;
 
-        ms->lenw = n / LIMB_BITS;
-        mp_size_t nlen = ms->lenw + 1;
+        mp_size_t lenw = n / LIMB_BITS;
+        mp_size_t nlen = lenw + 1;
+        mp_size_t level_limbs = (((nlen + 1) << k) + nlen);
 
-        ms->temp_coef = (mp_ptr)lmmp_fft_memstack_(ms, (((nlen + 1) << k) + nlen) * LIMB_BYTES);
-        mp_ptr *pfca = (mp_ptr*)(ms->temp_coef + nlen);
+        lmmp_fft_ctx_t ctx = {scratch, lenw};
+        mp_ptr* pfca = (mp_ptr*)(scratch + nlen);
         for (mp_size_t i = 0; i < K; ++i) pfca[i] = (mp_ptr)(pfca + K) + i * nlen;
+        mp_ptr next_scratch = scratch + level_limbs;
 
         for (mp_size_t j = 0; j < K0; ++j) {
             mp_ptr numa = pc1[j];
 
             for (mp_size_t i = 0; i < K; ++i) {
-                lmmp_fft_extract_coef_(pfca[i], numa, M * i, M + (i == K - 1), ms->lenw);
+                lmmp_fft_extract_coef_(pfca[i], numa, M * i, M + (i == K - 1), lenw);
                 if (i > 0)
-                    lmmp_fft_shl_coef_(ms, pfca + i, i * n >> k);
+                    lmmp_fft_shl_coef_(&ctx, pfca + i, i * n >> k);
             }
-            lmmp_fft_(ms, pfca, k, n >> (k - 1));
+            lmmp_fft_(&ctx, pfca, k, n >> (k - 1));
 
-            // dot product
-            lmmp_sqr_fermat_recurse_(ms, pfca, K);
+            lmmp_sqr_fermat_recurse_(pfca, K, lenw, next_scratch);
 
-            lmmp_ifft_(ms, pfca, k, n >> (k - 1));
+            lmmp_ifft_(&ctx, pfca, k, n >> (k - 1));
 
-            lmmp_mul_fermat_recombine_(ms, numa, pfca, K, k, n, M, rn);
+            lmmp_mul_fermat_recombine_(&ctx, numa, pfca, K, k, n, M, rn);
         }
-        lmmp_fft_memstack_(ms, 0);
     }
-
-    ms->temp_coef = push_temp_coef;
-    ms->lenw = rn;
 }
 
 void lmmp_sqr_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na) {
@@ -95,52 +86,48 @@ void lmmp_sqr_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na) {
     n = (n + LIMB_BITS - 1) & (-LIMB_BITS);
     n = (((n - 1) >> k) + 1) << k;
 
-    fft_memstack msr;
-    msr.maxdepth = -1;
-    msr.tempdepth = -1;
-    msr.lenw = n / LIMB_BITS;
-    mp_size_t nlen = msr.lenw + 1;
+    mp_size_t lenw = n / LIMB_BITS;
+    mp_size_t nlen = lenw + 1;
+    mp_size_t top_limbs = (((nlen + 1) << k) + nlen);
+    mp_size_t rec_limbs = lmmp_fft_recurse_limbs_(lenw, 0);
 
-    msr.temp_coef = (mp_ptr)lmmp_fft_memstack_(&msr, (((nlen + 1) << k) + nlen) * LIMB_BYTES);
-
-    mp_ptr *pfca = (mp_ptr*)(msr.temp_coef + nlen);
+    TEMP_DECL;
+    mp_ptr work = TALLOC_TYPE(top_limbs + rec_limbs, mp_limb_t);
+    lmmp_fft_ctx_t ctx = {work, lenw};
+    mp_ptr* pfca = (mp_ptr*)(work + nlen);
     mp_size_t narest = na * LIMB_BITS;
 
     for (mp_size_t i = 0; i < K; ++i) {
-        mp_size_t coeflen;
         pfca[i] = (mp_ptr)(pfca + K) + i * nlen;
         if (narest > 0) {
-            coeflen = M + (i == K - 1);
+            mp_size_t coeflen = M + (i == K - 1);
             coeflen = LMMP_MIN(narest, coeflen);
             narest -= coeflen;
-            lmmp_fft_extract_coef_(pfca[i], numa, M * i, coeflen, msr.lenw);
+            lmmp_fft_extract_coef_(pfca[i], numa, M * i, coeflen, lenw);
             if (i > 0)
-                lmmp_fft_shl_coef_(&msr, pfca + i, i * n >> k);
+                lmmp_fft_shl_coef_(&ctx, pfca + i, i * n >> k);
         } else {
             lmmp_zero(pfca[i], nlen);
         }
     }
-    lmmp_fft_(&msr, pfca, k, n >> (k - 1));
+    lmmp_fft_(&ctx, pfca, k, n >> (k - 1));
 
-    lmmp_sqr_fermat_recurse_(&msr, pfca, K);
+    lmmp_sqr_fermat_recurse_(pfca, K, lenw, work + top_limbs);
 
-    lmmp_ifft_(&msr, pfca, k, n >> (k - 1));
-
-    lmmp_mul_fermat_recombine_(&msr, dst, pfca, K, k, n, M, rn);
+    lmmp_ifft_(&ctx, pfca, k, n >> (k - 1));
+    lmmp_mul_fermat_recombine_(&ctx, dst, pfca, K, k, n, M, rn);
 
     if (dst[rn] && !lmmp_zero_q_(dst, rn)) {
         dst[rn] = 0;
         lmmp_dec(dst);
     }
-
-    lmmp_fft_memstack_(&msr, 0);
+    TEMP_FREE;
 }
 
 void lmmp_sqr_mersenne_fft_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na) {
     mp_size_t N = rn * LIMB_BITS;
     mp_size_t k = lmmp_fft_best_k_(rn);
     mp_size_t K = ((mp_size_t)1) << k;
-
     lmmp_debug_assert(!(N & (K - 1)));
     mp_size_t M = N >> k;
     mp_size_t n = 2 * M + k;
@@ -148,69 +135,34 @@ void lmmp_sqr_mersenne_fft_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t 
     n = (n + LIMB_BITS - 1) & (-LIMB_BITS);
     n = (((n - 1) >> (k - 1)) + 1) << (k - 1);
 
-    fft_memstack msr;
-    msr.maxdepth = -1;
-    msr.tempdepth = -1;
-    msr.lenw = n / LIMB_BITS;
-    mp_size_t nlen = msr.lenw + 1;
+    mp_size_t lenw = n / LIMB_BITS;
+    mp_size_t nlen = lenw + 1;
+    mp_size_t top_limbs = (((nlen + 1) << k) + nlen);
+    mp_size_t rec_limbs = lmmp_fft_recurse_limbs_(lenw, 0);
 
-    msr.temp_coef = (mp_ptr)lmmp_fft_memstack_(&msr, (((nlen + 1) << k) + nlen) * LIMB_BYTES);
-
-    mp_ptr *pfca = (mp_ptr*)(msr.temp_coef + nlen);
+    TEMP_DECL;
+    mp_ptr work = TALLOC_TYPE(top_limbs + rec_limbs, mp_limb_t);
+    lmmp_fft_ctx_t ctx = {work, lenw};
+    mp_ptr* pfca = (mp_ptr*)(work + nlen);
     mp_size_t narest = na * LIMB_BITS;
 
     for (mp_size_t i = 0; i < K; ++i) {
-        mp_size_t coeflen;
         pfca[i] = (mp_ptr)(pfca + K) + i * nlen;
         if (narest > 0) {
-            coeflen = LMMP_MIN(narest, M);
+            mp_size_t coeflen = LMMP_MIN(narest, M);
             narest -= coeflen;
-            lmmp_fft_extract_coef_(pfca[i], numa, M * i, coeflen, msr.lenw);
+            lmmp_fft_extract_coef_(pfca[i], numa, M * i, coeflen, lenw);
         } else {
             lmmp_zero(pfca[i], nlen);
         }
     }
-    lmmp_fft_(&msr, pfca, k, n >> (k - 1));
+    lmmp_fft_(&ctx, pfca, k, n >> (k - 1));
 
-    lmmp_sqr_fermat_recurse_(&msr, pfca, K);
+    lmmp_sqr_fermat_recurse_(pfca, K, lenw, work + top_limbs);
 
-    lmmp_ifft_(&msr, pfca, k, n >> (k - 1));
-
-    mp_size_t rhead = 0, maxc = 0;
-    for (mp_size_t i = 0; i < K; ++i) {
-        lmmp_fft_shr_coef_(&msr, pfca + i, k);
-        mp_ptr nums = pfca[i];
-
-        if (nums[nlen - 1]) {
-            lmmp_dec(nums);
-            lmmp_debug_assert(nums[nlen - 1] == 1);
-            nums[nlen - 1] = 0;
-        }
-
-        mp_size_t roffset = i * M;
-        mp_size_t shl = roffset & (LIMB_BITS - 1);
-        roffset /= LIMB_BITS;
-
-        if (shl)
-            lmmp_shl_(nums, nums, nlen, shl);
-
-        if (i == 0) {
-            rhead = LMMP_MIN(nlen, rn);
-            lmmp_copy(dst, nums, rhead);
-        } else if (roffset + nlen <= rn) {
-            lmmp_add_(dst + roffset, nums, nlen, dst + roffset, rhead - roffset);
-            rhead = roffset + nlen;
-        } else {
-            maxc += lmmp_add_(dst + roffset, nums, rn - roffset, dst + roffset, rhead - roffset);
-            maxc += lmmp_add_(dst, dst, rn, nums + rn - roffset, nlen + roffset - rn);
-            rhead = rn;
-        }
-    }
-
-    if (!lmmp_add_1_(dst, dst, rn, 1 + maxc))
-        lmmp_dec(dst);
-
-    lmmp_fft_memstack_(&msr, 0);
+    lmmp_ifft_(&ctx, pfca, k, n >> (k - 1));
+    lmmp_mul_mersenne_recombine_(&ctx, dst, pfca, K, k, M, rn);
+    TEMP_FREE;
 }
 
 void lmmp_sqr_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
@@ -232,9 +184,6 @@ void lmmp_sqr_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
 
     if (na == hn) {
         cy = tp[hn] + lmmp_sub_n_(dst + hn, dst, tp, hn);
-        // cy==1 means [tp,hn+1]!=0, then [dst,hn]!=0
-        // cy==2 is impossible since [tp,hn+1] is normalized.
-        // so the following dec won't overflow.
         lmmp_dec_1(dst, cy);
     } else {
         cy = lmmp_sub_n_(dst + hn, dst, tp, 2 * na - hn);

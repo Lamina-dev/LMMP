@@ -63,7 +63,7 @@ Oracle: 验证取整契约与两路结果。
    相对超出后取平均，二维 argmin 为推荐值，另报平坦带。对照口径：逐列比值（newton/divide）
    保序回归后插值的实测交叉点，及其对 ln(ns) = ln(C) + na/A0 的最小二乘拟合。
    候选须对一切 na >= 1 给出分界根长 >= na+4（lmmp_cbrt_newton_ 契约的充分条件），否则拒绝。
-   CBRT_NEWTON_MODM_THRESHOLD 与梅森乘法内部的各阈值保持默认。 */
+   MULMID_MODM_THRESHOLD 与梅森乘法内部的各阈值保持默认。 */
 enum {
     NA_COUNT = 24,
     NS_LEVELS = 24,      /* ns 档位表取 1500*2^(k/4) 的整数值 */

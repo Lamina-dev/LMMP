@@ -21,7 +21,7 @@
  */
 
 #include "impl/inlines.h"
-#include "impl/mul_cache.h"
+#include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
@@ -33,40 +33,8 @@
  * @param tp 需要 max(2*n, mersenne_next_size(2*n)) 个 limb
  * @warning [xp,n] * [ap,n] mod B^n == 1
  */
-static inline void binvert_mulhi_(mp_ptr dst, mp_srcptr xp, mp_srcptr ap, mp_size_t n, mp_ptr tp) {
-    if (n < MULHI_MERSENNE_THRESHOLD) {
-        lmmp_mul_n_(tp, xp, ap, n);
-        lmmp_copy(dst, tp + n, n);
-    } else {
-        /* xp*ap = 1 + k0*B^n，V = (xp*ap) mod (B^m-1) = 1 + k0_lo*B^n + k0_hi
-           各段 limb 不交（m >= n+1 保证无混叠）。V 减一后，m < 2*n 时依次复制
-           [tp+n,m-n] 和 [tp,n-(m-n)] 得到 k0。m >= 2*n 时直接从 tp+n 复制 n limb。
-           梅森折叠宽度 m ≈ n+1 较全积 2n 减半（与主循环 k 更新同型的部分乘积） */
-        mp_size_t m = lmmp_mersenne_next_size_(n + 1);
-        mp_size_t fn = m - n;
-        lmmp_mul_mersenne_(tp, m, xp, n, ap, n);
-        lmmp_sub_1_(tp, tp, n, 1);
-        if (fn < n) {
-            lmmp_copy(dst, tp + n, fn);
-            lmmp_copy(dst + fn, tp, n - fn);
-        } else {
-            lmmp_copy(dst, tp + n, n);
-        }
-    }
-}
-
-static inline void lmmp_mullo_n_(
-    mp_ptr    restrict  dst,
-    mp_srcptr restrict numa,
-    mp_srcptr restrict numb,
-    mp_size_t             n,
-    mp_ptr    restrict   tp
-) {
-    if (n < MULLO_DC_THRESHOLD) {
-        lmmp_mullo_dc_(dst, numa, numb, tp, n);
-    } else {
-        lmmp_mullo_fft_(dst, numa, numb, n, tp);
-    }
+static inline void binvert_mulhi_(mp_ptr dst, mp_srcptr xp, mp_srcptr ap, mp_size_t n) {
+    lmmp_mul_hi_known_lo_(dst, ap, n, xp, n, NULL, LMMP_KNOWN_LO_ONE, 1, NULL);
 }
 
 /*
@@ -122,31 +90,6 @@ unbalanced:
 调用方仍按 5*(n+1)/2 供给；递归子调用复用 tp 前段。
 */
 
-static inline void binvert_step_full_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_size_t h, mp_ptr tp) {
-    lmmp_mul_(tp, numa, n, dst, h);
-    lmmp_mullo_n_(dst + h, dst, tp + h, n - h, tp + n + h);
-}
-
-static inline void binvert_step_split_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_size_t h, mp_ptr tp) {
-    mp_size_t k = n - h;
-    mp_ptr lo = tp + 2 * h;
-    mp_ptr scratch = lo + k;
-    lmmp_mul_n_(tp, numa, dst, h);
-    lmmp_mullo_n_(lo, numa + h, dst, k, scratch);
-    (void)lmmp_add_n_(lo, tp + h, lo, k);
-    lmmp_mullo_n_(dst + h, dst, lo, k, scratch);
-}
-
-static inline void binvert_step_modm_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_size_t h, mp_ptr tp) {
-    mp_size_t m = lmmp_mersenne_next_size_(n);
-    if (m >= n + h)
-        m = n;
-    lmmp_mul_mersenne_(tp, m, numa, n, dst, h);
-    if (m == n)
-        (void)lmmp_sub_1_(tp, tp, m, 1);
-    lmmp_mullo_n_(dst + h, dst, tp + h, n - h, tp + m);
-}
-
 static inline void binvert_negate_high_(mp_ptr xhi, mp_size_t k) {
     /* 高段为零时，取反加一的进位须停在 k limb 处。 */
     lmmp_not_(xhi, xhi, k);
@@ -167,14 +110,11 @@ void lmmp_binvert_n_dc_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t 
         lmmp_binvert_4_(dst, numa);
     } else {
         mp_size_t h = (n + 1) / 2;
+        mp_size_t k = n - h;
         lmmp_binvert_n_dc_(dst, numa, h, tp);
-        if (n < BINVERT_N_DC_SPLIT_THRESHOLD)
-            binvert_step_full_(dst, numa, n, h, tp);
-        else if (n < BINVERT_N_DC_MODM_THRESHOLD)
-            binvert_step_split_(dst, numa, n, h, tp);
-        else
-            binvert_step_modm_(dst, numa, n, h, tp);
-        binvert_negate_high_(dst + h, n - h);
+        lmmp_mul_mid_known_lo_(tp, numa, n, dst, h, NULL, tp + k);
+        lmmp_mullo_n_plan_(dst + h, dst, tp, k, tp + k, 1, NULL);
+        binvert_negate_high_(dst + h, k);
     }
 }
 
@@ -189,73 +129,30 @@ void lmmp_binvert_unbalance_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_si
 
     lmmp_binvert_n_dc_(a_binvert, numa, na, scratch);
     lmmp_copy(dst, a_binvert, na);
-    binvert_mulhi_(k, a_binvert, numa, na, scratch);
+    binvert_mulhi_(k, a_binvert, numa, na);
 
     // a_binvert 低位不可能为0，故加一不会进位
     lmmp_debug_assert(a_binvert[0] != 0);
     lmmp_not_(a_binvert, a_binvert, na);
     a_binvert[0] += 1;
 
-    fft_mullo_cache mctx;
-    int mcflag = 0;
-    fft_gr_cache hctx;
-    int hcflag = 0;
+    mp_size_t hi_repeats = (n - 1) / na - 1;
+    mp_size_t lo_repeats = n / na - 1;
+    lmmp_mul_plan_t mplan = NULL;
+    lmmp_mul_plan_t hplan = NULL;
     mp_size_t i = na;
     for (; i < n - na; i += na) {
-        if (na >= MULLO_DC_THRESHOLD) {
-            if (mcflag == 0) {
-                lmmp_mullo_fft_cache_init_(dst + i, k, a_binvert, na, scratch, &mctx);
-                mcflag = 1;
-            } else {
-                lmmp_mullo_fft_cache_(dst + i, k, scratch, &mctx);
-            }
-        } else {
-            lmmp_mullo_dc_(dst + i, k, a_binvert, scratch, na);
-        }
-        /*
-        更新 k：k' = (k + a*p) div B^na。由 p 的构造有 p*a ≡ -k (mod B^na)，
-        即 k + a*p 恰为 B^na 的倍数，商即为 k'。
-        R = a*p mod B^m-1，V = R + k mod B^m-1，
-        则 V ≡ k'*B^na (mod B^m-1)；将 k' 拆为低 fn=m-na 位与高位，
-        k'*B^na mod (B^m-1) 恰为两者在 m 位中的错位拼接，按 [scratch+na,fn) 在前、[scratch,sn) 在后拷贝即得 k'
-        */
-        if (na < BINVERT_UNBALANCE_MODM_THRESHOLD) {
-            lmmp_mul_n_(scratch, dst + i, numa, na);
-            // now [scratch,2*na] = a * p
-            if (lmmp_add_n_(scratch, scratch, k, na)) {
-                lmmp_inc(scratch + na);
-            }
-            lmmp_copy(k, scratch + na, na);
-        } else {
-            mp_size_t m = na >= BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD
-                              ? lmmp_fft_next_size_((na * 2 + 1) >> 1)      /* 缓存档：仅 fft 尺寸可用 */
-                              : lmmp_mersenne_next_size_((na * 2 + 1) >> 1); /* 分发档：细粒度低 padding */
-            mp_size_t fn = m - na;
-            mp_size_t sn = na - fn;
-            mp_limb_t cy;
-            if (na < BINVERT_UNBALANCE_MODM_CACHE_THRESHOLD) {
-                /* 中档：分发入口不缓存（小尺寸 dc 主导） */
-                lmmp_mul_mersenne_(scratch, m, dst + i, na, numa, na);
-            } else if (hcflag == 0) {
-                lmmp_mul_mersenne_cache_init_(scratch, m, dst + i, na, numa, na, &hctx);
-                hcflag = 1;
-            } else {
-                lmmp_mul_mersenne_cache_(scratch, dst + i, &hctx);
-            }
-            // V = (R + k) mod B^m-1
-            cy = lmmp_add_(scratch, scratch, m, k, na);
-            if (cy)
-                lmmp_inc(scratch);
-            lmmp_copy(k, scratch + na, fn);
-            lmmp_copy(k + fn, scratch, sn);
-        }
+        lmmp_mullo_n_plan_(dst + i, k, a_binvert, na, scratch, lo_repeats, &mplan);
+        lmmp_mul_hi_known_lo_(scratch, numa, na, dst + i, na, k, LMMP_KNOWN_LO_NEG, hi_repeats, &hplan);
+        lmmp_copy(k, scratch, na);
     }
 
-    lmmp_mullo_n_(dst + i, a_binvert, k, n - i, scratch);
-    if (mcflag == 1)
-        lmmp_mullo_cache_free_(&mctx);
-    if (hcflag == 1)
-        lmmp_fft_gr_cache_free_(&hctx);
+    if (n - i == na)
+        lmmp_mullo_n_plan_(dst + i, k, a_binvert, na, scratch, lo_repeats, &mplan);
+    else
+        lmmp_mullo_n_plan_(dst + i, a_binvert, k, n - i, scratch, 1, NULL);
+    lmmp_mul_plan_free_(mplan);
+    lmmp_mul_plan_free_(hplan);
 #undef a_binvert
 #undef k
 #undef scratch
@@ -285,27 +182,3 @@ void lmmp_binvert_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na, m
     }
     TEMP_FREE;
 }
-
-#if defined(LMMP_TUNE)
-#include "tune/kernels.h"
-
-/* 调优薄封装：给定已算好的低半逆元 [dst,h]，执行 lmmp_binvert_n_dc_ 单层的某一档，
-   产出高半 [dst+h,k]。复用生产入口的单层运算，供调优程序逐节点计时。 */
-LMMP_API void lmmp_tune_bn_split_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_ptr tp) {
-    mp_size_t h = (n + 1) / 2;
-    binvert_step_split_(dst, numa, n, h, tp);
-    binvert_negate_high_(dst + h, n - h);
-}
-
-LMMP_API void lmmp_tune_bn_full_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_ptr tp) {
-    mp_size_t h = (n + 1) / 2;
-    binvert_step_full_(dst, numa, n, h, tp);
-    binvert_negate_high_(dst + h, n - h);
-}
-
-LMMP_API void lmmp_tune_bn_modm_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_ptr tp) {
-    mp_size_t h = (n + 1) / 2;
-    binvert_step_modm_(dst, numa, n, h, tp);
-    binvert_negate_high_(dst + h, n - h);
-}
-#endif

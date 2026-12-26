@@ -735,8 +735,8 @@ TEST_CASE("prime/ctx", probable_from_existing_facts) {
 TEST_CASE("prime/ctx", mont_cache_boundaries) {
     /* n=2^k+1，d=1。基底 2^(k/4) 经两次平方到达 -1。 */
     const mp_size_t edges[] = {
-        MUL_TOOM22_THRESHOLD, REDC_BASECASE_THRESHOLD, REDC_MERSENNE_THRESHOLD,
-        REDC_MERSENNE_CACHE_THRESHOLD, MULLO_DC_THRESHOLD
+        MUL_TOOM22_THRESHOLD, REDC_BASECASE_THRESHOLD, MUL_MERSENNE_DC_THRESHOLD,
+        MUL_MERSENNE_CACHE_INF_THRESHOLD, MULLO_CACHE_INF_THRESHOLD
     };
     for (unsigned i = 0; i < ARRAY_SIZE(edges); ++i) {
         mp_size_t t = edges[i];
@@ -754,8 +754,10 @@ TEST_CASE("prime/ctx", mont_cache_boundaries) {
                 if (pass == 2) lmmp_prime_n_ctx_reset_(ctx);
                 TEST_CHECK(lmmp_sprp_test_n_(n, nn, base, bn, ctx));
                 TEST_CHECK(cn->t == k && cn->dbits == 1 && cn->d[0] == 1);
-                TEST_CHECK(cn->mc.mcache_on == (nn >= REDC_MERSENNE_CACHE_THRESHOLD));
-                TEST_CHECK(cn->mc.ncache_on == (nn >= MULLO_DC_THRESHOLD));
+                TEST_CHECK((cn->mc.mplan != NULL) ==
+                           (nn >= REDC_BASECASE_THRESHOLD && nn >= MUL_MERSENNE_CACHE_INF_THRESHOLD));
+                TEST_CHECK((cn->mc.nplan != NULL) ==
+                           (nn >= REDC_BASECASE_THRESHOLD && nn >= MULLO_CACHE_INF_THRESHOLD));
             }
             lmmp_prime_n_ctx_clear_cache_(ctx);
             TEST_CHECK(!cn->mc_ready && !cn->arena && !cn->pp);

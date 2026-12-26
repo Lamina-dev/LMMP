@@ -34,6 +34,7 @@ int main(void) {
     test_memory_layout();
     test_mul();
     test_mul_mersenne();
+    test_mul_partial();
     test_mul_toom68();
     test_mul_toom93();
     test_mul_toom_contracts();

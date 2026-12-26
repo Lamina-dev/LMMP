@@ -23,7 +23,7 @@
 #include "impl/powmod.h"
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "impl/mul_cache.h"
+#include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
@@ -57,7 +57,6 @@ static inline mp_bitcnt_t count_bits(mp_srcptr p, mp_size_t n) {
 
 void lmmp_mont_redc_(mp_ptr restrict dst, mp_ptr restrict tp, lmmp_mont_t* restrict mc) {
     mp_size_t n = mc->n;
-    mp_ptr restrict hi;
 
     if (n < REDC_BASECASE_THRESHOLD) {
         mp_limb_t cy = lmmp_mont_redc_bc_(dst, tp, mc->m, n, mc->ninv1, mc->ninv2);
@@ -70,42 +69,11 @@ void lmmp_mont_redc_(mp_ptr restrict dst, mp_ptr restrict tp, lmmp_mont_t* restr
         return;
     }
 
-    mp_limb_t carry = !lmmp_zero_q_(tp, n);
+    lmmp_mullo_n_plan_(mc->q, tp, mc->ninv, n, mc->mscratch, MP_SIZE_MAX, &mc->nplan);
+    lmmp_mul_hi_known_lo_(mc->hi, mc->m, n, mc->q, n, tp, LMMP_KNOWN_LO_NEG, MP_SIZE_MAX, &mc->mplan);
 
-    if (n < MULLO_DC_THRESHOLD) {
-        lmmp_mullo_dc_(mc->q, tp, mc->ninv, mc->mscratch, n);
-    } else if (mc->ncache_on == 0) {
-        lmmp_mullo_fft_cache_init_(mc->q, tp, mc->ninv, n, mc->mscratch, &mc->ncache);
-        mc->ncache_on = 1;
-    } else {
-        lmmp_mullo_fft_cache_(mc->q, tp, mc->mscratch, &mc->ncache);
-    }
-
-    if (mc->fold == 0) {
-        lmmp_mul_n_(mc->mulhi, mc->q, mc->m, n);
-        hi = mc->mulhi + n;
-    } else {
-        if (mc->fold == 1) {
-            /* 中档：分发入口不缓存（小尺寸 dc 主导） */
-            lmmp_mul_mersenne_(mc->V, mc->msz, mc->q, n, mc->m, n);
-        } else if (mc->mcache_on == 0) {
-            lmmp_mul_mersenne_cache_init_(mc->V, mc->msz, mc->q, n, mc->m, n, &mc->mcache);
-            mc->mcache_on = 1;
-        } else {
-            lmmp_mul_mersenne_cache_(mc->V, mc->q, &mc->mcache);
-        }
-        if (carry) {
-            lmmp_not_(mc->Lbuf, tp, n);
-            lmmp_inc(mc->Lbuf);
-        } else {
-            lmmp_zero(mc->Lbuf, n);
-        }
-        lmmp_mont_fold_hi_(mc->hi, mc->V, mc->Lbuf, n, mc->msz);
-        hi = mc->hi;
-    }
-
-    /* u = t_hi + hi + carry，结果 carry_out:[dst,n] < 2m */
-    mp_limb_t cy = lmmp_add_nc_(dst, tp + n, hi, n, carry);
+    /* mc->hi 已含 [t_lo != 0] 进位，u = t_hi + mc->hi，结果 carry_out:[dst,n] < 2m */
+    mp_limb_t cy = lmmp_add_n_(dst, tp + n, mc->hi, n);
     if (cy) {
         /* 值 >= B^n > m，减 m 必然可行；n limb 减法的借位恰好抵消进位 limb */
         (void)lmmp_sub_n_(dst, dst, mc->m, n);
@@ -138,37 +106,12 @@ mp_limb_t lmmp_redc_(
 
     mp_ptr restrict tpw = TALLOC_TYPE(2 * n, mp_limb_t);
     mp_ptr restrict q = TALLOC_TYPE(n, mp_limb_t);
-    mp_ptr restrict hi;
-    /* t_lo != 0 时低半 t_lo + L == B^n 恰产生 1 进位；t_lo == 0 时 L == 0 */
-    mp_limb_t carry = !lmmp_zero_q_(tp, n);
+    mp_ptr restrict hi = TALLOC_TYPE(n, mp_limb_t);
 
-    if (n < MULLO_DC_THRESHOLD) {
-        lmmp_mullo_dc_(q, tp, ninv, tpw, n);
-    } else {
-        lmmp_mullo_fft_(q, tp, ninv, n, tpw);
-    }
+    lmmp_mullo_n_plan_(q, tp, ninv, n, tpw, 1, NULL);
+    lmmp_mul_hi_known_lo_(hi, mp, n, q, n, tp, LMMP_KNOWN_LO_NEG, 1, NULL);
 
-    if (n < REDC_MERSENNE_THRESHOLD) {
-        mp_ptr restrict prod = TALLOC_TYPE(2 * n, mp_limb_t);
-        lmmp_mul_n_(prod, q, mp, n);
-        hi = prod + n;
-    } else {
-        mp_size_t msz = lmmp_mersenne_next_size_((2 * n + 1) >> 1);
-        lmmp_debug_assert(2 * n > msz && msz >= n);
-        mp_ptr restrict V = TALLOC_TYPE(msz, mp_limb_t);
-        mp_ptr restrict L = TALLOC_TYPE(n, mp_limb_t);
-        hi = TALLOC_TYPE(n, mp_limb_t);
-        lmmp_mul_mersenne_(V, msz, q, n, mp, n);
-        if (carry) {
-            lmmp_not_(L, tp, n);
-            lmmp_inc(L); /* t_lo != 0，取反加一不会越界 */
-        } else {
-            lmmp_zero(L, n);
-        }
-        lmmp_mont_fold_hi_(hi, V, L, n, msz);
-    }
-
-    mp_limb_t cy = lmmp_add_nc_(dst, tp + n, hi, n, carry);
+    mp_limb_t cy = lmmp_add_n_(dst, tp + n, hi, n);
     TEMP_FREE;
     return cy;
 }
@@ -308,7 +251,7 @@ void lmmp_powmod_odd_(
 
     /*
        单块工作区分段（蒙域段在前，梯子段续后，段布局见 impl/powmod.h）：
-         [蒙域段]     basecase 0 | 中层 6n | 梅森折叠 6n+msz（lmmp_mont_need_）
+         [蒙域段]     basecase 0 | 非 basecase 5n（lmmp_mont_need_）
          [u(n)]       梯子累加器
          [b2(n)]      表生成暂存
          [prod(2n)]   全积兼 redcify 工作区

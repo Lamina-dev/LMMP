@@ -20,8 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/fft_ssa.h"
 #include "impl/lmmp_macro.h"
-#include "impl/mul_cache.h"
+#include "impl/mul_plan.h"
 #include "numth/gcd.h"
 
 LMMP_VECT_CONSERVATIVE
@@ -156,7 +157,6 @@ mp_size_t lmmp_hgcd_apply_mod_(
     mp_srcptr           restrict        ap,
     mp_srcptr           restrict        bp,
     mp_size_t                            n,
-    int                          use_cache,
     lmmp_hgcd_scratch_t                 sc
 ) {
     mp_size_t m00 = M1->n[0][0];
@@ -168,6 +168,7 @@ mp_size_t lmmp_hgcd_apply_mod_(
     mp_size_t bn = lmmp_gcd_norm_(bp, n);
 
     mp_size_t nn = lmmp_hgcd_bound_(an, bn, m00, m01, m10, m11);
+    int use_cache = lmmp_should_cache_mersenne_(nn + 1, 2);
     /* 模长至少比结果上界多一个 limb，用于识别模减后的负差。 */
     mp_size_t rn = use_cache ? lmmp_fft_next_size_(nn + 1)
                              : lmmp_mersenne_next_size_(nn + 1);
@@ -193,13 +194,14 @@ mp_size_t lmmp_hgcd_apply_mod_(
     lmmp_zero(M1->m[1][0] + m10, ml2 - m10);
     lmmp_zero(M1->m[1][1] + m11, ml2 - m11);
     if (use_cache) {
-        fft_gr_cache ca, cb;
-        lmmp_mul_mersenne_cache_init_(t11, rn, M1->m[1][1], ml2, fa, rn, &ca);
-        lmmp_mul_mersenne_cache_(t10, M1->m[1][0], &ca);
-        lmmp_mul_mersenne_cache_init_(t01, rn, M1->m[0][1], ml1, fb, rn, &cb);
-        lmmp_mul_mersenne_cache_(t00, M1->m[0][0], &cb);
-        lmmp_fft_gr_cache_free_(&ca);
-        lmmp_fft_gr_cache_free_(&cb);
+        lmmp_mul_plan_t pa = lmmp_mul_mersenne_plan_create_(rn, fa, rn, 0);
+        lmmp_mul_mersenne_plan_exec_(t11, M1->m[1][1], ml2, pa);
+        lmmp_mul_mersenne_plan_exec_(t10, M1->m[1][0], ml2, pa);
+        lmmp_mul_plan_free_(pa);
+        lmmp_mul_plan_t pb = lmmp_mul_mersenne_plan_create_(rn, fb, rn, 0);
+        lmmp_mul_mersenne_plan_exec_(t01, M1->m[0][1], ml1, pb);
+        lmmp_mul_mersenne_plan_exec_(t00, M1->m[0][0], ml1, pb);
+        lmmp_mul_plan_free_(pb);
     } else {
         lmmp_mul_mersenne_(t11, rn, fa, rn, M1->m[1][1], ml2);
         lmmp_mul_mersenne_(t10, rn, fa, rn, M1->m[1][0], ml2);
