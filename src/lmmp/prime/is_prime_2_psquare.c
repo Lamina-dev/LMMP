@@ -153,8 +153,8 @@ int lmmp_ip2_psquare_from_sprp2_(u128 n, u128 ninv, u128 R2, int m1) {
 
 bool lmmp_ip2_psquare_m1_(mp_limb_t lo, mp_limb_t hi) {
     lmmp_param_assert(hi > 0 && (lo & 7) == 1);
+    if (lmmp_perfsqr_2_(lo, hi)) return false;
     mp_limb_t n[2] = {lo, hi};
-    if (lmmp_perfsqr_(n, 2)) return false;
 
     /* n ≡ 1 (mod 8)，故 (2|n) = 1 且奇数 b 满足 (b|n) = (n|b)。
        由积性，首个符号不为 1 的奇数必为素数。符号为 0 时找到真因子，

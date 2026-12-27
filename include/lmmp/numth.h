@@ -1353,35 +1353,23 @@ LMMP_API mp_size_t lmmp_nthroot_size_(mp_size_t na, mp_limb_t root);
 LMMP_API void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_limb_t root, mp_ptr tp);
 
 /**
- * @brief 计算 [p,n] % 2^48-1
- * @param p 被除数指针
- * @param n 被除数的 limb 长度
- * @warning p!=NULL, n>0
- * @return [numa,na] % 2^48-1
+ * @brief 判断单个 64 位无符号整数是否为完全平方数
+ * @param x 输入整数（允许 x==0）
+ * @return 为完全平方数返回 true，否则返回 false
  */
-LMMP_API mp_limb_t lmmp_mod_2p48sub1_(mp_srcptr p, mp_size_t n);
+LMMP_API bool lmmp_perfsqr_ulong_(mp_limb_t x);
 
 /**
- * @brief 非完全平方数过滤器
- * @param p 输入数
- * @warning p>0
- * @return false 意味着必定为非完全平方数，所有完全平方数和部分非完全平方数会返回 true
- * @note 此过滤器主要针对随机输入情况，对于大概率是完全平方数的输入，可以无需此函数。
+ * @brief 判断 2 limb 整数 lo + hi*B 是否为完全平方数
+ * @param lo 低位 limb
+ * @param hi 高位 limb
+ * @warning hi>0
+ * @return 为完全平方数返回 true，否则返回 false
  */
-LMMP_API bool lmmp_perfsqr_filter_1_(mp_limb_t p);
+LMMP_API bool lmmp_perfsqr_2_(mp_limb_t lo, mp_limb_t hi);
 
 /**
- * @brief 非完全平方数过滤器
- * @param p 输入指针
- * @param n 输入的 limb 长度
- * @warning p!=NULL, n>0, p[n-1]>0
- * @return false 意味着必定为非完全平方数，所有完全平方数和部分非完全平方数会返回 true
- * @note 此过滤器主要针对随机输入情况，对于大概率是完全平方数的输入，可以无需此函数。
- */
-LMMP_API bool lmmp_perfsqr_filter_(mp_srcptr p, mp_size_t n);
-
-/**
- * @brief 判断[p,n]是否为完全平方数
+ * @brief 判断 [p,n] 是否为完全平方数
  * @param p 输入指针
  * @param n 输入的 limb 长度
  * @warning p!=NULL, n>0, p[n-1]>0
