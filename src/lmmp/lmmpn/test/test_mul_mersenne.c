@@ -307,10 +307,73 @@ TEST_CASE("mul/plan_variants", plan_rot_full_and_mullo) {
     lmmp_free(dst); lmmp_free(ref); lmmp_free(scratch);
 }
 
+/* 固定半模长的缓存全乘不走短模长，另用素数取模检查乘积。 */
+static void check_fft_product(mp_srcptr a, mp_srcptr b, mp_size_t n) {
+    mp_ptr buf = alloc_limbs(2 * n + 2), ref = alloc_limbs(2 * n);
+    mp_ptr dst = buf + 1;
+    buf[0] = LIMB_MAX;
+    dst[2 * n] = LIMB_B_2;
+    lmmp_mul_fft_(dst, a, n, b, n);
+    lmmp_mul_plan_t plan = lmmp_mul_fft_plan_create_(lmmp_fft_next_size_(n), b, n);
+    lmmp_mul_fft_plan_exec_(ref, a, n, plan);
+    lmmp_mul_plan_free_(plan);
+    TEST_CHECK_MSG(limbs_same(dst, ref, 2 * n), "short FFT vs full plan");
+    TEST_CHECK(mod_is_product(dst, 2 * n, a, n, b, n));
+    TEST_CHECK(buf[0] == LIMB_MAX && dst[2 * n] == LIMB_B_2);
+    lmmp_free(ref);
+    lmmp_free(buf);
+}
+
+TEST_CASE("mul/fft_short", fft_short_product) {
+    u64 seed = 0x3a948cf270f65b17ull;
+    /* 覆盖回落、刚升档、补偿分治中回调全乘、补偿切换到 FFT，以及 k 改变。 */
+    const mp_size_t edge = 65440;
+    const mp_size_t split = edge + (MULLO_DC_THRESHOLD + 1) / 2;
+    const mp_size_t sizes[] = {MULLO_DC_THRESHOLD - 1, MULLO_DC_THRESHOLD, edge, edge + 1,
+                               edge + 2048, split - 1, split, split + 1, 98304};
+    for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {
+        mp_size_t n = sizes[i], h = lmmp_mul_fft_half_size_(n);
+        TEST_CHECK(lmmp_fft_next_size_(h) == h);
+        if (n < MULLO_DC_THRESHOLD)
+            TEST_CHECK(h == lmmp_fft_next_size_(n));
+        if (n > edge && n <= split + 1)
+            TEST_CHECK(h == edge && 6 * (n - h) <= h);
+        mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
+        random_limbs(a, n, &seed);
+        random_limbs(b, n, &seed);
+        check_fft_product(a, b, n);
+        if (n == split)
+            check_fft_product(a, a, n);
+        lmmp_free(a);
+        lmmp_free(b);
+    }
+
+    const mp_size_t n = 16384, h = lmmp_mul_fft_half_size_(n);
+    TEST_CHECK(h < n && h > n / 2);
+    mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
+    lmmp_zero(a, n);
+    lmmp_zero(b, n);
+    check_fft_product(a, b, n);
+    /* (B^h-1)(B^h+1) 使两域残差同时为零，恢复时借位贯穿中段。 */
+    memset(a, 0xff, h * sizeof(mp_limb_t));
+    b[0] = b[h] = 1;
+    check_fft_product(a, b, n);
+    /* 两个费马输入均为 B^h，必须保留最高 limb。 */
+    lmmp_zero(a, n);
+    a[h] = 1;
+    check_fft_product(a, a, n);
+    memset(a, 0xff, n * sizeof(mp_limb_t));
+    memset(b, 0xff, n * sizeof(mp_limb_t));
+    check_fft_product(a, b, n);
+    check_fft_product(a, a, n);
+    lmmp_free(a);
+    lmmp_free(b);
+}
+
 #ifdef NDEBUG
 TEST_CASE("mul/fft_multilevel_recurse", fft_multilevel_recurse_smoke) {
     /* 触发至少 2 层 SSA 递归，验证 lmmp_fft_recurse_limbs_ 与线性游标 */
-    const mp_size_t n = 262144;
+    const mp_size_t n = 1048576;
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
     mp_ptr r1 = alloc_limbs(2 * n + 1), r2 = alloc_limbs(2 * n + 1);
     u64 seed = 0x9e3779b97f4a7c15ull;
@@ -333,6 +396,7 @@ void test_mul_mersenne(void) {
     TEST_RUN("mul/mersenne_next_size", mersenne_next_size_props);
     TEST_RUN("mul/mersenne_fft", mersenne_fft_single_limb);
     TEST_RUN("mul/plan_variants", plan_rot_full_and_mullo);
+    TEST_RUN("mul/fft_short", fft_short_product);
 #ifdef NDEBUG
     TEST_RUN("mul/fft_multilevel_recurse", fft_multilevel_recurse_smoke);
 #endif

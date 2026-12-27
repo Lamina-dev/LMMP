@@ -118,7 +118,10 @@ static const u32 MOD_P[] = {4294967291u, 4294967279u, 4294967231u, 2147483647u, 
 static const int MOD_P_CNT = (int)(sizeof(MOD_P) / sizeof(MOD_P[0]));
 
 // [p,n] mod m（m 须为奇素数以外亦可用，仅要求 m != 0）；库 mod_1 路径
-static inline u64 mod32(const mp_limb_t* p, mp_size_t n, u32 m) { return lmmp_mod_1_(p, n, m); }
+static inline u64 mod32(const mp_limb_t* p, mp_size_t n, u32 m) {
+    // norm_len 使零的长度为 0，lmmp_mod_1_ 要求输入长度为正。
+    return n ? lmmp_mod_1_(p, n, m) : 0;
+}
 
 static inline u64 mulmod32(u64 a, u64 b, u64 m) { return (a * b) % m; }  // a,b < m < 2^32
 static inline u64 addmod32(u64 a, u64 b, u64 m) { return (a + b) % m; }  // a,b < m，和 < 2^33

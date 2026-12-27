@@ -48,6 +48,13 @@ mp_size_t lmmp_fft_best_k_(mp_size_t n);
 mp_size_t lmmp_fft_next_size_(mp_size_t n);
 
 /**
+ * @brief 等长 FFT 全乘的半模长 h。仅 h < n 时须补算低 2(n-h) limb。
+ * @param n 每个输入的 limb 长度，n > 0
+ * @warning 仅供无缓存的等长全乘使用。固定模长及缓存计划仍用 lmmp_fft_next_size_。
+ */
+mp_size_t lmmp_mul_fft_half_size_(mp_size_t n);
+
+/**
  * @brief 计算满足 >= n 的最小分治梅森乘法可行尺寸
  * @param n 输入的目标 limb 长度
  * @return 满足条件的分治梅森最小尺寸
