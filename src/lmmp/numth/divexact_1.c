@@ -60,22 +60,6 @@ void lmmp_divexact_1_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_limb_t d, mp_li
         return;
     }
 
-    mp_limb_t c = 0;
-    mp_limb_t l, s, lo, hi, q;
-    mp_size_t i;
-    for (i = 0; i < nn - 1; i++) {
-        s = np[i];
-        l = s - c;
-        c = l > s;
-        q = l * dinv;
-        dst[i] = q;
-        _umul64to128_(q, d, &lo, &hi);
-        c += hi;
-    }
-    s = np[i];
-    l = s - c;
-    c = l > s;
-    q = l * dinv;
-    dst[i] = q;
-    lmmp_debug_assert(c == 0);
+    mp_limb_t borrow = divexact_odd_1_basecase(dst, np, nn, d, dinv);
+    lmmp_debug_assert(borrow == 0);
 }

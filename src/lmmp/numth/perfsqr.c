@@ -39,7 +39,7 @@ LMMP_STATIC_ASSERT(LIMB_BITS == 64, "perfsqr requires 64-bit limbs");
       - 2 limb（lmmp_perfsqr_2_，hi > 0）：mod 64 + 两项折叠并行检 mod 63 & mod 65
         （总通过率：随机 1.54%、≡ 1 mod 8 为 8.2%，0 B 表），后在栈上偶数左移归一化
         并直调 lmmp_sqrt_2_，零 TEMP_ALLOC。
-      - n >= 3 limb（lmmp_perfsqr_）：
+      - n >= 3 limb（lmmp_perfsqr_root_）：
           0. mod 64 立即数 + (p[0] & 15) == 0 时惰性精确 2-adic（总拦 83.33%）；
           1. 模 2^48 - 1 二进制分裂树
                2^48 - 1 = 63 * 65 * (17 * 241) * (97 * 257 * 673)
@@ -153,6 +153,14 @@ static inline bool perfsqr_mod63_65(mp_hlimb_t u24) {
     return (((PERFSQR_MOD63_MASK >> r63) & (PERFSQR_MOD65_HALF >> r65)) & 1) != 0;
 }
 
+/**
+ * @brief 当低 4 bit 为 0 时，精确检验 [p,n] 的 2-adic 平方必要条件
+ * @param p 输入整数指针，长度为 n limb
+ * @param n 输入的 limb 长度
+ * @warning n>=3, [p,n]>0
+ * @note 尾部零比特数必须为偶数，且奇部模 8 必须余 1。
+ * @return 满足 2-adic 必要条件返回 true，否则返回 false
+ */
 static inline bool perfsqr_2adic_exact(mp_srcptr p, mp_size_t n) {
     mp_size_t i = 0;
     while (p[i] == 0) ++i;
@@ -166,6 +174,13 @@ static inline bool perfsqr_2adic_exact(mp_srcptr p, mp_size_t n) {
     return ((odd | (bit2 << 2)) & 7) == 1;
 }
 
+/**
+ * @brief 对大尺寸输入执行二级固定复合模数 M2 二次剩余位图过滤
+ * @param p 输入整数指针，长度为 n limb
+ * @param n 输入的 limb 长度
+ * @warning n>=PERFSQR_STAGE2_THRESHOLD
+ * @return 通过 M2 的全部 12 个奇素数二次剩余过滤返回 true，否则返回 false
+ */
 static LMMP_NOINLINE bool perfsqr_stage2_test(mp_srcptr p, mp_size_t n) {
     mp_limb_t r2 = lmmp_mod_1_pre_4p_blk_(p, n, PERFSQR_M2, perfsqr_m2_cps, PERFSQR_M2_DINV);
 
@@ -190,6 +205,13 @@ static LMMP_NOINLINE bool perfsqr_stage2_test(mp_srcptr p, mp_size_t n) {
     return (ok & 1) != 0;
 }
 
+/**
+ * @brief 执行模 2^192 - 1 尾段（因子 641、193）及大尺寸二级过滤
+ * @param p 输入整数指针，长度为 n limb
+ * @param n 输入的 limb 长度
+ * @warning n>=3
+ * @return 通过全部冷路径模过滤返回 true，否则返回 false
+ */
 static LMMP_NOINLINE bool perfsqr_cold_tail(mp_srcptr p, mp_size_t n) {
     mp_limb_t a[3] = {0, 0, 0};
     mp_limb_t c[3] = {0, 0, 0};
@@ -229,6 +251,13 @@ static LMMP_NOINLINE bool perfsqr_cold_tail(mp_srcptr p, mp_size_t n) {
     return true;
 }
 
+/**
+ * @brief 对 [p,n] 执行模 2^48 - 1 分裂树及后续冷路径二次剩余过滤
+ * @param p 输入整数指针，长度为 n limb
+ * @param n 输入的 limb 长度
+ * @warning n>=3
+ * @return 通过全部模过滤返回 true，否则返回 false
+ */
 static LMMP_NOINLINE bool perfsqr_filter_n(mp_srcptr p, mp_size_t n) {
     lmmp_debug_assert(n >= 3);
     mp_limb_t c0 = 0, c1 = 0, c2 = 0;
@@ -282,15 +311,33 @@ static LMMP_NOINLINE bool perfsqr_filter_n(mp_srcptr p, mp_size_t n) {
     return perfsqr_cold_tail(p, n);
 }
 
-LMMP_NOINLINE bool lmmp_perfsqr_ulong_(mp_limb_t x) {
+/**
+ * @brief 判断单 limb 整数 x 是否为完全平方数，并可选输出平方根
+ * @param root 可选根输出指针（长度 1 limb），可为 NULL
+ * @param x 输入整数
+ * @note 返回 false 时 root[0] 的内容未指定。
+ * @return 为完全平方数返回 true，否则返回 false
+ */
+static inline bool perfsqr_ulong(mp_ptr root, mp_limb_t x) {
     if (((PERFSQR_MOD64_MASK >> (x & 63)) & 1) == 0) return false;
     mp_limb_t h = (x >> 1) | (x & 1);
     double d = (double)(mp_slimb_t)h;
     mp_limb_t s = (mp_limb_t)(mp_slimb_t)sqrt(d + d);
+    if (root != NULL)
+        root[0] = s;
     return s * s == x;
 }
 
-LMMP_NOINLINE bool lmmp_perfsqr_2_(mp_limb_t lo, mp_limb_t hi) {
+/**
+ * @brief 判断双 limb 整数 lo + hi*B 是否为完全平方数，并可选输出平方根
+ * @param root 可选根输出指针（长度 2 limb），可为 NULL
+ * @param lo 低位 limb
+ * @param hi 高位 limb
+ * @warning hi>0
+ * @note 返回 true 时 root[1] 置 0；返回 false 时 root 的内容未指定。
+ * @return 为完全平方数返回 true，否则返回 false
+ */
+static inline bool perfsqr_2(mp_ptr root, mp_limb_t lo, mp_limb_t hi) {
     lmmp_param_assert(hi > 0);
     if (((PERFSQR_MOD64_MASK >> (lo & 63)) & 1) == 0) return false;
 
@@ -311,7 +358,11 @@ LMMP_NOINLINE bool lmmp_perfsqr_2_(mp_limb_t lo, mp_limb_t hi) {
         a[1] = (hi << ev) | (lo >> (LIMB_BITS - ev));
         a[0] = lo << ev;
     }
-    lmmp_sqrt_2_(r, a);
+    mp_limb_t s = lmmp_sqrt_2_(r, a);
+    if (root != NULL) {
+        root[0] = s >> (ev / 2);
+        root[1] = 0;
+    }
     return (r[0] | r[1]) == 0;
 }
 
@@ -326,11 +377,19 @@ LMMP_NOINLINE bool lmmp_perfsqr_2_(mp_limb_t lo, mp_limb_t hi) {
 #undef PERFSQR_PARTS2
 #undef PERFSQR_ADD
 
-bool lmmp_perfsqr_(mp_srcptr p, mp_size_t n) {
+LMMP_NOINLINE bool lmmp_perfsqr_ulong_(mp_limb_t x) {
+    return perfsqr_ulong(NULL, x);
+}
+
+LMMP_NOINLINE bool lmmp_perfsqr_2_(mp_limb_t lo, mp_limb_t hi) {
+    return perfsqr_2(NULL, lo, hi);
+}
+
+bool lmmp_perfsqr_root_(mp_ptr root, mp_srcptr p, mp_size_t n) {
     lmmp_param_assert(n > 0 && p != NULL);
     lmmp_param_assert(p[n - 1] > 0);
-    if (n == 1) return lmmp_perfsqr_ulong_(p[0]);
-    if (n == 2) return lmmp_perfsqr_2_(p[0], p[1]);
+    if (n == 1) return perfsqr_ulong(root, p[0]);
+    if (n == 2) return perfsqr_2(root, p[0], p[1]);
 
     mp_limb_t lo = p[0];
     if (((PERFSQR_MOD64_MASK >> (lo & 63)) & 1) == 0) return false;
@@ -338,10 +397,12 @@ bool lmmp_perfsqr_(mp_srcptr p, mp_size_t n) {
     if (!perfsqr_filter_n(p, n)) return false;
 
     TEMP_DECL;
-    mp_ptr restrict tp = TALLOC_TYPE(n + 2, mp_limb_t);
-    mp_ptr restrict dstr = tp + n / 2 + 1;
-    lmmp_sqrt_(tp, dstr, p, n, 0);
-    bool ret = lmmp_zero_q_(dstr, n / 2 + 1);
+    mp_size_t m = n / 2 + 1;
+    mp_ptr rem = TALLOC_TYPE(root == NULL ? 2 * m : m, mp_limb_t);
+    if (root == NULL)
+        root = rem + m;
+    lmmp_sqrt_(root, rem, p, n, 0);
+    bool ret = lmmp_zero_q_(rem, m);
     TEMP_FREE;
     return ret;
 }

@@ -23,6 +23,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "cases.h"
+#include "impl/divexact.h"
 #include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
@@ -93,6 +94,22 @@ TEST_CASE("numth/divexact", divexact_1) {
             lmmp_free(q); lmmp_free(np); lmmp_free(dst); lmmp_free(q2);
         }
     }
+}
+
+TEST_CASE("numth/divexact", divexact_odd_1_basecase_borrow) {
+    /* 1/3 的模商在 1 limb 时没有末次借位，在 2 limb 时最高 limb 要减去 2。 */
+    const mp_limb_t np[2] = {1, 0};
+    mp_limb_t dst[2] = {0, LIMB_MAX};
+    mp_limb_t borrow = divexact_odd_1_basecase(dst, np, 1, 3, BINVERT_3);
+    TEST_CHECK_EQ(borrow, 0u);
+    TEST_CHECK_EQ(dst[0], BINVERT_3);
+    TEST_CHECK_EQ(dst[1], LIMB_MAX);
+
+    lmmp_copy(dst, np, 2);
+    borrow = divexact_odd_1_basecase(dst, dst, 2, 3, BINVERT_3);
+    TEST_CHECK_EQ(borrow, 1u);
+    TEST_CHECK_EQ(dst[0], BINVERT_3);
+    TEST_CHECK_EQ(dst[1], BINVERT_3_HI);
 }
 
 TEST_CASE("numth/divexact", divexact_2) {
@@ -320,6 +337,7 @@ TEST_CASE("numth/divexact", divexact_unbalanced_mersenne_wrap) {
 
 void test_divexact(void) {
     TEST_RUN("numth/divexact", divexact_1);
+    TEST_RUN("numth/divexact", divexact_odd_1_basecase_borrow);
     TEST_RUN("numth/divexact", divexact_2);
     TEST_RUN("numth/divexact", divexact_divide_mersenne);
     TEST_RUN("numth/divexact", divexact_basecase_divide_cross);

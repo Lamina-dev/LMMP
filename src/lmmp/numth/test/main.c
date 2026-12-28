@@ -39,6 +39,7 @@ int main(void) {
     test_jacobi();
     test_modinv();
     test_nthroot();
+    test_perfpow();
     test_pow();
     test_powmod();
     test_sqrt();

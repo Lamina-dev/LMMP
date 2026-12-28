@@ -380,19 +380,19 @@ TEST_CASE("numth/sqrt", invsqrt_newton_semantics) {
 
 TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
     u64 seed = 0x1deafbee1deafbeeull;
-    // 1. lmmp_perfsqr_ulong_ 与 lmmp_perfsqr_(n=1)：含 0、2^k 舍入边界与 2^32-1 边界
+    // 1. lmmp_perfsqr_ulong_ 与 lmmp_perfsqr_root_(NULL, ..., 1)：含 0、2^k 舍入边界与 2^32-1 边界
     TEST_CHECK_MSG(lmmp_perfsqr_ulong_(0ULL), "perfsqr_ulong(0) true");
     {
         const mp_limb_t sq1[] = {1ULL, 4ULL, 16ULL, 64ULL, 1ULL << 62, 0xFFFFFFFE00000001ULL};
         for (size_t i = 0; i < ARRAY_SIZE(sq1); ++i) {
             TEST_CHECK_MSG(lmmp_perfsqr_ulong_(sq1[i]), "perfsqr_ulong edge square true");
-            TEST_CHECK_MSG(lmmp_perfsqr_(&sq1[i], 1), "perfsqr n=1 edge square true");
+            TEST_CHECK_MSG(lmmp_perfsqr_root_(NULL, &sq1[i], 1), "perfsqr_root n=1 edge square true");
         }
         const mp_limb_t ns1[] = {2ULL, 3ULL, 8ULL, 32ULL, 80ULL, 1ULL << 63, 3ULL << 62,
                                  0xFFFFFFFE00000000ULL, 0xFFFFFFFE00000002ULL, LIMB_MAX};
         for (size_t i = 0; i < ARRAY_SIZE(ns1); ++i) {
             TEST_CHECK_MSG(!lmmp_perfsqr_ulong_(ns1[i]), "perfsqr_ulong edge non-square false");
-            TEST_CHECK_MSG(!lmmp_perfsqr_(&ns1[i], 1), "perfsqr n=1 edge non-square false");
+            TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, &ns1[i], 1), "perfsqr_root n=1 edge non-square false");
         }
         for (int k = 1; k <= 31; ++k) {
             u64 base = (u64)1 << k;
@@ -411,11 +411,11 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
         u64 r = 1 + (xorshift64(&seed) & 0xffffffffull);  // r <= 2^32-1 ⟹ r² < B
         u64 sq = r * r;
         TEST_CHECK_MSG(lmmp_perfsqr_ulong_(sq), "perfsqr_ulong square true");
-        TEST_CHECK_MSG(lmmp_perfsqr_(&sq, 1), "perfsqr n=1 square true");
+        TEST_CHECK_MSG(lmmp_perfsqr_root_(NULL, &sq, 1), "perfsqr_root n=1 square true");
         if (sq > 1) {
             u64 m1 = sq - 1;
             TEST_CHECK_MSG(!lmmp_perfsqr_ulong_(m1), "perfsqr_ulong square-1 false");
-            TEST_CHECK_MSG(!lmmp_perfsqr_(&m1, 1), "perfsqr n=1 square-1 false");
+            TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, &m1, 1), "perfsqr_root n=1 square-1 false");
         }
     }
     // 2. lmmp_perfsqr_2_(lo, hi)（hi > 0）与 n=3 跨 limb 2-adic 边界
@@ -427,7 +427,7 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
         };
         for (size_t i = 0; i < ARRAY_SIZE(sq2); ++i) {
             TEST_CHECK_MSG(lmmp_perfsqr_2_(sq2[i][0], sq2[i][1]), "perfsqr_2 2-adic square true");
-            TEST_CHECK_MSG(lmmp_perfsqr_(sq2[i], 2), "perfsqr n=2 2-adic square true");
+            TEST_CHECK_MSG(lmmp_perfsqr_root_(NULL, sq2[i], 2), "perfsqr_root n=2 2-adic square true");
         }
         const mp_limb_t ns2[][2] = {
             {0ULL, 2ULL},         // 2^65
@@ -437,7 +437,7 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
         };
         for (size_t i = 0; i < ARRAY_SIZE(ns2); ++i) {
             TEST_CHECK_MSG(!lmmp_perfsqr_2_(ns2[i][0], ns2[i][1]), "perfsqr_2 2-adic non-square false");
-            TEST_CHECK_MSG(!lmmp_perfsqr_(ns2[i], 2), "perfsqr n=2 2-adic non-square false");
+            TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, ns2[i], 2), "perfsqr_root n=2 2-adic non-square false");
         }
         // n=2 覆盖所有前导零档位的 lmmp_sqrt_2_ 路径
         for (int s = 0; s < 32; ++s) {
@@ -445,7 +445,10 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
             mp_limb_t sq[2];
             lmmp_sqr_(sq, &r, 1);
             TEST_CHECK_MSG(sq[1] > 0 && lmmp_perfsqr_2_(sq[0], sq[1]), "perfsqr_2 all clz shifts square true");
-            TEST_CHECK_MSG(lmmp_perfsqr_(sq, 2), "perfsqr n=2 all clz shifts square true");
+            TEST_CHECK_MSG(lmmp_perfsqr_root_(NULL, sq, 2), "perfsqr_root n=2 all clz shifts square true");
+            mp_limb_t root[2] = {0, LIMB_MAX};
+            TEST_CHECK(lmmp_perfsqr_root_(root, sq, 2));
+            TEST_CHECK(root[0] == r && root[1] == 0);
             if (sq[0] > 0) {
                 TEST_CHECK_MSG(!lmmp_perfsqr_2_(sq[0] - 1, sq[1]), "perfsqr_2 square-1 false");
             }
@@ -455,14 +458,14 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
             {0ULL, 1ULL << 62, 2ULL},   // 9 * 2^126，tz==62 且 bit2==0
         };
         for (size_t i = 0; i < ARRAY_SIZE(sq3); ++i) {
-            TEST_CHECK_MSG(lmmp_perfsqr_(sq3[i], 3), "perfsqr n=3 2-adic square true");
+            TEST_CHECK_MSG(lmmp_perfsqr_root_(NULL, sq3[i], 3), "perfsqr_root n=3 2-adic square true");
         }
         const mp_limb_t ns3[][3] = {
             {0ULL, 0ULL, 2ULL},         // 2^129
             {0ULL, 1ULL << 62, 1ULL},   // 5 * 2^126，tz==62 且 bit2==1
         };
         for (size_t i = 0; i < ARRAY_SIZE(ns3); ++i) {
-            TEST_CHECK_MSG(!lmmp_perfsqr_(ns3[i], 3), "perfsqr n=3 2-adic non-square false");
+            TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, ns3[i], 3), "perfsqr_root n=3 2-adic non-square false");
         }
     }
     // 3. 多 limb 完全平方（跨过二级阈值 64 limb 两侧）与平方 ±1
@@ -472,17 +475,32 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
         for (int iter = 0; iter < 6; ++iter) {
             mp_ptr tt = alloc_limbs(nt), sq = alloc_limbs(2 * nt);
             random_limbs(tt, nt, &seed);
+            if (iter & 1)
+                tt[nt - 1] = (tt[nt - 1] >> 32) | 1;
             lmmp_sqr_(sq, tt, nt);
             mp_size_t sn = norm_len(sq, 2 * nt);
-            TEST_CHECK_MSG(lmmp_perfsqr_(sq, sn), "perfsqr square true");
+            TEST_CHECK_MSG(lmmp_perfsqr_root_(NULL, sq, sn), "perfsqr_root square true");
+            mp_size_t cap = sn / 2 + 1;
+            mp_ptr root = alloc_limbs(cap + 1);
+            lmmp_fill_n(root, cap + 1, LIMB_MAX);
+            TEST_CHECK(lmmp_perfsqr_root_(root, sq, sn));
+            TEST_CHECK(mpn_eq(root, cap, tt, nt));
+            TEST_CHECK_EQ(root[cap], LIMB_MAX);
+            if (sq[0] > 1) {
+                --sq[0];
+                TEST_CHECK(!lmmp_perfsqr_root_(root, sq, sn));
+                TEST_CHECK_EQ(root[cap], LIMB_MAX);
+                ++sq[0];
+            }
+            lmmp_free(root);
             if (sq[0] >= 2) {
                 sq[0] -= 1;
                 if (norm_len(sq, sn) == sn) {
-                    TEST_CHECK_MSG(!lmmp_perfsqr_(sq, sn), "perfsqr square-1 false");
+                    TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, sq, sn), "perfsqr_root square-1 false");
                 }
                 sq[0] += 2;
                 if (sq[0] != 0) {
-                    TEST_CHECK_MSG(!lmmp_perfsqr_(sq, sn), "perfsqr square+1 false");
+                    TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, sq, sn), "perfsqr_root square+1 false");
                 }
                 sq[0] -= 1;
             }
@@ -504,7 +522,7 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
             mp_limb_t cy = lmmp_add_1_(modx + 1, modx + 1, sn - 1, 0xFFFFFFFFFFFFULL);
             mp_size_t mn = sn;
             if (cy) { modx[mn++] = cy; }
-            TEST_CHECK_MSG(!lmmp_perfsqr_(modx, mn), "perfsqr rejects sq + (2^48-1)*B");
+            TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, modx, mn), "perfsqr_root rejects sq + (2^48-1)*B");
 
             // + (B^3 - 1) * B
             memcpy(modx, sq, (size_t)sn * sizeof(mp_limb_t));
@@ -514,7 +532,7 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
             (void)bw1;
             mn = sn;
             if (cy1) { modx[mn++] = cy1; }
-            TEST_CHECK_MSG(!lmmp_perfsqr_(modx, mn), "perfsqr rejects sq + (B^3-1)*B");
+            TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, modx, mn), "perfsqr_root rejects sq + (B^3-1)*B");
 
             // + M2 * (B^3 - 1) * B
             memcpy(modx, sq, (size_t)sn * sizeof(mp_limb_t));
@@ -525,19 +543,19 @@ TEST_CASE("numth/perfsqr", perfsqr_ulong_2_and_n) {
                 mp_limb_t dcy = cy2 - bw2;
                 mn = sn;
                 if (dcy) { modx[mn++] = dcy; }
-                TEST_CHECK_MSG(!lmmp_perfsqr_(modx, mn), "perfsqr rejects sq + M2*(B^3-1)*B via sqrt");
+                TEST_CHECK_MSG(!lmmp_perfsqr_root_(NULL, modx, mn), "perfsqr_root rejects sq + M2*(B^3-1)*B via sqrt");
             }
         }
         lmmp_free(tt); lmmp_free(sq); lmmp_free(modx);
     }
-    // 5. 随机非平方：perfsqr_ 与 sqrtrem 余数判据一致
+    // 5. 随机非平方：perfsqr_root_(NULL, ...) 与 sqrtrem 余数判据一致
     const mp_size_t n_values[] = {1, 2, 3, 8, 20, 64, 80};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
         mp_size_t n = n_values[n_index];
         for (int iter = 0; iter < 20; ++iter) {
             mp_ptr x = alloc_limbs(n), dstr = alloc_limbs(n + 2);
             random_limbs(x, n, &seed);
-            bool isp = lmmp_perfsqr_(x, n);
+            bool isp = lmmp_perfsqr_root_(NULL, x, n);
             lmmp_sqrt_(dstr, NULL, x, n, 0);
             mp_size_t sn = n / 2 + 1;
             mp_ptr sq = alloc_limbs(2 * sn + 2);
