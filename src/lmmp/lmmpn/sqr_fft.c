@@ -27,7 +27,7 @@
 #include "mparam.h"
 
 
-static void lmmp_sqr_fermat_recurse_(mp_ptr* pc1, mp_size_t K0, mp_size_t rn, mp_ptr scratch) {
+void lmmp_sqr_fermat_recurse_(mp_ptr* pc1, mp_size_t K0, mp_size_t rn, mp_ptr scratch) {
     if (rn < MUL_FFT_MODF_THRESHOLD) {
         mp_ptr temp_mul = scratch;
         for (mp_size_t i = 0; i < K0; ++i) {
@@ -162,33 +162,5 @@ void lmmp_sqr_mersenne_fft_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t 
 
     lmmp_ifft_(&ctx, pfca, k, n >> (k - 1));
     lmmp_mul_mersenne_recombine_(&ctx, dst, pfca, K, k, M, rn);
-    TEMP_FREE;
-}
-
-void lmmp_sqr_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
-    lmmp_param_assert(na > 0);
-    lmmp_param_assert(dst != NULL && numa != NULL);
-    mp_size_t hn = lmmp_fft_next_size_(na);
-    lmmp_debug_assert(na <= hn);
-    TEMP_DECL;
-    mp_ptr tp = TALLOC_TYPE(hn + 1, mp_limb_t);
-
-    lmmp_sqr_mersenne_fft_(dst, hn, numa, na);
-    lmmp_sqr_fermat_(tp, hn, numa, na);
-
-    mp_limb_t cy = lmmp_shr1add_nc_(dst, dst, tp, hn, tp[hn]);
-    cy <<= LIMB_BITS - 1;
-    dst[hn - 1] += cy;
-    if (dst[hn - 1] < cy)
-        lmmp_inc(dst);
-
-    if (na == hn) {
-        cy = tp[hn] + lmmp_sub_n_(dst + hn, dst, tp, hn);
-        lmmp_dec_1(dst, cy);
-    } else {
-        cy = lmmp_sub_n_(dst + hn, dst, tp, 2 * na - hn);
-        cy = tp[hn] + lmmp_sub_nc_(tp + 2 * na - hn, dst + 2 * na - hn, tp + 2 * na - hn, 2 * hn - (2 * na), cy);
-        cy = lmmp_sub_1_(dst, dst, 2 * na, cy);
-    }
     TEMP_FREE;
 }

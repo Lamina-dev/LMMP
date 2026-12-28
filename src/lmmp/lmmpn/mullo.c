@@ -27,63 +27,6 @@
 #include "lmmp/lmmpn.h"
 
 
-/**
- * @brief mullo 双域 CRT 尾部：由梅森域积与费马域积重构低位乘积
- *        [dst,n] = P mod B^n，其中 P = [numa,n]*[numb,n] mod B^(2n)，
- *        [lp,hn] = P mod B^hn-1（梅森域结果），[hp,hn+1] = P mod B^hn+1（费马域结果）
- * @param dst 输出结果（n 个 limb）
- * @param lp 输入输出：梅森域结果，兼作重构工作区（需 2*n 个 limb 容量；
- *           n==hn 时写入 [hn,2hn)，n<hn 时写入 [hn,2n)）
- * @param hp 输入输出：费马域结果（hn+1 个 limb；n<hn 时 [2n-hn,hn) 段被复写）
- * @param n 低位乘积截断长度
- * @param hn 变换阶数，hn = lmmp_fft_next_size_(n)
- * @warning n>0, n<=hn, sep(dst,[lp|hp]), lp 容量 >= 2*n, hp 容量 >= hn+1
- * @note 先以 shr1add 组合两域残差得 X = ([lp,hn]+[hp,hn+1])/2 的环内表示
- *       （B^hn 在 B^hn-1 意义下 ≡ 1，故 hp 顶 limb 以进位并入），随后按
- *       n==hn（全积重构）或 n<hn（2n 位部分重构）执行分段减法链完成精确 CRT，
- *       减法链的借位在 [lp,2n) 工作区内闭合，不会越界
- */
-static void lmmp_mullo_crt_(mp_ptr dst, mp_ptr lp, mp_ptr hp, mp_size_t n, mp_size_t hn) {
-    mp_limb_t cy = lmmp_shr1add_nc_(lp, lp, hp, hn, hp[hn]);
-    cy <<= LIMB_BITS - 1;
-    lp[hn - 1] += cy;
-    if (lp[hn - 1] < cy)
-        lmmp_inc(lp);
-
-    if (n == hn) {
-        cy = hp[hn] + lmmp_sub_n_(lp + hn, lp, hp, hn);
-        // cy==1 means [hp,hn+1]!=0, then [lp,hn]!=0
-        // cy==2 is impossible since [hp,hn+1] is normalized.
-        // so the following dec won't overflow.
-        lmmp_dec_1(lp, cy);
-    } else {
-        mp_size_t n2 = 2 * n;
-        cy = lmmp_sub_n_(lp + hn, lp, hp, n2 - hn);
-        cy = hp[hn] + lmmp_sub_nc_(hp + n2 - hn, lp + n2 - hn, hp + n2 - hn, 2 * hn - n2, cy);
-        cy = lmmp_sub_1_(lp, lp, n2, cy);
-    }
-    lmmp_copy(dst, lp, n);
-}
-
-void lmmp_mullo_fft_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp_ptr scratch) {
-    lmmp_param_assert(n > 0);
-    mp_size_t hn = lmmp_fft_next_size_(n);
-    lmmp_debug_assert(n <= hn);
-    TEMP_DECL;
-    mp_ptr tp = TALLOC_TYPE(hn + 1, mp_limb_t);
-
-    if (numa == numb) {
-        lmmp_sqr_mersenne_fft_(scratch, hn, numa, n);
-        lmmp_sqr_fermat_(tp, hn, numa, n);
-    } else {
-        lmmp_mul_mersenne_fft_(scratch, hn, numa, n, numb, n);
-        lmmp_mul_fermat_(tp, hn, numa, n, numb, n);
-    }
-
-    lmmp_mullo_crt_(dst, scratch, tp, n, hn);
-    TEMP_FREE;
-}
-
 /*
        <---t---><---m--->
        |--a1---|---a0---|

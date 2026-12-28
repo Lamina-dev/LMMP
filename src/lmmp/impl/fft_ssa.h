@@ -48,9 +48,9 @@ mp_size_t lmmp_fft_best_k_(mp_size_t n);
 mp_size_t lmmp_fft_next_size_(mp_size_t n);
 
 /**
- * @brief 等长 FFT 全乘的半模长 h。仅 h < n 时须补算低 2(n-h) limb。
+ * @brief 等长 FFT 全积或低半积的半模长 h。仅 h < n 时须补算低 2(n-h) limb。
  * @param n 每个输入的 limb 长度，n > 0
- * @warning 仅供无缓存的等长全乘使用。固定模长及缓存计划仍用 lmmp_fft_next_size_。
+ * @warning 仅供无缓存等长乘法和平方使用。固定模长及缓存计划仍用 lmmp_fft_next_size_。
  */
 mp_size_t lmmp_mul_fft_half_size_(mp_size_t n);
 
@@ -69,6 +69,11 @@ mp_size_t lmmp_mersenne_next_size_(mp_size_t n);
  * @return 所需工作区 limb 总数
  */
 mp_size_t lmmp_fft_recurse_limbs_(mp_size_t rn, int nsqr);
+
+/**
+ * @brief 就地平方 K0 个模 B^rn+1 的系数，scratch 需 lmmp_fft_recurse_limbs_(rn, 0) 个 limb。
+ */
+void lmmp_sqr_fermat_recurse_(mp_ptr* pc1, mp_size_t K0, mp_size_t rn, mp_ptr scratch);
 
 /**
  * @brief 费马数模乘法 [dst,rn+1] = [numa,na] * [numb,nb] mod (B^rn + 1)

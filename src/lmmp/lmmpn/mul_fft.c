@@ -37,7 +37,7 @@ typedef struct {
     mp_size_t M;         /* 每块比特数 = (rn * LIMB_BITS) >> k */
     mp_size_t n_bits;    /* 扩展系数比特长 n */
     mp_size_t lenw;      /* = n_bits / LIMB_BITS，nlen = lenw + 1 */
-    mp_size_t rec_limbs; /* 点乘递归工作区 limb 总数（nsqr = 1） */
+    mp_size_t rec_limbs; /* 点乘或平方递归工作区 limb 总数 */
     mp_ptr*   pfcb;      /* 指向同一独立块内的 K 个只读变换谱指针表 */
 } lmmp_ssa_spec_t;
 
@@ -64,7 +64,7 @@ static inline mp_size_t ssa_spec_limbs_(const lmmp_ssa_spec_t* s) {
     return nlen + ((nlen + 1) << s->k);
 }
 
-static void ssa_fermat_spec_init_(lmmp_ssa_spec_t* s, mp_size_t rn) {
+static void ssa_fermat_spec_init_(lmmp_ssa_spec_t* s, mp_size_t rn, int sqr) {
     mp_size_t N = rn * LIMB_BITS;
     mp_size_t k = lmmp_fft_best_k_(rn);
     mp_size_t K = ((mp_size_t)1) << k;
@@ -79,11 +79,11 @@ static void ssa_fermat_spec_init_(lmmp_ssa_spec_t* s, mp_size_t rn) {
     s->M = M;
     s->n_bits = n;
     s->lenw = n / LIMB_BITS;
-    s->rec_limbs = lmmp_fft_recurse_limbs_(s->lenw, 1);
+    s->rec_limbs = lmmp_fft_recurse_limbs_(s->lenw, !sqr);
     s->pfcb = NULL;
 }
 
-static void ssa_mersenne_spec_init_(lmmp_ssa_spec_t* s, mp_size_t rn) {
+static void ssa_mersenne_spec_init_(lmmp_ssa_spec_t* s, mp_size_t rn, int sqr) {
     mp_size_t N = rn * LIMB_BITS;
     mp_size_t k = lmmp_fft_best_k_(rn);
     mp_size_t K = ((mp_size_t)1) << k;
@@ -98,7 +98,7 @@ static void ssa_mersenne_spec_init_(lmmp_ssa_spec_t* s, mp_size_t rn) {
     s->M = M;
     s->n_bits = n;
     s->lenw = n / LIMB_BITS;
-    s->rec_limbs = lmmp_fft_recurse_limbs_(s->lenw, 1);
+    s->rec_limbs = lmmp_fft_recurse_limbs_(s->lenw, !sqr);
     s->pfcb = NULL;
 }
 
@@ -210,30 +210,35 @@ static void lmmp_mul_fermat_recurse_(mp_ptr* pc1, mp_ptr* pc2, mp_size_t K0, mp_
     }
 }
 
-/* 普通模乘同时保存两个变换谱，临时系数与下层点乘区各保留一份。 */
-static inline mp_size_t ssa_pair_limbs_(const lmmp_ssa_spec_t* s) {
-    return (s->lenw + 1) + ((s->lenw + 2) << (s->k + 1)) + s->rec_limbs;
+/* 平方从顶层到递归点乘都只保留一个变换谱。 */
+static inline mp_size_t ssa_pair_limbs_(const lmmp_ssa_spec_t* s, int sqr) {
+    return (s->lenw + 1) + ((s->lenw + 2) << (s->k + !sqr)) + s->rec_limbs;
 }
 
-/* 两个输入都完成提取后才写 dst，允许 dst 与任一输入同址。 */
+/* 输入提取完毕后才写 dst，允许 dst 与任一输入同址。 */
 static void ssa_pair_mul_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
-                          const lmmp_ssa_spec_t* s, mp_ptr work, int fermat) {
+                          const lmmp_ssa_spec_t* s, mp_ptr work, int fermat, int sqr) {
     mp_size_t K = ((mp_size_t)1) << s->k;
     mp_size_t nlen = s->lenw + 1;
     mp_size_t stride = (nlen + 1) << s->k;
     lmmp_fft_ctx_t ctx = {work, s->lenw};
     mp_ptr* pfca = (mp_ptr*)(work + nlen);
-    mp_ptr* pfcb = pfca + stride;
 
-    if (fermat) {
+    if (fermat)
         ssa_extract_fermat_(&ctx, pfca, numa, na, s);
-        ssa_extract_fermat_(&ctx, pfcb, numb, nb, s);
-    } else {
+    else
         ssa_extract_mersenne_(&ctx, pfca, numa, na, s);
-        ssa_extract_mersenne_(&ctx, pfcb, numb, nb, s);
-    }
 
-    lmmp_mul_fermat_recurse_(pfca, pfcb, K, s->lenw, work + nlen + 2 * stride);
+    if (sqr) {
+        lmmp_sqr_fermat_recurse_(pfca, K, s->lenw, work + nlen + stride);
+    } else {
+        mp_ptr* pfcb = pfca + stride;
+        if (fermat)
+            ssa_extract_fermat_(&ctx, pfcb, numb, nb, s);
+        else
+            ssa_extract_mersenne_(&ctx, pfcb, numb, nb, s);
+        lmmp_mul_fermat_recurse_(pfca, pfcb, K, s->lenw, work + nlen + 2 * stride);
+    }
     lmmp_ifft_(&ctx, pfca, s->k, s->n_bits >> (s->k - 1));
     if (fermat) {
         lmmp_mul_fermat_recombine_(&ctx, dst, pfca, K, s->k, s->n_bits, s->M, s->rn);
@@ -248,19 +253,19 @@ static void ssa_pair_mul_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr nu
 
 void lmmp_mul_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb) {
     lmmp_ssa_spec_t s;
-    ssa_fermat_spec_init_(&s, rn);
+    ssa_fermat_spec_init_(&s, rn, 0);
     TEMP_DECL;
-    mp_ptr work = TALLOC_TYPE(ssa_pair_limbs_(&s), mp_limb_t);
-    ssa_pair_mul_(dst, numa, na, numb, nb, &s, work, 1);
+    mp_ptr work = TALLOC_TYPE(ssa_pair_limbs_(&s, 0), mp_limb_t);
+    ssa_pair_mul_(dst, numa, na, numb, nb, &s, work, 1, 0);
     TEMP_FREE;
 }
 
 void lmmp_mul_mersenne_fft_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb) {
     lmmp_ssa_spec_t s;
-    ssa_mersenne_spec_init_(&s, rn);
+    ssa_mersenne_spec_init_(&s, rn, 0);
     TEMP_DECL;
-    mp_ptr work = TALLOC_TYPE(ssa_pair_limbs_(&s), mp_limb_t);
-    ssa_pair_mul_(dst, numa, na, numb, nb, &s, work, 0);
+    mp_ptr work = TALLOC_TYPE(ssa_pair_limbs_(&s, 0), mp_limb_t);
+    ssa_pair_mul_(dst, numa, na, numb, nb, &s, work, 0, 0);
     TEMP_FREE;
 }
 
@@ -307,7 +312,7 @@ lmmp_mul_plan_t lmmp_mul_mersenne_plan_create_(mp_size_t rn, mp_srcptr numb, mp_
     lmmp_param_assert(lmmp_fft_next_size_(rn) == rn);
 
     lmmp_ssa_spec_t s;
-    ssa_mersenne_spec_init_(&s, rn);
+    ssa_mersenne_spec_init_(&s, rn, 0);
     mp_size_t nlen = s.lenw + 1;
     mp_size_t spec_limbs = ssa_spec_limbs_(&s);
     size_t hdr_bytes = lmmp_mul_plan_hdr_bytes_();
@@ -361,7 +366,7 @@ void lmmp_mul_mersenne_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp
 */
 mp_size_t lmmp_mul_fft_half_size_(mp_size_t n) {
     /* 补偿走 mullo_dc_ 时，其内部全乘比该阈值小，不能再选短模长。
-       更长的补偿直调 mullo_fft_，使用固定模长的双域算法。 */
+       平方补偿也受此限制，更长的补偿直接指定标准半模长。 */
     if (n < MULLO_DC_THRESHOLD)
         return lmmp_fft_next_size_(n);
 
@@ -389,35 +394,39 @@ static inline void ssa_fold_fermat_(mp_ptr dst, mp_srcptr src, mp_size_t n, mp_s
         lmmp_inc(dst);
 }
 
-/* 两域复用 work。仅短模长时 nb > h，此时 [dst+h,h+1] 可暂存第二个输入的余数。 */
-static void lmmp_mul_fft_mods_(mp_ptr dst, mp_ptr tp, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
-                               const lmmp_ssa_spec_t* sm, const lmmp_ssa_spec_t* sf, mp_ptr work) {
+/* 两域复用 work。短模长乘法另用 [u+h,h+1] 依次保存第二个输入的两个余数。 */
+static void lmmp_mul_fft_mods_(mp_ptr u, mp_ptr v, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
+                               const lmmp_ssa_spec_t* sm, const lmmp_ssa_spec_t* sf, mp_ptr work, int sqr) {
     mp_size_t h = sm->rn;
     if (na > h)
-        ssa_fold_mersenne_(dst, numa, na, h);
-    if (nb > h)
-        ssa_fold_mersenne_(dst + h, numb, nb, h);
-    ssa_pair_mul_(dst, na > h ? dst : numa, LMMP_MIN(na, h), nb > h ? dst + h : numb, LMMP_MIN(nb, h),
-                  sm, work, 0);
+        ssa_fold_mersenne_(u, numa, na, h);
+    if (!sqr && nb > h)
+        ssa_fold_mersenne_(u + h, numb, nb, h);
+    ssa_pair_mul_(u, na > h ? u : numa, LMMP_MIN(na, h), nb > h ? u + h : numb, LMMP_MIN(nb, h),
+                  sm, work, 0, sqr);
 
     if (na > h)
-        ssa_fold_fermat_(tp, numa, na, h);
-    if (nb > h)
-        ssa_fold_fermat_(dst + h, numb, nb, h);
-    ssa_pair_mul_(tp, na > h ? tp : numa, na > h ? h + 1 : na, nb > h ? dst + h : numb, nb > h ? h + 1 : nb,
-                  sf, work, 1);
+        ssa_fold_fermat_(v, numa, na, h);
+    if (!sqr && nb > h)
+        ssa_fold_fermat_(u + h, numb, nb, h);
+    ssa_pair_mul_(v, na > h ? v : numa, na > h ? h + 1 : na, nb > h ? u + h : numb, nb > h ? h + 1 : nb,
+                  sf, work, 1, sqr);
+}
+
+/* 两域半和 X，尚未扣除 X-V 的借位。B^h 在梅森域中等于 1。 */
+static inline void ssa_half_sum_(mp_ptr x, mp_srcptr u, mp_srcptr v, mp_size_t h) {
+    mp_limb_t cy = lmmp_shr1add_nc_(x, u, v, h, v[h]) << (LIMB_BITS - 1);
+    x[h - 1] += cy;
+    if (x[h - 1] < cy)
+        lmmp_inc(x);
 }
 
 /**
  * @brief 从双域残差重构 [dst,nab]。短模长时 nab = 2*hn，结果是模 B^(2hn)-1 的余数。
  */
 static void lmmp_mul_fft_crt_(mp_ptr dst, mp_ptr tp, mp_size_t hn, mp_size_t nab) {
-    mp_limb_t cy = lmmp_shr1add_nc_(dst, dst, tp, hn, tp[hn]);
-    cy <<= LIMB_BITS - 1;
-    dst[hn - 1] += cy;
-    if (dst[hn - 1] < cy)
-        lmmp_inc(dst);
-
+    ssa_half_sum_(dst, dst, tp, hn);
+    mp_limb_t cy;
     if (nab == 2 * hn) {
         cy = tp[hn] + lmmp_sub_n_(dst + hn, dst, tp, hn);
         lmmp_dec_1(dst, cy);
@@ -428,55 +437,132 @@ static void lmmp_mul_fft_crt_(mp_ptr dst, mp_ptr tp, mp_size_t hn, mp_size_t nab
     }
 }
 
+static inline int ssa_crt_borrow_(mp_srcptr x, mp_srcptr v, mp_size_t h) {
+    return v[h] || lmmp_cmp_(x, v, h) < 0;
+}
+
+/* h > n 时用 u 保留完整的 X 以比较借位，其余情况直接写 dst。 */
+static void ssa_low_crt_(mp_ptr dst, mp_ptr u, mp_srcptr v, mp_srcptr lo, mp_size_t n, mp_size_t h) {
+    mp_ptr x = h > n ? u : dst;
+    ssa_half_sum_(x, u, v, h);
+    if (h >= n) {
+        if (ssa_crt_borrow_(x, v, h))
+            lmmp_sub_1_(dst, x, n, 1);
+        else if (x != dst)
+            lmmp_copy(dst, x, n);
+        return;
+    }
+
+    /*
+        高半 X-V 只有低 d=n-h 个 limb 属于输出。设 e=[X<V]，L=[lo,t]。
+        CRT 和补偿合计扣除 e+q，其中 q=([x,t]-e-L) mod B^t。
+        [x,t] 与 L 不等时大小关系直接决定借位；相等时 e+q 为 0 或 B^t，必须检查 e。
+        先取出高半低段，再用 L 覆盖 [x,t]，借位只在剩余输出内传播。
+    */
+    mp_size_t d = n - h, t = 2 * d;
+    int cmp = lmmp_cmp_(x, lo, t);
+    int borrow = cmp < 0 || (cmp == 0 && ssa_crt_borrow_(x, v, h));
+    lmmp_sub_n_(dst + h, x, v, d);
+    lmmp_copy(dst, lo, t);
+    if (borrow)
+        lmmp_sub_1_(dst + t, dst + t, n - t, 1);
+}
+
 /*
     [dst,2h] = R = P mod (B^(2h)-1)，t = 2(n-h)。因 P <= (B^n-1)^2 < B^t (B^(2h)-1)，
     卷绕次数 q = (R-P) mod B^t 唯一。写入高段 q、低段 P mod B^t，再从中段扣除借位。
     借位非零时 q 必非零，传播不会越过 [dst,2n]。
 */
-static void ssa_recover_product_(mp_ptr dst, mp_ptr tp, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp_size_t h) {
-    mp_size_t t = 2 * (n - h);
-    lmmp_debug_assert(t > 0 && t <= h / 3);
-    /* CRT 后的 tp 依次放低积和 2t limb 工作区。 */
-    if (numa == numb && t < SQRLO_DC_THRESHOLD)
-        lmmp_sqrlo_dc_(tp, numa, tp + t, t);
-    else if (numa != numb && t < MULLO_DC_THRESHOLD)
-        lmmp_mullo_dc_(tp, numa, numb, tp + t, t);
-    else
-        lmmp_mullo_fft_(tp, numa, numb, t, tp + t);
-
-    mp_limb_t borrow = lmmp_sub_n_(dst + 2 * h, dst, tp, t);
-    lmmp_copy(dst, tp, t);
+static void ssa_recover_product_(mp_ptr dst, mp_srcptr lo, mp_size_t h, mp_size_t t) {
+    mp_limb_t borrow = lmmp_sub_n_(dst + 2 * h, dst, lo, t);
+    lmmp_copy(dst, lo, t);
     if (borrow)
         lmmp_dec(dst + t);
+}
+
+static void ssa_compensate_(mp_ptr lo, mp_srcptr numa, mp_srcptr numb, mp_size_t t, mp_size_t avail);
+
+/*
+    h 由调用方指定。全积用 dst 存梅森余数，低半积用 [scratch,2*na]，允许 dst == scratch。
+    仅补偿调用能提供更长的 scratch，尾部足够时同时容纳费马余数和两域共用的工作区。
+*/
+static void ssa_dual_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
+                      mp_size_t h, mp_ptr scratch, mp_size_t scratch_limbs) {
+    int sqr = na == nb && numa == numb;
+    lmmp_ssa_spec_t sm, sf;
+    ssa_mersenne_spec_init_(&sm, h, sqr);
+    ssa_fermat_spec_init_(&sf, h, sqr);
+    mp_size_t limbs = LMMP_MAX(ssa_pair_limbs_(&sm, sqr), ssa_pair_limbs_(&sf, sqr));
+    mp_size_t need = h + 1 + limbs;
+    lmmp_debug_assert(!scratch || (na == nb && scratch_limbs >= 2 * na));
+    TEMP_DECL;
+    mp_ptr v = scratch && scratch_limbs - 2 * na >= need ? scratch + 2 * na : TALLOC_TYPE(need, mp_limb_t);
+    mp_ptr work = v + h + 1;
+    mp_ptr u = scratch ? scratch : dst;
+    lmmp_mul_fft_mods_(u, v, numa, na, numb, nb, &sm, &sf, work, sqr);
+
+    mp_size_t t = 0;
+    if (nb > h) {
+        lmmp_debug_assert(na == nb && sm.lenw == sf.lenw);
+        t = 2 * (na - h);
+        lmmp_debug_assert(t > 0 && t < na && t <= h / 3 && limbs >= h);
+    }
+    if (scratch) {
+        /* 低半积仍需 u 和 v，在覆盖输入前用空闲的 work 算完补偿。 */
+        if (t)
+            ssa_compensate_(work, numa, numb, t, limbs);
+        ssa_low_crt_(dst, u, v, work, na, h);
+    } else {
+        lmmp_mul_fft_crt_(dst, v, h, LMMP_MIN(na + nb, 2 * h));
+        if (t) {
+            /* 全积 CRT 后可连同 v 一起复用。 */
+            ssa_compensate_(v, numa, numb, t, need);
+            ssa_recover_product_(dst, v, h, t);
+        }
+    }
+    TEMP_FREE;
+}
+
+/* [lo,avail] 前 t 个 limb 放低积，余下至少 2t 个 limb 作工作区。
+   分治低平方还会调用 mullo_dc_ 计算交叉项，故两种分治都要求
+   t < MULLO_DC_THRESHOLD，保证内部全乘、平方不能再缩短。
+   长补偿直接指定标准半模长，只做普通低半 CRT。 */
+static void ssa_compensate_(mp_ptr lo, mp_srcptr numa, mp_srcptr numb, mp_size_t t, mp_size_t avail) {
+    lmmp_debug_assert(t > 0 && t <= avail / 3);
+    if (t >= MULLO_DC_THRESHOLD || (numa == numb && t >= SQRLO_DC_THRESHOLD))
+        ssa_dual_(lo, numa, t, numb, t, lmmp_fft_next_size_(t), lo + t, avail - t);
+    else if (numa == numb)
+        lmmp_sqrlo_dc_(lo, numa, lo + t, t);
+    else
+        lmmp_mullo_dc_(lo, numa, numb, lo + t, t);
 }
 
 void lmmp_mul_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb) {
     lmmp_param_assert(na > 0 && nb > 0);
     lmmp_param_assert(na >= nb);
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
-    mp_size_t hn = na == nb ? lmmp_mul_fft_half_size_(na) : lmmp_fft_next_size_((na + nb + 1) >> 1);
-    lmmp_assert(na + nb > hn);
+    mp_size_t h = na == nb ? lmmp_mul_fft_half_size_(na) : lmmp_fft_next_size_((na + nb + 1) >> 1);
+    lmmp_assert(na + nb > h);
+    ssa_dual_(dst, numa, na, numb, nb, h, NULL, 0);
+}
 
-    lmmp_ssa_spec_t sm, sf;
-    ssa_mersenne_spec_init_(&sm, hn);
-    ssa_fermat_spec_init_(&sf, hn);
-    mp_size_t limbs = LMMP_MAX(ssa_pair_limbs_(&sm), ssa_pair_limbs_(&sf));
-    TEMP_DECL;
-    mp_ptr tp = TALLOC_TYPE(hn + 1 + limbs, mp_limb_t);
-    lmmp_mul_fft_mods_(dst, tp, numa, na, numb, nb, &sm, &sf, tp + hn + 1);
-    lmmp_mul_fft_crt_(dst, tp, hn, LMMP_MIN(na + nb, 2 * hn));
-    if (nb > hn) {
-        lmmp_debug_assert(na == nb && sm.lenw == sf.lenw);
-        ssa_recover_product_(dst, tp, numa, numb, na, hn);
-    }
-    TEMP_FREE;
+void lmmp_sqr_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
+    lmmp_param_assert(na > 0);
+    lmmp_param_assert(dst != NULL && numa != NULL);
+    ssa_dual_(dst, numa, na, numa, na, lmmp_mul_fft_half_size_(na), NULL, 0);
+}
+
+void lmmp_mullo_fft_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp_ptr scratch) {
+    lmmp_param_assert(n > 0);
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL && scratch != NULL);
+    ssa_dual_(dst, numa, n, numb, n, lmmp_mul_fft_half_size_(n), scratch, 2 * n);
 }
 
 static lmmp_mul_plan_t ssa_dual_plan_create_(mp_size_t hn, mp_srcptr numb, mp_size_t nb,
                                              lmmp_plan_kind_t kind, mp_size_t aux) {
     lmmp_ssa_spec_t sm, sf;
-    ssa_mersenne_spec_init_(&sm, hn);
-    ssa_fermat_spec_init_(&sf, hn);
+    ssa_mersenne_spec_init_(&sm, hn, 0);
+    ssa_fermat_spec_init_(&sf, hn, 0);
     mp_size_t m_limbs = ssa_spec_limbs_(&sm);
     mp_size_t f_limbs = ssa_spec_limbs_(&sf);
     size_t hdr_bytes = lmmp_mul_plan_hdr_bytes_();
