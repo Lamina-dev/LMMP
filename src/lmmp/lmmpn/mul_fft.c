@@ -28,6 +28,9 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 
+/*
+FIXME: 整理ssa的逻辑，部分函数需要补写注释
+*/
 
 LMMP_VECT_CONSERVATIVE
 
@@ -50,6 +53,7 @@ struct lmmp_mul_plan_s {
         struct {
             lmmp_ssa_spec_t primary;   /* MERSENNE 单域，或 FULL/MULLO 的梅森域 */
             lmmp_ssa_spec_t secondary; /* 仅 FULL/MULLO 有效：费马域 */
+            mp_ptr          comp_lo;   /* 缩短 MULLO 计划缓存的 numb 低 t limb，其余为 NULL */
         } ssa;
     } u;
 };
@@ -560,6 +564,9 @@ void lmmp_mullo_fft_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp
 
 static lmmp_mul_plan_t ssa_dual_plan_create_(mp_size_t hn, mp_srcptr numb, mp_size_t nb,
                                              lmmp_plan_kind_t kind, mp_size_t aux) {
+    mp_size_t t = nb > hn ? 2 * (nb - hn) : 0;
+    lmmp_debug_assert(t == 0 || (kind == LMMP_PLAN_MULLO && t < nb && t <= hn / 3));
+
     lmmp_ssa_spec_t sm, sf;
     ssa_mersenne_spec_init_(&sm, hn, 0);
     ssa_fermat_spec_init_(&sf, hn, 0);
@@ -568,18 +575,31 @@ static lmmp_mul_plan_t ssa_dual_plan_create_(mp_size_t hn, mp_srcptr numb, mp_si
     size_t hdr_bytes = lmmp_mul_plan_hdr_bytes_();
 
     mp_byte_t* raw = (mp_byte_t*)lmmp_temp_alloc_independent(
-        hdr_bytes + lmmp_alloc_bytes(m_limbs + f_limbs, sizeof(mp_limb_t)));
+        hdr_bytes + lmmp_alloc_bytes(m_limbs + f_limbs + t, sizeof(mp_limb_t)));
     lmmp_mul_plan_t plan = (lmmp_mul_plan_t)raw;
     mp_ptr base = (mp_ptr)(raw + hdr_bytes);
 
     sm.pfcb = (mp_ptr*)(base + sm.lenw + 1);
     lmmp_fft_ctx_t m_ctx = {base, sm.lenw};
-    ssa_extract_mersenne_(&m_ctx, sm.pfcb, numb, nb, &sm);
-
     mp_ptr fbase = base + m_limbs;
     sf.pfcb = (mp_ptr*)(fbase + sf.lenw + 1);
     lmmp_fft_ctx_t f_ctx = {fbase, sf.lenw};
-    ssa_extract_fermat_(&f_ctx, sf.pfcb, numb, nb, &sf);
+
+    mp_ptr comp_lo = NULL;
+    if (t != 0) {
+        comp_lo = fbase + f_limbs;
+        lmmp_copy(comp_lo, numb, t);
+        TEMP_DECL;
+        mp_ptr fold = TALLOC_TYPE(hn + 1, mp_limb_t);
+        ssa_fold_mersenne_(fold, numb, nb, hn);
+        ssa_extract_mersenne_(&m_ctx, sm.pfcb, fold, hn, &sm);
+        ssa_fold_fermat_(fold, numb, nb, hn);
+        ssa_extract_fermat_(&f_ctx, sf.pfcb, fold, hn + 1, &sf);
+        TEMP_FREE;
+    } else {
+        ssa_extract_mersenne_(&m_ctx, sm.pfcb, numb, nb, &sm);
+        ssa_extract_fermat_(&f_ctx, sf.pfcb, numb, nb, &sf);
+    }
 
     plan->backend = LMMP_MUL_BACKEND_SSA;
     plan->kind = (mp_hlimb_t)kind;
@@ -587,6 +607,7 @@ static lmmp_mul_plan_t ssa_dual_plan_create_(mp_size_t hn, mp_srcptr numb, mp_si
     plan->aux = aux;
     plan->u.ssa.primary = sm;
     plan->u.ssa.secondary = sf;
+    plan->u.ssa.comp_lo = comp_lo;
     return plan;
 }
 
@@ -638,8 +659,7 @@ void lmmp_mul_fft_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp_mul_
 
 lmmp_mul_plan_t lmmp_mullo_plan_create_(mp_srcptr numb, mp_size_t n) {
     lmmp_param_assert(numb != NULL && n > 0);
-    mp_size_t hn = lmmp_fft_next_size_(n);
-    lmmp_debug_assert(n <= hn);
+    mp_size_t hn = lmmp_mul_fft_half_size_(n);
     return ssa_dual_plan_create_(hn, numb, n, LMMP_PLAN_MULLO, n);
 }
 
@@ -653,15 +673,25 @@ void lmmp_mullo_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_ptr scratch, lmmp_mul_
 
     mp_size_t m_work = ssa_spec_limbs_(sm) + sm->rec_limbs;
     mp_size_t f_work = ssa_spec_limbs_(sf) + sf->rec_limbs;
+    mp_size_t work_limbs = LMMP_MAX(m_work, f_work);
 
     TEMP_DECL;
-    mp_ptr tp = TALLOC_TYPE((hn + 1) + LMMP_MAX(m_work, f_work), mp_limb_t);
+    mp_ptr tp = TALLOC_TYPE((hn + 1) + work_limbs, mp_limb_t);
     mp_ptr work = tp + (hn + 1);
 
-    ssa_mersenne_exec_work_(scratch, numa, n, sm, work);
-    ssa_fermat_exec_work_(tp, numa, n, sf, work);
-    lmmp_mul_fft_crt_(scratch, tp, hn, 2 * n);
-    lmmp_copy(dst, scratch, n);
+    mp_size_t t = n > hn ? 2 * (n - hn) : 0;
+    if (t != 0) {
+        lmmp_debug_assert(plan->u.ssa.comp_lo != NULL && t < n && t <= hn / 3 && work_limbs >= 3 * t);
+        ssa_fold_mersenne_(scratch, numa, n, hn);
+        ssa_mersenne_exec_work_(scratch, scratch, hn, sm, work);
+        ssa_fold_fermat_(tp, numa, n, hn);
+        ssa_fermat_exec_work_(tp, tp, hn + 1, sf, work);
+        ssa_compensate_(work, numa, plan->u.ssa.comp_lo, t, work_limbs);
+    } else {
+        ssa_mersenne_exec_work_(scratch, numa, n, sm, work);
+        ssa_fermat_exec_work_(tp, numa, n, sf, work);
+    }
+    ssa_low_crt_(dst, scratch, tp, t ? work : NULL, n, hn);
     TEMP_FREE;
 }
 

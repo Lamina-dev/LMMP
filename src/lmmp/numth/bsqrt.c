@@ -186,10 +186,11 @@ bool lmmp_bsqrt_(mp_ptr x, mp_srcptr np, mp_size_t n, mp_ptr tp, mp_size_t s) {
         tmp[h - 1] ^= extra << 63;
 
         /* x' = x+B^p z。整倍增时 B^p z^2/2 还贡献 z 的最低位。 */
+        lmmp_mul_plan_t plan = NULL;
         if (h == 1)
             x[p] = tmp[0] * inv[0];
         else
-            lmmp_mullo_n_plan_(x + p, tmp, inv, h, scratch, 1, NULL);
+            lmmp_mullo_n_plan_(x + p, tmp, inv, h, scratch, q < m ? 2 : 1, q < m ? &plan : NULL);
         if (h == p)
             x[q - 1] ^= x[p] << 63;
         if (q == m)
@@ -200,10 +201,11 @@ bool lmmp_bsqrt_(mp_ptr x, mp_srcptr np, mp_size_t n, mp_ptr tp, mp_size_t s) {
         if (h == 1) {
             inv[p] = 0 - inv[0] * tmp[0];
         } else {
-            lmmp_mullo_n_plan_(inv + p, tmp, inv, h, scratch, 1, NULL);
+            lmmp_mullo_n_plan_(inv + p, tmp, inv, h, scratch, 2, &plan);
             lmmp_not_(inv + p, inv + p, h);
             (void)lmmp_add_1_(inv + p, inv + p, h, 1);
         }
+        lmmp_mul_plan_free_(plan);
         p = q;
     }
 #if LMMP_DEBUG_ASSERT_CHECK == 1

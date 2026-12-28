@@ -436,8 +436,80 @@ TEST_CASE("lmmpn/mul_partial", sqr_hi_known_lo) {
     TEST_CHECK(aligned && padded && borrow);
 }
 
+TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
+    mp_limb_t seed = 0x3c6ef372fe94f82bULL;
+    const mp_size_t sizes[] = {
+        MULLO_DC_THRESHOLD - 1, MULLO_DC_THRESHOLD, 8192, 8193, 16384, 16385, 25000
+#ifdef NDEBUG
+        , 69536
+#endif
+    };
+    bool saw_short = false, saw_std = false;
+    for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); ++si) {
+        mp_size_t n = sizes[si];
+        mp_size_t hn = lmmp_mul_fft_half_size_(n);
+        if (hn < n)
+            saw_short = true;
+        else
+            saw_std = true;
+        mp_ptr a = malloc((size_t)(n + 2) * sizeof(mp_limb_t));
+        mp_ptr b = malloc((size_t)(n + 2) * sizeof(mp_limb_t));
+        mp_ptr b_copy = malloc((size_t)(n + 2) * sizeof(mp_limb_t));
+        mp_ptr ref = malloc((size_t)(n + 2) * sizeof(mp_limb_t));
+        mp_ptr dst = malloc((size_t)(n + 2) * sizeof(mp_limb_t));
+        mp_ptr scr = malloc((size_t)(2 * n + 2) * sizeof(mp_limb_t));
+        TEST_CHECK(a && b && b_copy && ref && dst && scr);
+
+        /* 随机输入：创建后立即覆写 b，确保 comp_lo 独立拷贝生效且可多次复用。 */
+        mp_fill_rand(b, n, &seed);
+        lmmp_copy(b_copy, b, n);
+        lmmp_mul_plan_t plan = lmmp_mullo_plan_create_(b, n);
+        mp_fill_all(b, n, (mp_limb_t)0x5555555555555555ULL);
+        for (int iter = 0; iter < 2; ++iter) {
+            mp_fill_rand(a, n, &seed);
+            lmmp_mullo_fft_(ref, a, b_copy, n, scr);
+            mp_set_canary(dst, n);
+            mp_set_canary(scr, 2 * n);
+            lmmp_mullo_plan_exec_(dst, a, scr, plan);
+            TEST_CHECK(mp_check_canary(dst, n) && mp_check_canary(scr, 2 * n));
+            TEST_CHECK_EQ(lmmp_cmp_(dst, ref, n), 0);
+        }
+        lmmp_mul_plan_free_(plan);
+
+        /* 边界输入：覆盖 ssa_low_crt_ 中 x == lo 且 e = 0 / e = 1 的借位分支。 */
+        if (n <= 25000) {
+            for (int pat = 0; pat < 3; ++pat) {
+                mp_fill_all(a, n, pat == 0 ? 0 : LIMB_MAX);
+                mp_fill_all(b, n, pat == 1 ? LIMB_MAX : 0);
+                if (pat != 1)
+                    b[0] = 1;
+                if (pat == 0)
+                    a[0] = 1;
+                lmmp_copy(b_copy, b, n);
+                lmmp_mullo_fft_(ref, a, b_copy, n, scr);
+                plan = lmmp_mullo_plan_create_(b, n);
+                mp_fill_all(b, n, (mp_limb_t)0xAAAAAAAAAAAAAAAAULL);
+                mp_set_canary(dst, n);
+                mp_set_canary(scr, 2 * n);
+                lmmp_mullo_plan_exec_(dst, a, scr, plan);
+                TEST_CHECK(mp_check_canary(dst, n) && mp_check_canary(scr, 2 * n));
+                TEST_CHECK_EQ(lmmp_cmp_(dst, ref, n), 0);
+                lmmp_mul_plan_free_(plan);
+            }
+        }
+        free(a);
+        free(b);
+        free(b_copy);
+        free(ref);
+        free(dst);
+        free(scr);
+    }
+    TEST_CHECK(saw_short && saw_std);
+}
+
 void test_mul_partial(void) {
     TEST_RUN("lmmpn/mul_partial", sqr_hi_known_lo);
+    TEST_RUN("lmmpn/mul_partial", mullo_plan_shortened);
     TEST_RUN("lmmpn/mul_partial", should_cache_model);
     TEST_RUN("lmmpn/mul_partial", mul_n_and_mullo_plan);
     TEST_RUN("lmmpn/mul_partial", mul_hi_known_lo_modes);
