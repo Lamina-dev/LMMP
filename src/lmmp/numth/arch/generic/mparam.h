@@ -22,6 +22,10 @@
 
 // 平方根计算中，无余数且极度不平衡（nf >= 此值*na）时切换牛顿逆平方路径的斜率阈值
 #define SQRT_INVNEWTON_K_THRESHOLD 20
+// 完全平方精确终验中，奇数输入长度低于此阈值时改用逐列 2-adic 开方（generic 待实测）
+#define PERFSQR_SQRT_THRESHOLD 98
+// 完全平方精确终验中，奇数输入长度达到此阈值时改用双变量 2-adic 提升加梅森模平方验算（generic 待实测）
+#define PERFSQR_BSQRT_THRESHOLD 4096
 // 立方根计算中牛顿路径的分派阈值（double）：无余数且根长 limb 数 ns >= C*exp(na/A0) 时切换
 // 牛顿逆立方根路径，即 na/A0 + ln(C) <= ln(ns)；A0 是整数部 limb 数的增长尺度，
 // na 每增加 A0，分界根长放大 e 倍

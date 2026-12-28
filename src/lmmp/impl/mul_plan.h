@@ -169,6 +169,17 @@ void lmmp_mullo_n_plan_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n,
                         mp_ptr scratch, mp_size_t repeats, lmmp_mul_plan_t* plan);
 
 /**
+ * @brief 已知 [lo,n] = [numa,n]^2 mod B^n，求 [dst,n] = floor([numa,n]^2 / B^n)
+ * @param dst 输出高半平方，长度为 n limb
+ * @param numa 被平方数，长度为 n limb
+ * @param n 被平方数与输出的 limb 长度
+ * @param lo 平方的精确低 n limb
+ * @param tp 工作缓冲区，长度至少为 2*n limb
+ * @warning n>0, sep(dst,[numa|lo|tp]), sep(tp,[numa|lo])
+ */
+void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo, mp_ptr tp);
+
+/**
  * @brief 已知低 nb limb 约束，精确求高 na limb（P = [fixed,na] * [var,nb]）
  * @param dst 输出缓冲区，长度至少为 na
  * @param fixed 固定操作数指针，长度为 na（计划复用时缓存此侧）

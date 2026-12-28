@@ -73,6 +73,8 @@ LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_RESIDUE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_BASECASE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_DIVEXACT_BIDIRECTIONAL_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_BINVERT_UNBALANCE_SLOPE_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_PERFSQR_SQRT_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_PERFSQR_BSQRT_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_SQRT_INVNEWTON_K_THRESHOLD;
 LMMP_API extern double lmmp_tune_CBRT_INVNEWTON_EXP_SCALE;
 LMMP_API extern double lmmp_tune_CBRT_INVNEWTON_MIN_ROOT;

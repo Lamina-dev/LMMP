@@ -521,7 +521,26 @@ TEST_CASE("numth/perfpow", perfpow_n_boundaries) {
     lmmp_free(pw);
 }
 
+TEST_CASE("numth/perfpow", perfpow_repeated_squares) {
+    /* 底数恰含一个因子 3，最大幂次已知。连续提取平方根后还须提取奇次幂。 */
+    const mp_limb_t exps[] = {2, 4, 8, 12, 24, 32};
+    for (size_t i = 0; i < ARRAY_SIZE(exps); ++i) {
+        mp_size_t bn = i == 4 ? 345 : 3;
+        mp_ptr base = alloc_limbs(bn);
+        lmmp_zero(base, bn);
+        base[bn - 1] = 3;
+        base[0] = 3; /* B ≡ 1 (mod 3)，故 B^(bn-1)+1 不含因子 3。 */
+        mp_size_t cap = lmmp_pow_size_(base, bn, exps[i]) + 3;
+        mp_ptr pw = alloc_limbs(cap);
+        mp_size_t n = lmmp_pow_(pw, cap, base, bn, exps[i]);
+        check_perfpow_n_exact(pw, n, exps[i], true);
+        lmmp_free(pw);
+        lmmp_free(base);
+    }
+}
+
 void test_perfpow(void) {
+    TEST_RUN("numth/perfpow", perfpow_repeated_squares);
     TEST_RUN("numth/brootinv", brootinv_identities);
     TEST_RUN("numth/perfpow", perfpow_ulong_exhaustive_and_edges);
     TEST_RUN("numth/perfpow", perfpow_2_powers_and_random);

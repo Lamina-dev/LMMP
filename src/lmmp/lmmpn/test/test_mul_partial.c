@@ -396,7 +396,48 @@ TEST_CASE("lmmpn/mul_partial", signed_res_and_sqrt_regression) {
     free(prod);
 }
 
+TEST_CASE("lmmpn/mul_partial", sqr_hi_known_lo) {
+    mp_limb_t seed = 0x91b1cda2c1345a7dULL;
+    const mp_size_t dc = SQR_MERSENNE_DC_THRESHOLD, fft = SQR_MERSENNE_FFT_THRESHOLD;
+    const mp_size_t edges[] = {dc > 1 ? dc - 1 : 1, dc, dc + 1, fft > 1 ? fft - 1 : 1,
+                               fft, fft + 1, 1023, 1024, 1025, 2049, 4097, 8192};
+    bool aligned = false, padded = false, borrow = false;
+    for (mp_size_t i = 0; i < 512 + sizeof(edges) / sizeof(edges[0]); ++i) {
+        mp_size_t n = i < 512 ? i + 1 : edges[i - 512];
+        mp_size_t s = lmmp_mersenne_next_size_(n);
+        mp_ptr a = malloc((6 * n + 4) * sizeof(mp_limb_t));
+        TEST_CHECK(a != NULL);
+        mp_ptr ref = a + n, dst = ref + 2 * n, tp = dst + n + 2;
+        for (int j = 0; j < 8; ++j) {
+            if (j < 3) {
+                mp_fill_all(a, n, j == 1 ? LIMB_MAX : 0);
+                if (j == 2)
+                    a[0] = LIMB_MAX;
+            } else {
+                mp_fill_rand(a, n, &seed);
+            }
+            lmmp_sqr_(ref, a, n);
+            if (n >= SQR_MERSENNE_DC_THRESHOLD && (s & 1) == 0 && s >= SQR_MERSENNE_DC_THRESHOLD && s < 2 * n) {
+                aligned |= s == n;
+                padded |= s > n;
+                if (!borrow && s == n) {
+                    lmmp_sqr_mersenne_(tp, s, a, n);
+                    borrow = lmmp_cmp_(tp, ref, n) < 0;
+                }
+            }
+            mp_set_canary(dst, n);
+            mp_set_canary(tp, 2 * n);
+            lmmp_sqr_hi_known_lo_(dst, a, n, ref, tp);
+            TEST_CHECK_EQ(lmmp_cmp_(dst, ref + n, n), 0);
+            TEST_CHECK(mp_check_canary(dst, n) && mp_check_canary(tp, 2 * n));
+        }
+        free(a);
+    }
+    TEST_CHECK(aligned && padded && borrow);
+}
+
 void test_mul_partial(void) {
+    TEST_RUN("lmmpn/mul_partial", sqr_hi_known_lo);
     TEST_RUN("lmmpn/mul_partial", should_cache_model);
     TEST_RUN("lmmpn/mul_partial", mul_n_and_mullo_plan);
     TEST_RUN("lmmpn/mul_partial", mul_hi_known_lo_modes);

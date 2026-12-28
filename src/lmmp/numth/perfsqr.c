@@ -22,6 +22,8 @@
 
 #include <math.h>
 
+#include "bsqrt.h"
+#include "impl/fft_ssa.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "impl/mod_1.h"
@@ -50,7 +52,9 @@ LMMP_STATIC_ASSERT(LIMB_BITS == 64, "perfsqr requires 64-bit limbs");
              lmmp_mod_1_pre_4p_blk_，对未用过的最小 12 个奇素数之积
                M2 = 11*19*23*29*31*37*41*43*47*53*59*61 < B/4
              一次取余并拆为两个 < 2^31 子乘积检位图，总通过率降至约 4.20e-8（1/2.38e7）；
-          4. 通过全部过滤后由 lmmp_sqrt_ 做精确余数判零。
+          4. 通过全部过滤后，奇数按长度选逐列开方、sqrtrem 或双变量提升；偶数先剥离尾零，
+             奇部长度 <= 2 走 1/2 limb 特化，达到 PERFSQR_BSQRT_THRESHOLD 走双变量提升，
+             其余尺寸沿用 sqrtrem。
 */
 
 #define PERFSQR_MASK48           ((mp_limb_t)0xFFFFFFFFFFFFULL)
@@ -385,6 +389,131 @@ LMMP_NOINLINE bool lmmp_perfsqr_2_(mp_limb_t lo, mp_limb_t hi) {
     return perfsqr_2(NULL, lo, hi);
 }
 
+/**
+ * @brief 将奇部平方根 [r_odd,odd_m] 左移 64*r_limbs + r_bits 位写入 [root,cap]
+ * @warning r_limbs + odd_m <= cap, 0 <= r_bits < LIMB_BITS, sep(root,r_odd)
+ */
+static inline void perfsqr_shift_root(mp_ptr root, mp_size_t cap,
+                                      mp_srcptr r_odd, mp_size_t odd_m,
+                                      mp_size_t r_limbs, int r_bits) {
+    lmmp_debug_assert(r_limbs + odd_m <= cap);
+    lmmp_debug_assert(r_bits >= 0 && r_bits < LIMB_BITS);
+    if (r_limbs > 0)
+        lmmp_zero(root, r_limbs);
+    mp_size_t written = r_limbs + odd_m;
+    if (r_bits == 0) {
+        lmmp_copy(root + r_limbs, r_odd, odd_m);
+    } else {
+        mp_limb_t cy = lmmp_shl_(root + r_limbs, r_odd, odd_m, r_bits);
+        if (written < cap) {
+            root[written++] = cy;
+        } else {
+            lmmp_debug_assert(cy == 0);
+        }
+    }
+    if (written < cap)
+        lmmp_zero(root + written, cap - written);
+}
+
+/**
+ * @brief 对通过全部模过滤的 [p,n] 做精确判定
+ * @warning n>=3, p[n-1]>0, root 为 NULL 或 sep(root,p)，非空时容量至少为 n/2+1 limb
+ * @note 临时内存只在通过过滤后申请。仅判定时在同一块末尾放置根。
+ */
+static LMMP_NOINLINE bool perfsqr_exact(mp_ptr root, mp_srcptr p, mp_size_t n) {
+    bool odd = (p[0] & 1) != 0;
+    mp_size_t cap = n / 2 + 1;
+
+    if (!odd) {
+        mp_size_t z = 0;
+        while (p[z] == 0) ++z;
+        mp_limb_t first_odd;
+        int tz;
+        ctz_shr_u64(first_odd, p[z], tz);
+        lmmp_debug_assert((tz & 1) == 0);
+
+        mp_size_t rem_n = n - z;
+        mp_size_t odd_n = (tz != 0 && (p[n - 1] >> tz) == 0) ? (rem_n - 1) : rem_n;
+        mp_size_t r_limbs = z / 2;
+        int r_bits = ((z & 1) ? 32 : 0) + (tz >> 1);
+
+        if (odd_n == 1) {
+            mp_limb_t q0 = first_odd;
+            if (tz != 0 && rem_n == 2)
+                q0 |= p[z + 1] << (LIMB_BITS - tz);
+            lmmp_debug_assert((q0 & 7) == 1);
+            mp_limb_t r0;
+            bool ok = perfsqr_ulong(&r0, q0);
+            if (ok && root != NULL)
+                perfsqr_shift_root(root, cap, &r0, 1, r_limbs, r_bits);
+            return ok;
+        }
+        if (odd_n == 2) {
+            mp_limb_t q0, q1;
+            if (tz == 0) {
+                q0 = p[z];
+                q1 = p[z + 1];
+            } else {
+                q0 = first_odd | (p[z + 1] << (LIMB_BITS - tz));
+                q1 = (p[z + 1] >> tz) | (rem_n == 3 ? (p[z + 2] << (LIMB_BITS - tz)) : 0);
+            }
+            lmmp_debug_assert(q1 > 0 && (q0 & 7) == 1);
+            mp_limb_t r2[2];
+            bool ok = perfsqr_2(r2, q0, q1);
+            if (ok && root != NULL) {
+                lmmp_debug_assert(r2[1] == 0);
+                perfsqr_shift_root(root, cap, r2, 1, r_limbs, r_bits);
+            }
+            return ok;
+        }
+        if (odd_n >= 3 && odd_n >= PERFSQR_BSQRT_THRESHOLD) {
+            mp_size_t odd_m = (odd_n + 1) / 2;
+            mp_size_t odd_cap = odd_n / 2 + 1;
+            mp_size_t s = lmmp_mersenne_next_size_(odd_m);
+            mp_size_t work = 2 * s + 2;
+            mp_size_t shift_len = tz != 0 ? rem_n : 0;
+
+            TEMP_DECL;
+            mp_ptr tp = TALLOC_TYPE(work + odd_cap + shift_len, mp_limb_t);
+            mp_ptr r_odd = tp + work;
+            mp_srcptr odd_src = p + z;
+            if (tz != 0) {
+                mp_ptr shifted = r_odd + odd_cap;
+                (void)lmmp_shr_(shifted, p + z, rem_n, tz);
+                odd_src = shifted;
+            }
+            lmmp_debug_assert(odd_src[odd_n - 1] != 0 && (odd_src[0] & 7) == 1);
+            bool ok = lmmp_bsqrt_(r_odd, odd_src, odd_n, tp, s);
+            if (ok && root != NULL)
+                perfsqr_shift_root(root, cap, r_odd, odd_m, r_limbs, r_bits);
+            TEMP_FREE;
+            return ok;
+        }
+    }
+
+    bool small = odd && n < PERFSQR_SQRT_THRESHOLD;
+    bool large = odd && !small && n >= PERFSQR_BSQRT_THRESHOLD;
+    mp_size_t m = (n + 1) / 2;
+    mp_size_t s = large ? lmmp_mersenne_next_size_(m) : 0;
+    mp_size_t work = small ? 2 * m : large ? 2 * s + 2 : cap;
+
+    TEMP_DECL;
+    mp_ptr tp = TALLOC_TYPE(work + (root == NULL ? cap : 0), mp_limb_t);
+    if (root == NULL)
+        root = tp + work;
+    bool ok;
+    if (small) {
+        ok = lmmp_bsqrt_basecase_(root, p, n, tp);
+    } else if (large) {
+        ok = lmmp_bsqrt_(root, p, n, tp, s);
+    } else {
+        lmmp_sqrt_(root, tp, p, n, 0);
+        ok = lmmp_zero_q_(tp, cap);
+    }
+    TEMP_FREE;
+    return ok;
+}
+
 bool lmmp_perfsqr_root_(mp_ptr root, mp_srcptr p, mp_size_t n) {
     lmmp_param_assert(n > 0 && p != NULL);
     lmmp_param_assert(p[n - 1] > 0);
@@ -395,14 +524,5 @@ bool lmmp_perfsqr_root_(mp_ptr root, mp_srcptr p, mp_size_t n) {
     if (((PERFSQR_MOD64_MASK >> (lo & 63)) & 1) == 0) return false;
     if ((lo & 15) == 0 && !perfsqr_2adic_exact(p, n)) return false;
     if (!perfsqr_filter_n(p, n)) return false;
-
-    TEMP_DECL;
-    mp_size_t m = n / 2 + 1;
-    mp_ptr rem = TALLOC_TYPE(root == NULL ? 2 * m : m, mp_limb_t);
-    if (root == NULL)
-        root = rem + m;
-    lmmp_sqrt_(root, rem, p, n, 0);
-    bool ret = lmmp_zero_q_(rem, m);
-    TEMP_FREE;
-    return ret;
+    return perfsqr_exact(root, p, n);
 }

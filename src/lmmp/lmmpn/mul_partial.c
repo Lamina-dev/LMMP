@@ -69,6 +69,33 @@ void lmmp_mullo_n_plan_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n,
     }
 }
 
+void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo, mp_ptr tp) {
+    lmmp_param_assert(dst != NULL && numa != NULL && lo != NULL && tp != NULL && n > 0);
+
+    mp_size_t s = n < SQR_MERSENNE_DC_THRESHOLD ? 0 : lmmp_mersenne_next_size_(n);
+    if (s == 0 || (s & 1) != 0 || s < SQR_MERSENNE_DC_THRESHOLD || s >= 2 * n) {
+        lmmp_sqr_(tp, numa, n);
+        lmmp_copy(dst, tp + n, n);
+        return;
+    }
+
+    /*
+        A^2 = L + B^n H，0 <= H <= B^n - 2。模 B^s - 1 减去 L 后，
+        借位对应多加了 B^s，须再减 1。将差循环右移 n limb 即得 H。
+        H 严格小于模数，全 1 只能表示零。
+    */
+    mp_ptr w = s == n ? dst : tp;
+    lmmp_sqr_mersenne_(w, s, numa, n);
+    if (lmmp_sub_(w, w, s, lo, n))
+        (void)lmmp_sub_1_(w, w, s, 1);
+    if (partial_all_ones_(w, s)) {
+        lmmp_zero(dst, n);
+    } else if (s > n) {
+        lmmp_copy(dst, w + n, s - n);
+        lmmp_copy(dst + (s - n), w, 2 * n - s);
+    }
+}
+
 static void mul_hi_full_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr var, mp_size_t nb,
                          mp_srcptr lo, lmmp_known_lo_mode_t mode) {
     TEMP_DECL;
