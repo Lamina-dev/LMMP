@@ -32,15 +32,15 @@
 
 /*
 Tune target: MULLO_DC_THRESHOLD.
-Dispatch: root mullo dispatch uses dc below the threshold and the FFT path at or
-above it. The dc recursion is keyed by MULLO_BASECASE_THRESHOLD and FFT internals
-by MUL_FFT_MODF_THRESHOLD, neither of which is bound here.
-Forced paths: low calls lmmp_mullo_dc_; high calls lmmp_mullo_fft_.
-Equivalence: all candidates reuse the same two root kernels. Shortened FFT
+Dispatch: root mullo dispatch uses dc below the threshold and the SSA path at or
+above it. The dc recursion is keyed by MULLO_BASECASE_THRESHOLD and SSA internals
+by SSA_MODF_THRESHOLD, neither of which is bound here.
+Forced paths: low calls lmmp_mullo_dc_; high calls lmmp_mullo_ssa_.
+Equivalence: all candidates reuse the same two root kernels. Shortened SSA
 compensation has t <= 2*n/7 < MULLO_DC_THRESHOLD throughout 1024..6144, so
-lmmp_mullo_fft_ does not depend on MULLO_DC_THRESHOLD in this window.
+lmmp_mullo_ssa_ does not depend on MULLO_DC_THRESHOLD in this window.
 Scoring: mean selected-path time over stable balanced inputs.
-Oracle: dc and FFT low halves must match, and both must match the low half of the
+Oracle: dc and SSA low halves must match, and both must match the low half of the
 full product.
 */
 enum {
@@ -86,9 +86,9 @@ static mp_limb_t call_dc(void* opaque) {
     return context->dst[0] + context->dst[context->n - 1];
 }
 
-static mp_limb_t call_fft(void* opaque) {
+static mp_limb_t call_ssa(void* opaque) {
     path_context* context = opaque;
-    lmmp_mullo_fft_(context->dst, context->numa, context->numb, context->n, context->tp);
+    lmmp_mullo_ssa_(context->dst, context->numa, context->numb, context->n);
     return context->dst[0] + context->dst[context->n - 1];
 }
 
@@ -151,7 +151,7 @@ static int measure_point(void* opaque,
         .dst = state->high, .numa = state->numa, .numb = state->numb, .tp = state->tp, .n = n,
         .threshold = saved_threshold};
     lmmp_mullo_dc_(state->low, state->numa, state->numb, state->tp, n);
-    lmmp_mullo_fft_(state->high, state->numa, state->numb, n, state->tp);
+    lmmp_mullo_ssa_(state->high, state->numa, state->numb, n);
     if (lmmp_cmp_(state->low, state->high, n) != 0) {
         fprintf(stderr, "mullo result mismatch at n=%llu\n", (unsigned long long)n);
         return EXIT_FAILURE;
@@ -165,7 +165,7 @@ static int measure_point(void* opaque,
     const lmmp_tune_bench low_bench = {
         .bind = bind_path, .reset = reset_output, .call = call_dc, .context = &low_context};
     const lmmp_tune_bench high_bench = {
-        .bind = bind_path, .reset = reset_output, .call = call_fft, .context = &high_context};
+        .bind = bind_path, .reset = reset_output, .call = call_ssa, .context = &high_context};
     double low_mad, high_mad;
     unsigned retries;
     if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, low_us, &low_mad, high_us, &high_mad, &retries,
@@ -204,9 +204,9 @@ int main(int argc, char** argv) {
         .adaptive = true,
     };
     static const char* const extra_info[] = {
-        "forced_root_equivalence=all; dc and FFT recursion use independent thresholds",
-        "basis=uncached kernel timing; cached FFT callers are not measured",
-        "oracle=dc, FFT, and the full-product low half must match",
+        "forced_root_equivalence=all; dc and SSA recursion use independent thresholds",
+        "basis=uncached kernel timing; cached SSA callers are not measured",
+        "oracle=dc, SSA, and the full-product low half must match",
     };
     const lmmp_tune_app app = {
         .spec = &spec,

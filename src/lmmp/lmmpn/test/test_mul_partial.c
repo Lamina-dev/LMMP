@@ -21,7 +21,7 @@
  */
 
 #include "cases.h"
-#include "impl/fft_ssa.h"
+#include "impl/mul_ssa.h"
 #include "impl/inlines.h"
 #include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
@@ -86,9 +86,9 @@ TEST_CASE("lmmpn/mul_partial", should_cache_model) {
 TEST_CASE("lmmpn/mul_partial", mul_n_and_mullo_plan) {
     mp_limb_t seed = 0x123456789ABCDEFULL;
     mp_size_t sizes[] = {
-        1, 7, MUL_FFT_THRESHOLD - 1, MUL_FFT_THRESHOLD,
-        MUL_FFT_CACHE_INF_THRESHOLD, MULLO_DC_THRESHOLD - 1, MULLO_DC_THRESHOLD,
-        MULLO_CACHE_INF_THRESHOLD
+        1, 7, MUL_SSA_THRESHOLD - 1, MUL_SSA_THRESHOLD,
+        MUL_N_CACHE_INF_THRESHOLD, MULLO_DC_THRESHOLD - 1, MULLO_DC_THRESHOLD,
+        MULLO_CACHE_INF_THRESHOLD, SQRLO_DC_THRESHOLD - 1, SQRLO_DC_THRESHOLD, SQRLO_DC_THRESHOLD + 1
     };
     mp_size_t reps[] = {1, 2, 3, 5, MP_SIZE_MAX};
     for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); ++si) {
@@ -112,7 +112,7 @@ TEST_CASE("lmmpn/mul_partial", mul_n_and_mullo_plan) {
             lmmp_mul_n_plan_(dst, a, b, n, r, &mp);
             TEST_CHECK(mp_check_canary(dst, 2 * n));
             TEST_CHECK(lmmp_cmp_(dst, ref, 2 * n) == 0);
-            TEST_CHECK((mp != NULL) == lmmp_should_cache_mul_fft_(n, r));
+            TEST_CHECK((mp != NULL) == lmmp_should_cache_mul_n_(n, r));
             if (mp != NULL) {
                 mp_fill_rand(a, n, &seed);
                 lmmp_mul_n_(ref, a, b, n);
@@ -123,6 +123,15 @@ TEST_CASE("lmmpn/mul_partial", mul_n_and_mullo_plan) {
             }
             lmmp_mul_plan_free_(mp);
 
+            lmmp_sqr_(ref, a, n);
+            mp_set_canary(dst, n);
+            lmmp_mul_plan_t square = NULL;
+            lmmp_mullo_n_plan_(dst, a, a, n, NULL, r, &square);
+            TEST_CHECK(square == NULL && mp_check_canary(dst, n) && lmmp_cmp_(dst, ref, n) == 0);
+            lmmp_mullo_n_plan_(dst, a, a, n, scr, 1, NULL);
+            TEST_CHECK(lmmp_cmp_(dst, ref, n) == 0);
+
+            lmmp_mul_n_(ref, a, b, n);
             lmmp_mul_plan_t lp = NULL;
             mp_set_canary(dst, n);
             lmmp_mullo_n_plan_(dst, a, b, n, scr, r, &lp);
@@ -151,7 +160,7 @@ TEST_CASE("lmmpn/mul_partial", mul_hi_known_lo_modes) {
     mp_limb_t seed = 0xCAFEBABE11223344ULL;
     mp_size_t na_list[] = {
         1, 9, MUL_MERSENNE_DC_THRESHOLD - 1, MUL_MERSENNE_DC_THRESHOLD,
-        MUL_MERSENNE_CACHE_INF_THRESHOLD, MUL_MERSENNE_FFT_THRESHOLD, 1200
+        MUL_MERSENNE_CACHE_INF_THRESHOLD, MUL_MERSENNE_SSA_THRESHOLD, 1200
     };
     for (size_t i = 0; i < sizeof(na_list) / sizeof(na_list[0]); ++i) {
         mp_size_t na = na_list[i];
@@ -278,12 +287,12 @@ TEST_CASE("lmmpn/mul_partial", submul_bounded_wrap) {
     mp_limb_t seed = 0x55AA33CC11224488ULL;
     mp_size_t dn_list[] = {
         4, MUL_MERSENNE_DC_THRESHOLD - 1, MUL_MERSENNE_DC_THRESHOLD,
-        MUL_MERSENNE_CACHE_INF_THRESHOLD, 1024
+        MUL_MERSENNE_CACHE_INF_THRESHOLD, 1024, 1501, 3001, 8193
     };
     mp_limb_t t_vals[] = {0, 1, 2, 5, 6};
     for (size_t i = 0; i < sizeof(dn_list) / sizeof(dn_list[0]); ++i) {
         mp_size_t dn = dn_list[i];
-        mp_size_t qn = dn > 8 ? dn : dn;
+        mp_size_t qn = dn;
         mp_ptr dp = malloc((size_t)(dn + 2) * sizeof(mp_limb_t));
         mp_ptr qp = malloc((size_t)(qn + 2) * sizeof(mp_limb_t));
         mp_ptr prod = malloc((size_t)(dn + qn + 2) * sizeof(mp_limb_t));
@@ -308,7 +317,7 @@ TEST_CASE("lmmpn/mul_partial", submul_bounded_wrap) {
             if (hi)
                 (void)lmmp_add_1_(ap + dn, ap + dn, qn, hi);
 
-            mp_limb_t r = lmmp_submul_bounded_(ap, dp, dn, qp, qn, MP_SIZE_MAX, &plan);
+            mp_limb_t r = lmmp_submul_bounded_(ap, dp, dn, qp, qn, ti ? 1 : MP_SIZE_MAX, &plan);
             TEST_CHECK(r == t);
             TEST_CHECK(lmmp_cmp_(ap, rem, dn) == 0);
         }
@@ -398,13 +407,13 @@ TEST_CASE("lmmpn/mul_partial", signed_res_and_sqrt_regression) {
 
 TEST_CASE("lmmpn/mul_partial", sqr_hi_known_lo) {
     mp_limb_t seed = 0x91b1cda2c1345a7dULL;
-    const mp_size_t dc = SQR_MERSENNE_DC_THRESHOLD, fft = SQR_MERSENNE_FFT_THRESHOLD;
-    const mp_size_t edges[] = {dc > 1 ? dc - 1 : 1, dc, dc + 1, fft > 1 ? fft - 1 : 1,
-                               fft, fft + 1, 1023, 1024, 1025, 2049, 4097, 8192};
+    const mp_size_t dc = SQR_MERSENNE_DC_THRESHOLD, ssa = SQR_MERSENNE_SSA_THRESHOLD;
+    const mp_size_t edges[] = {dc > 1 ? dc - 1 : 1, dc, dc + 1, ssa > 1 ? ssa - 1 : 1,
+                               ssa, ssa + 1, 1023, 1024, 1025, 2049, 4097, 8192};
     bool aligned = false, padded = false, borrow = false;
     for (mp_size_t i = 0; i < 512 + sizeof(edges) / sizeof(edges[0]); ++i) {
         mp_size_t n = i < 512 ? i + 1 : edges[i - 512];
-        mp_size_t s = lmmp_mersenne_next_size_(n);
+        mp_size_t s = lmmp_mersenne_size_(n, 1);
         mp_ptr a = malloc((6 * n + 4) * sizeof(mp_limb_t));
         TEST_CHECK(a != NULL);
         mp_ptr ref = a + n, dst = ref + 2 * n, tp = dst + n + 2;
@@ -440,8 +449,8 @@ TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
     mp_limb_t seed = 0x3c6ef372fe94f82bULL;
     mp_size_t std_n = MULLO_DC_THRESHOLD;
     for (mp_size_t c = MULLO_DC_THRESHOLD; c < MULLO_DC_THRESHOLD + 16384; ++c) {
-        lmmp_fft_spec_t sm, sf;
-        lmmp_fft_choose_(&sm, &sf, c, 0);
+        lmmp_ssa_spec_t sm, sf;
+        lmmp_ssa_choose_dual_(&sm, &sf, c, c, MP_SIZE_MAX, 1, 0);
         if (sm.rn >= c) {
             std_n = c;
             break;
@@ -457,8 +466,8 @@ TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
     bool saw_short = false, saw_std = false;
     for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); ++si) {
         mp_size_t n = sizes[si];
-        lmmp_fft_spec_t sm, sf;
-        lmmp_fft_choose_(&sm, &sf, n, 0);
+        lmmp_ssa_spec_t sm, sf;
+        lmmp_ssa_choose_dual_(&sm, &sf, n, n, MP_SIZE_MAX, 1, 0);
         mp_size_t hn = sm.rn;
         if (hn < n)
             saw_short = true;
@@ -469,21 +478,19 @@ TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
         mp_ptr b_copy = malloc((size_t)(n + 2) * sizeof(mp_limb_t));
         mp_ptr ref = malloc((size_t)(n + 2) * sizeof(mp_limb_t));
         mp_ptr dst = malloc((size_t)(n + 2) * sizeof(mp_limb_t));
-        mp_ptr scr = malloc((size_t)(2 * n + 2) * sizeof(mp_limb_t));
-        TEST_CHECK(a && b && b_copy && ref && dst && scr);
+        TEST_CHECK(a && b && b_copy && ref && dst);
 
         /* 随机输入：创建后立即覆写 b，确保 comp_lo 独立拷贝生效且可多次复用。 */
         mp_fill_rand(b, n, &seed);
         lmmp_copy(b_copy, b, n);
-        lmmp_mul_plan_t plan = lmmp_mullo_plan_create_(b, n);
+        lmmp_mul_plan_t plan = lmmp_mullo_plan_create_(b, n, MP_SIZE_MAX);
         mp_fill_all(b, n, (mp_limb_t)0x5555555555555555ULL);
         for (int iter = 0; iter < 2; ++iter) {
             mp_fill_rand(a, n, &seed);
-            lmmp_mullo_fft_(ref, a, b_copy, n, scr);
+            lmmp_mullo_ssa_(ref, a, b_copy, n);
             mp_set_canary(dst, n);
-            mp_set_canary(scr, 2 * n);
-            lmmp_mullo_plan_exec_(dst, a, scr, plan);
-            TEST_CHECK(mp_check_canary(dst, n) && mp_check_canary(scr, 2 * n));
+            lmmp_mullo_plan_exec_(dst, a, plan);
+            TEST_CHECK(mp_check_canary(dst, n));
             TEST_CHECK_EQ(lmmp_cmp_(dst, ref, n), 0);
         }
         lmmp_mul_plan_free_(plan);
@@ -498,13 +505,12 @@ TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
                 if (pat == 0)
                     a[0] = 1;
                 lmmp_copy(b_copy, b, n);
-                lmmp_mullo_fft_(ref, a, b_copy, n, scr);
-                plan = lmmp_mullo_plan_create_(b, n);
+                lmmp_mullo_ssa_(ref, a, b_copy, n);
+                plan = lmmp_mullo_plan_create_(b, n, MP_SIZE_MAX);
                 mp_fill_all(b, n, (mp_limb_t)0xAAAAAAAAAAAAAAAAULL);
                 mp_set_canary(dst, n);
-                mp_set_canary(scr, 2 * n);
-                lmmp_mullo_plan_exec_(dst, a, scr, plan);
-                TEST_CHECK(mp_check_canary(dst, n) && mp_check_canary(scr, 2 * n));
+                lmmp_mullo_plan_exec_(dst, a, plan);
+                TEST_CHECK(mp_check_canary(dst, n));
                 TEST_CHECK_EQ(lmmp_cmp_(dst, ref, n), 0);
                 lmmp_mul_plan_free_(plan);
             }
@@ -514,7 +520,6 @@ TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
         free(b_copy);
         free(ref);
         free(dst);
-        free(scr);
     }
     TEST_CHECK(saw_short && saw_std);
 }

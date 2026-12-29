@@ -23,7 +23,7 @@
 #include "support/perf.h"
 #include "lmmp/lmmpn.h"
 
-static double bench_mul_fft(mp_size_t a, mp_size_t b, const bench_options *o) {
+static double bench_mul_ssa(mp_size_t a, mp_size_t b, const bench_options *o) {
     if (a < b) {
         mp_size_t t = a;
         a = b;
@@ -33,26 +33,26 @@ static double bench_mul_fft(mp_size_t a, mp_size_t b, const bench_options *o) {
     fill_random(pa, a, 0x120e3489bc4ull + a * 31 + b);
     fill_random(pb, b, 0x92cab5432214ull + b * 17 + a);
     double us;
-    BENCH_MEASURE(us, o, lmmp_mul_fft_(d, pa, a, pb, b););
+    BENCH_MEASURE(us, o, lmmp_mul_ssa_(d, pa, a, pb, b););
     lmmp_free(pa);
     lmmp_free(pb);
     lmmp_free(d);
     return us;
 }
 
-static void run_fft(void) {
+static void run_ssa(void) {
     const mp_size_t SZ[] = {100, 500, 2000, 5000};
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
         mp_size_t n = SZ[i];
-        report_n("mul_fft", n, bench_mul_fft(n, n, &bench_default), n * n * 8.0);
+        report_n("mul_ssa", n, bench_mul_ssa(n, n, &bench_default), n * n * 8.0);
     }
 }
 
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     lmmp_global_init();
-    puts("[lmmpn/mul_fft/fft]");
-    run_fft();
+    puts("[lmmpn/mul_ssa/ssa]");
+    run_ssa();
     lmmp_global_deinit();
     return 0;
 }

@@ -24,16 +24,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "impl/fft_ssa.h"
+#include "impl/mul_ssa.h"
 #include "mparam.h"
 #include "support/perf.h"
 #include "tune/params.h"
 #include "tune/runner.h"
 
 /*
-Tune target: FFT_SSA_B, FFT_SSA_LAMBDA.
+Tune target: SSA_B, SSA_LAMBDA.
 Dispatch: Continuous recursive Model S selector shared by mul/sqr/mullo.
-Forced paths: Sweep (B, LAMBDA) over an orthogonal 2D grid on representative FFT sizes.
+Forced paths: Sweep (B, LAMBDA) over an orthogonal 2D grid on representative SSA sizes.
 Equivalence: Share timings only for identical transforms, recursive levels and compensation.
 Scoring: Mean candidate/current time minus one over the same stable (size, op) pairs.
 Oracle: Compare every timed candidate with the saved product at current parameters.
@@ -53,7 +53,7 @@ static const mp_size_t sizes[] = {
 };
 
 typedef struct {
-    mp_ptr a, b, dst, scratch;
+    mp_ptr a, b, dst;
     mp_size_t n, val_b;
     double val_lambda;
     unsigned op;
@@ -70,15 +70,15 @@ typedef struct {
 } tune_state;
 
 static void restore(tune_state* state) {
-    lmmp_tune_FFT_SSA_B = state->saved_b;
-    lmmp_tune_FFT_SSA_LAMBDA = state->saved_lambda;
+    lmmp_tune_SSA_B = state->saved_b;
+    lmmp_tune_SSA_LAMBDA = state->saved_lambda;
 }
 
 static int prepare_tuning(void* opaque) {
     tune_state* state = opaque;
-    state->saved_b = lmmp_tune_FFT_SSA_B;
-    state->saved_lambda = lmmp_tune_FFT_SSA_LAMBDA;
-    state->storage = alloc_limbs(8 * MAX_N);
+    state->saved_b = lmmp_tune_SSA_B;
+    state->saved_lambda = lmmp_tune_SSA_LAMBDA;
+    state->storage = alloc_limbs(6 * MAX_N);
     return state->storage ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
@@ -90,8 +90,8 @@ static void cleanup_tuning(void* opaque) {
 
 static void bind_path(void* opaque) {
     path_context* path = opaque;
-    lmmp_tune_FFT_SSA_B = path->val_b;
-    lmmp_tune_FFT_SSA_LAMBDA = path->val_lambda;
+    lmmp_tune_SSA_B = path->val_b;
+    lmmp_tune_SSA_LAMBDA = path->val_lambda;
 }
 
 static void reset_output(void* opaque) {
@@ -103,16 +103,16 @@ static mp_limb_t call_path(void* opaque) {
     path_context* path = opaque;
     mp_size_t n = path->n;
     if (path->op == 0)
-        lmmp_mul_fft_(path->dst, path->a, n, path->b, n);
+        lmmp_mul_ssa_(path->dst, path->a, n, path->b, n);
     else if (path->op == 1)
-        lmmp_sqr_fft_(path->dst, path->a, n);
+        lmmp_sqr_ssa_(path->dst, path->a, n);
     else
-        lmmp_mullo_fft_(path->dst, path->a, path->b, n, path->scratch);
+        lmmp_mullo_ssa_(path->dst, path->a, path->b, n);
     return path->dst[0] ^ path->dst[n - 1];
 }
 
 /* 同一测量点的操作与输入长度固定。每域的 rn、k、lenw 确定顶层规格，
-   其后的费马点乘只需逐层记录 k。短补偿若可能再次调用 FFT，则单独测量。 */
+   其后的费马点乘只需逐层记录 k。短补偿若可能再次调用 SSA，则单独测量。 */
 typedef struct {
     mp_size_t rn, k, lenw;
     mp_byte_t child_k[8];
@@ -123,38 +123,36 @@ typedef struct {
     double loss;
 } measured_path;
 
-static bool record_domain(domain_path* path, lmmp_fft_spec_t s) {
+static bool record_domain(domain_path* path, lmmp_ssa_spec_t s) {
     path->rn = s.rn;
     path->k = s.k;
     path->lenw = s.lenw;
-    for (size_t i = 0; s.lenw >= MUL_FFT_MODF_THRESHOLD; ++i) {
+    for (size_t i = 0; s.lenw >= SSA_MODF_THRESHOLD; ++i) {
         if (i == ARRAY_SIZE(path->child_k)) return false;
-        lmmp_fft_level_(&s, s.lenw, 1);
+        lmmp_ssa_level_fermat_(&s, s.lenw);
         path->child_k[i] = (mp_byte_t)s.k;
     }
     return true;
 }
 
 static bool record_path(measured_path* path, const path_context* ctx) {
-    lmmp_fft_spec_t m, f;
+    lmmp_ssa_spec_t m, f;
     int sqr = ctx->op == 1;
-    lmmp_fft_choose_(&m, &f, ctx->n, sqr);
+    lmmp_ssa_choose_dual_(&m, &f, ctx->n, ctx->n, 1, 1, sqr);
     if (!record_domain(path->domain, m) || !record_domain(path->domain + 1, f)) return false;
     if (m.rn >= ctx->n) return true;
 
     mp_size_t t = 2 * (ctx->n - m.rn);
-    if (t < MULLO_DC_THRESHOLD && (!sqr || t < SQRLO_DC_THRESHOLD))
-        return t < MUL_FFT_THRESHOLD && (!sqr || t < SQR_FFT_THRESHOLD);
+    if (t < (sqr ? SQRLO_DC_THRESHOLD : MULLO_DC_THRESHOLD))
+        return t < MUL_SSA_THRESHOLD && (!sqr || t < SQR_SSA_THRESHOLD);
 
-    mp_size_t h = lmmp_fft_next_size_(t);
-    lmmp_fft_level_(&m, h, 0);
-    lmmp_fft_level_(&f, h, 1);
+    lmmp_ssa_choose_dual_(&m, &f, t, t, 1, 0, sqr);
     return record_domain(path->domain + 2, m) && record_domain(path->domain + 3, f);
 }
 
 static int measure_point(tune_state* state, const lmmp_tune_options* options, mp_size_t n, unsigned op) {
     mp_ptr a = state->storage;
-    path_context base = {a, a + MAX_N, a + 2 * MAX_N, a + 6 * MAX_N, n, state->saved_b, state->saved_lambda, op};
+    path_context base = {a, a + MAX_N, a + 2 * MAX_N, n, state->saved_b, state->saved_lambda, op};
     fill_random(base.a, n, options->seed + 4 * n);
     fill_random(base.b, n, options->seed + 4 * n + 1);
 
@@ -189,7 +187,7 @@ static int measure_point(tune_state* state, const lmmp_tune_options* options, mp
 
         call_path(&cand);
         if (lmmp_cmp_(ref, cand.dst, len)) {
-            fprintf(stderr, "FFT mismatch at n=%llu op=%u B=%llu LAMBDA=%.2f\n", (unsigned long long)n, op,
+            fprintf(stderr, "SSA mismatch at n=%llu op=%u B=%llu LAMBDA=%.2f\n", (unsigned long long)n, op,
                     (unsigned long long)cand.val_b, cand.val_lambda);
             return EXIT_FAILURE;
         }
@@ -237,7 +235,7 @@ static void finish_tuning(const tune_state* state, const lmmp_tune_options* opti
                                state->score_sum[i] / state->counts[i], state->counts[i]);
     }
     lmmp_tune_result_pair result = lmmp_tune_compute_result_pair(
-        "FFT_SSA_B", "FFT_SSA_LAMBDA", state->score_sum, state->counts, gb, nb, grid_lambda, nl,
+        "SSA_B", "SSA_LAMBDA", state->score_sum, state->counts, gb, nb, grid_lambda, nl,
         state->saved_b, state->saved_lambda, false, true, state->stable, state->measured);
     lmmp_tune_print_result_pair(&result);
 }
@@ -259,17 +257,17 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
 int main(int argc, char** argv) {
     tune_state state = {0};
     const lmmp_tune_param_value params[] = {
-        {"FFT_SSA_B", FFT_SSA_B, (double)lmmp_tune_FFT_SSA_B, false, false},
-        {"FFT_SSA_LAMBDA", FFT_SSA_LAMBDA, lmmp_tune_FFT_SSA_LAMBDA, true, false},
+        {"SSA_B", SSA_B, (double)lmmp_tune_SSA_B, false, false},
+        {"SSA_LAMBDA", SSA_LAMBDA, lmmp_tune_SSA_LAMBDA, true, false},
     };
     const lmmp_tune_run_spec spec = {
-        .program = "tune_lmmpn_fft_param",
+        .program = "tune_lmmpn_ssa_param",
         .binding_mode = "runtime-branch",
-        .consumer = "unified Model S FFT-SSA selector (mul/sqr/mullo/mersenne)",
+        .consumer = "unified Model S SSA selector (mul/sqr/mullo/mersenne)",
         .params = params,
         .param_count = ARRAY_SIZE(params),
         .candidates = "B in {12,16,20,24,28,32,36,40}, LAMBDA in {3,3.5,4,4.25,4.5,4.75,5,5.5}",
-        .inputs = "mul_fft sqr_fft mullo_fft, n=4096..654047",
+        .inputs = "mul_ssa sqr_ssa mullo_ssa, n=4096..654047",
         .total_points = ARRAY_SIZE(sizes) * OPS,
         .limitation = "Shared paths exclude selector timing differences. Use --full-grid to time every pair.",
     };

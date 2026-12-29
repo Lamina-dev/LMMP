@@ -235,7 +235,7 @@ void lmmp_sqrt_divide_(mp_ptr restrict dst, mp_ptr restrict numa, mp_size_t ns, 
         i' = ir*B^(na-nr) + ir*d / (2*B^(2*nr))
 
     ir^2 与 ir^2*an 的高于 B^(naz+nr+1) 的部分对 i' 无影响，故可用梅森变换
-    （mod B^mn-1）截断计算（mn = fft 友好尺寸）；d 的符号由残差最高 limb
+    （mod B^mn-1）截断计算（mn = ssa 友好尺寸）；d 的符号由残差最高 limb
     是否 > 3 判定，d < 0 时通过按位取反 + 借位减实现负数修正。末层的
     dec_1/inc_1 修正吸收所有截断误差，是产生上述至多 1 ulp 低估的根源。
 */

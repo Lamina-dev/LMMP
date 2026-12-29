@@ -23,7 +23,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "impl/fft_ssa.h"
 #include "impl/mul_plan.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
@@ -80,7 +79,7 @@ static mp_limb_t call_split(void* opaque) {
 static mp_limb_t call_modm(void* opaque) {
     path_ctx* ctx = opaque;
     mp_size_t k = ctx->na - ctx->nb;
-    mp_size_t m = lmmp_mersenne_next_size_(ctx->na);
+    mp_size_t m = lmmp_mersenne_size_(ctx->na, 1);
     if (m >= ctx->na + ctx->nb)
         m = ctx->na;
     lmmp_mul_mersenne_(ctx->tp, m, ctx->numa, ctx->na, ctx->numb, ctx->nb);

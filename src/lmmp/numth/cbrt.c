@@ -424,7 +424,7 @@ static mp_size_t lmmp_cbrt_knorm_(mp_srcptr numa, mp_size_t na, mp_ptr a2, mp_si
         i' 的低位 [dstis-na, dstis-nr) <- dip[4*nr-na, 3*nr)，
         边界 limb dip[3*nr] 经 inc_1/dec_1 并入 [dstis-nr] 处。
 
-    梅森变换（mod B^mn-1, mn = lmmp_mersenne_next_size_(nres), nres = naz+2*nr+2）：
+    梅森变换（mod B^mn-1, mn = lmmp_mersenne_size_(nres, 1), nres = naz+2*nr+2）：
         ir^3*an 高于 B^mn 的部分对 i' 无影响（|d| < 16*B^(naz+2*nr) << B^mn，
         残差信息全部保存在模的低 nres 个 limb 内），故 an*ir^3 的三次乘链
         （ir^2 -> *an -> *ir）均可用模乘截断计算。dp 经梅森折叠回 -d (mod B^mn-1)

@@ -33,9 +33,9 @@
 
 /*
 Tune target: MULLO_CACHE_INF_THRESHOLD.
-Dispatch: lmmp_mullo_n_plan_ enables a cached mullo FFT plan when
+Dispatch: lmmp_mullo_n_plan_ enables a cached mullo SSA plan when
 (n - t_inf) * (repeats - 1) >= (t_2 - t_inf).
-Forced paths: low calls uncached mullo (dc below MULLO_DC_THRESHOLD, fft above);
+Forced paths: low calls uncached mullo (dc below MULLO_DC_THRESHOLD, ssa above);
 high calls warm lmmp_mullo_plan_exec_.
 Equivalence: both paths compute [numa,n]*[numb,n] mod B^n.
 Scoring: mean selected-path time over stable inputs (R -> infinity endpoint).
@@ -76,7 +76,7 @@ static mp_limb_t call_uncached(void* opaque) {
 
 static mp_limb_t call_cached(void* opaque) {
     path_ctx* ctx = opaque;
-    lmmp_mullo_plan_exec_(ctx->dst, ctx->numa, ctx->tp, ctx->plan);
+    lmmp_mullo_plan_exec_(ctx->dst, ctx->numa, ctx->plan);
     return ctx->dst[0] ^ ctx->dst[ctx->n - 1];
 }
 
@@ -95,10 +95,10 @@ static int measure_point(void* opaque, const lmmp_tune_options* options, mp_size
     mp_ptr ref = ctx.tp + 2 * n;
     lmmp_seed_random_(ctx.numa, n, options->seed + (mp_limb_t)n, 1);
     lmmp_seed_random_(ctx.numb, n, options->seed + (mp_limb_t)n * 3 + 5, 1);
-    ctx.plan = lmmp_mullo_plan_create_(ctx.numb, n);
+    ctx.plan = lmmp_mullo_plan_create_(ctx.numb, n, MP_SIZE_MAX);
 
     lmmp_mullo_n_plan_(ref, ctx.numa, ctx.numb, n, ctx.tp, 1, NULL);
-    lmmp_mullo_plan_exec_(ctx.dst, ctx.numa, ctx.tp, ctx.plan);
+    lmmp_mullo_plan_exec_(ctx.dst, ctx.numa, ctx.plan);
     if (lmmp_cmp_(ref, ctx.dst, n) != 0) {
         fprintf(stderr, "mullo_cache mismatch at n=%llu\n", (unsigned long long)n);
         lmmp_mul_plan_free_(ctx.plan);
@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
     const lmmp_tune_run_spec spec = {
         .program = "tune_lmmpn_mullo_cache",
         .binding_mode = "runtime-branch",
-        .consumer = "Mullo FFT plan cache asymptotic endpoint (R -> infinity)",
+        .consumer = "Mullo SSA plan cache asymptotic endpoint (R -> infinity)",
         .params = parameters,
         .param_count = ARRAY_SIZE(parameters),
         .candidates = "512..6144 step 1",

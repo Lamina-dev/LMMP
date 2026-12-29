@@ -140,17 +140,14 @@ static inline void broot_div_mod_bn(mp_ptr dst, mp_srcptr np, mp_size_t n, mp_li
 }
 
 /**
- * @brief 按 SQRLO_DC_THRESHOLD 选择分治或 FFT 路径计算 [dst,n] = [a,n]^2 mod B^n
- * @param dst 输出低半平方，长度为 n limb
- * @param a 输入操作数，长度为 n limb
+ * @brief 按 SQRLO_DC_THRESHOLD 选择分治或 SSA 路径计算 [dst,n] = [a,n]^2 mod B^n
+ * @param dst 输出低半平方，长度为 n 个 limb
+ * @param a 输入操作数，长度为 n 个 limb
  * @param n 操作数 limb 长度
  * @param scratch 临时工作缓冲区
  */
 static inline void broot_sqrlo(mp_ptr dst, mp_srcptr a, mp_size_t n, mp_ptr scratch) {
-    if (n < SQRLO_DC_THRESHOLD)
-        lmmp_sqrlo_dc_(dst, a, scratch, n);
-    else
-        lmmp_mullo_fft_(dst, a, a, n, scratch);
+    lmmp_mullo_n_plan_(dst, a, a, n, scratch, 1, NULL);
 }
 
 void lmmp_brootinv_(mp_ptr restrict dst, mp_srcptr restrict y, mp_size_t n, mp_limb_t k) {

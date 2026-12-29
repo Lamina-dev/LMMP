@@ -23,7 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "impl/fft_ssa.h"
+#include "impl/mul_plan.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
@@ -34,7 +34,7 @@
 Tune target: MUL_MERSENNE_DC_THRESHOLD.
 Dispatch: mrs_mul_core_ uses the direct Mersenne fold below the threshold and the
 recursive dc path at or above it. The threshold is read at every recursion level
-and also selects mersenne_next_size_ rounding tiers.
+and also selects lmmp_mersenne_size_ rounding tiers.
 Forced paths: low binds T=rn+1 and high binds T=rn.
 Equivalence: candidates above rn/2 reuse the high path; candidates at or below
 rn/2 are measured deployed with that candidate bound.
@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
         .inputs = "2 shapes x even rn=64..2048 step 32",
         .total_points = TOTAL_POINTS,
         .limitation = "Both paths use the same fixed rn, so the recommendation omits limb-size rounding by "
-                      "lmmp_mersenne_next_size_ and covers only the fixed-size comparison.",
+                      "lmmp_mersenne_size_ and covers only the fixed-size comparison.",
     };
     static const char* const extra_info[] = {
         "recommend_basis=balanced_shape_only",

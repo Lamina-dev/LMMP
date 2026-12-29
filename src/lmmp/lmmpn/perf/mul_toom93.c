@@ -21,8 +21,8 @@
  */
 
 /* Toom-9.3 不平衡乘法基准（平衡核入口已删除）：固定 nb 扫描 3:1 以上比例，
-   对比 lmmp_mul_toom93_unbalance_ 与 FFT。FFT 路径严格复现 mul_ 规则，
-   na<6nb 用 lmmp_mul_fft_，否则 lmmp_mul_fft_unbalance_。 */
+   对比 lmmp_mul_toom93_unbalance_ 与 SSA。SSA 路径严格复现 mul_ 规则，
+   na<6nb 用 lmmp_mul_ssa_，否则 lmmp_mul_ssa_unbalance_。 */
 
 #include "support/perf.h"
 #include "lmmp/lmmpn.h"
@@ -49,22 +49,22 @@ static void run_grid(void) {
     bench_options o = bench_default;
     o.agg = BENCH_MEDIAN;
     o.max_samples = 7;
-    printf("  %-6s %-6s %-12s %12s %12s %12s %10s %10s %10s\n", "nb", "r", "fft_path", "toom93/us",
-           "fft/us", "fft_unbal/us", "fft/toom", "fftU/toom", "winner");
+    printf("  %-6s %-6s %-12s %12s %12s %12s %10s %10s %10s\n", "nb", "r", "ssa_path", "toom93/us",
+           "ssa/us", "ssa_unbal/us", "ssa/toom", "ssaU/toom", "winner");
     for (size_t bi = 0; bi < ARRAY_SIZE(nbs); ++bi) {
         mp_size_t nb = nbs[bi];
         for (size_t ri = 0; ri < ARRAY_SIZE(ratios); ++ri) {
             mp_size_t na = (mp_size_t)(nb * ratios[ri]);
             double t93 = bench_fn(lmmp_mul_toom93_unbalance_, na, nb, &o);
-            bool use_fft_unbalance = na >= 6 * nb;
-            double tfft = bench_fn(lmmp_mul_fft_, na, nb, &o);
-            double tfft_unbalance = use_fft_unbalance ? bench_fn(lmmp_mul_fft_unbalance_, na, nb, &o) : 0.0;
-            double selected = use_fft_unbalance ? tfft_unbalance : tfft;
+            bool use_ssa_unbalance = na >= 6 * nb;
+            double tssa = bench_fn(lmmp_mul_ssa_, na, nb, &o);
+            double tssa_unbalance = use_ssa_unbalance ? bench_fn(lmmp_mul_ssa_unbalance_, na, nb, &o) : 0.0;
+            double selected = use_ssa_unbalance ? tssa_unbalance : tssa;
             printf("  %-6llu %-6.1f %-12s %12.3f %12.3f %12.3f %10.3f %10.3f %10s\n",
-                   (unsigned long long)nb, ratios[ri], use_fft_unbalance ? "fft_unbalance" : "fft",
-                   t93, tfft, tfft_unbalance, tfft / t93,
-                   tfft_unbalance > 0.0 ? tfft_unbalance / t93 : 0.0,
-                   selected < t93 ? "fft" : "toom93");
+                   (unsigned long long)nb, ratios[ri], use_ssa_unbalance ? "ssa_unbalance" : "ssa",
+                   t93, tssa, tssa_unbalance, tssa / t93,
+                   tssa_unbalance > 0.0 ? tssa_unbalance / t93 : 0.0,
+                   selected < t93 ? "ssa" : "toom93");
         }
     }
 }

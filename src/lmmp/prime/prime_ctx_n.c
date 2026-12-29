@@ -47,7 +47,7 @@ static void prime_ctx_clear_current_info_(lmmp_prime_n_ctx_t* ctx) {
     cur->sprp1_cnt = 0;
 }
 
-/* 释放 FFT 变换缓存并使各级计算缓存失效（保留 arena/pp 堆容量供复用） */
+/* 释放 SSA 变换缓存并使各级计算缓存失效（保留 arena/pp 堆容量供复用） */
 static void prime_ctx_invalidate_cache_values_(lmmp_prime_n_ctx_t* ctx) {
     if (ctx->cache.mc_ready) {
         lmmp_mont_free_(&ctx->cache.mc);

@@ -25,7 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "impl/fft_ssa.h"
+#include "impl/mul_ssa.h"
 #include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
@@ -37,7 +37,7 @@
 /*
 Tune target: MUL_MERSENNE_FERMAT_THRESHOLD.
 Dispatch: Each recursive level in mrs_mul_core switches its mod B^n + 1
-half-domain product to lmmp_mul_fermat_ when n >= threshold and feasible.
+half-domain product to lmmp_ssa_mul_fermat_ when n >= threshold and feasible.
 Forced paths: Coarse scan binds candidate thresholds on the full dc entry; fine
 scan binds one representative threshold per recursive path class.
 Equivalence: Within each fine-scan level, thresholds in the same path class
@@ -128,7 +128,8 @@ static void mersenne_oracle(mp_ptr r, mp_size_t rn, mp_srcptr a, mp_srcptr b, mp
 }
 
 static int fermat_usable(mp_size_t n) {
-    return lmmp_fft_next_size_(n) == n;
+    lmmp_ssa_spec_t spec;
+    return lmmp_ssa_choose_single_(&spec, n, 1, 1, 0);
 }
 
 static int build_coarse(mp_size_t* cands) {

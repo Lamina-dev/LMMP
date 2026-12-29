@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
         .program = "tune_numth_perfsqr", .binding_mode = "runtime-branch",
         .consumer = "lmmp_perfsqr_root_ (odd inputs, boolean and root output)",
         .params = &state.param, .param_count = 1, .adaptive = true,
-        .limitation = "Current values above the grid are scored as max_n+1. Use --full-grid near FFT steps.",
+        .limitation = "Current values above the grid are scored as max_n+1. Use --full-grid near SSA steps.",
     };
     static const char* const help[] = {
         "  --axis small|large  columns vs sqrtrem (default) or sqrtrem vs lifting",

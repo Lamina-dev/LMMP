@@ -23,7 +23,7 @@
 #include <math.h>
 
 #include "bsqrt.h"
-#include "impl/fft_ssa.h"
+#include "impl/mul_plan.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "impl/mod_1.h"
@@ -469,7 +469,7 @@ static LMMP_NOINLINE bool perfsqr_exact(mp_ptr root, mp_srcptr p, mp_size_t n) {
         if (odd_n >= 3 && odd_n >= PERFSQR_BSQRT_THRESHOLD) {
             mp_size_t odd_m = (odd_n + 1) / 2;
             mp_size_t odd_cap = odd_n / 2 + 1;
-            mp_size_t s = lmmp_mersenne_next_size_(odd_m);
+            mp_size_t s = lmmp_mersenne_size_(odd_m, 1);
             mp_size_t work = 2 * s + 2;
             mp_size_t shift_len = tz != 0 ? rem_n : 0;
 
@@ -494,7 +494,7 @@ static LMMP_NOINLINE bool perfsqr_exact(mp_ptr root, mp_srcptr p, mp_size_t n) {
     bool small = odd && n < PERFSQR_SQRT_THRESHOLD;
     bool large = odd && !small && n >= PERFSQR_BSQRT_THRESHOLD;
     mp_size_t m = (n + 1) / 2;
-    mp_size_t s = large ? lmmp_mersenne_next_size_(m) : 0;
+    mp_size_t s = large ? lmmp_mersenne_size_(m, 1) : 0;
     mp_size_t work = small ? 2 * m : large ? 2 * s + 2 : cap;
 
     TEMP_DECL;

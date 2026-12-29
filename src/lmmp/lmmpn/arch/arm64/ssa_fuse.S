@@ -19,28 +19,28 @@
 //  SPDX-License-Identifier: LGPL-3.0-or-later
 
 //
-// mp_limb_t lmmp_ifft_bfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb,
+// mp_limb_t lmmp_ssa_ibfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb,
 //                                mp_size_t l, mp_size_t w, mp_size_t shr);
 //
-// void lmmp_fft_bfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t l,
+// void lmmp_ssa_bfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t l,
 //                          mp_size_t w, mp_size_t shl, mp_limb_t* out);
 
 //
-//   ifft: numc=x0, numa=x1, numb=x2, l=x3, w=x4, shr=x5
-//   fft:  numc=x0, numa=x1, numb=x2, l=x3, w=x4, shl=x5, out=x6
+//   ssa_inv: numc=x0, numa=x1, numb=x2, l=x3, w=x4, shr=x5
+//   ssa:  numc=x0, numa=x1, numb=x2, l=x3, w=x4, shl=x5, out=x6
 
 #include "lmmp_asm.h"
 
 .text
 
 // ======================================
-// lmmp_ifft_bfy_fused_
+// lmmp_ssa_ibfy_fused_
 // ======================================
 // x0/x1/x2=cursor, x8=shr, x9=64-shr, x10=sum carry, x11=diff borrow,
 // x28=CUR/PEEK, x12/x3=tmp, x4-x7/x17/x19-x21=a, x13-x16/x22-x27=numb
-ASM_FUNC(lmmp_ifft_bfy_fused_)
+ASM_FUNC(lmmp_ssa_ibfy_fused_)
 .p2align 2
-ASM_GSYM(lmmp_ifft_bfy_fused_):
+ASM_GSYM(lmmp_ssa_ibfy_fused_):
     stp     x19, x20, [sp, #-16]!
     stp     x21, x22, [sp, #-16]!
     stp     x23, x24, [sp, #-16]!
@@ -58,13 +58,13 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     mov     x10, #0                  // sum carry in
     mov     x11, #0                  // diff borrow in
 
-    cbz     x4, Lifft_bdy            // w == 0: scan1 empty
+    cbz     x4, Lssa_inv_bdy            // w == 0: scan1 empty
     lsr     x24, x4, #3              // groups (8 limbs)
     and     x25, x4, #7              // tail limbs
-    cbz     x24, Lifft_s1pre
+    cbz     x24, Lssa_inv_s1pre
 
 .p2align 4
-Lifft_s1blk:                         // scan1 main loop, 8 limbs
+Lssa_inv_s1blk:                         // scan1 main loop, 8 limbs
     ldp     x4, x5, [x1], #16
     ldp     x6, x7, [x1], #16
     ldp     x17, x19, [x1], #16
@@ -131,16 +131,16 @@ Lifft_s1blk:                         // scan1 main loop, 8 limbs
     cset    x11, cc
 
     subs    x24, x24, #1
-    b.ne    Lifft_s1blk
-    cbz     x25, Lifft_bdy           // cursor at &numb[w]
-    b       Lifft_s1tail
+    b.ne    Lssa_inv_s1blk
+    cbz     x25, Lssa_inv_bdy           // cursor at &numb[w]
+    b       Lssa_inv_s1tail
 
-Lifft_s1pre:                         // no full block: CUR = numb[0]
+Lssa_inv_s1pre:                         // no full block: CUR = numb[0]
     ldr     x28, [x2]
     mov     x25, x4                  // all limbs -> tail loop
 
 .p2align 4
-Lifft_s1tail:                        // scan1 tail (incl. top limb)
+Lssa_inv_s1tail:                        // scan1 tail (incl. top limb)
     ldr     x13, [x2, #8]!           // NEXT (top: numb[w])
     lsr     x14, x28, x8
     lsl     x12, x13, x9
@@ -156,9 +156,9 @@ Lifft_s1tail:                        // scan1 tail (incl. top limb)
     str     x4, [x1, #-8]            // diff -> numa
     cset    x11, cc
     subs    x25, x25, #1
-    b.ne    Lifft_s1tail
+    b.ne    Lssa_inv_s1tail
 
-Lifft_bdy:                           // segment boundary: swap chains
+Lssa_inv_bdy:                           // segment boundary: swap chains
     ldr     x3, [sp]                 // -l*8
     add     x1, x1, x3               // x1 <- base
     add     x0, x0, x3               // x0 <- base
@@ -166,13 +166,13 @@ Lifft_bdy:                           // segment boundary: swap chains
     mov     x10, x11                 //       diff borrow in = sum carry
     mov     x11, x12
     ldr     x4, [sp, #8]             // n2 = scan2 len
-    cbz     x4, Lifft_ret
+    cbz     x4, Lssa_inv_ret
     lsr     x24, x4, #3
     and     x25, x4, #7
-    cbz     x24, Lifft_s2pre
+    cbz     x24, Lssa_inv_s2pre
 
 .p2align 4
-Lifft_s2blk:                         // scan2 main loop, 8 limbs
+Lssa_inv_s2blk:                         // scan2 main loop, 8 limbs
     ldp     x4, x5, [x1], #16
     ldp     x6, x7, [x1], #16
     ldp     x17, x19, [x1], #16
@@ -239,16 +239,16 @@ Lifft_s2blk:                         // scan2 main loop, 8 limbs
     cset    x11, cc
 
     subs    x24, x24, #1
-    b.ne    Lifft_s2blk
-    cbz     x25, Lifft_ret
-    b       Lifft_s2tail
+    b.ne    Lssa_inv_s2blk
+    cbz     x25, Lssa_inv_ret
+    b       Lssa_inv_s2tail
 
-Lifft_s2pre:
+Lssa_inv_s2pre:
     ldr     x28, [x2]                // CUR = numb[w]
     mov     x25, x4
 
 .p2align 4
-Lifft_s2tail:
+Lssa_inv_s2tail:
     ldr     x13, [x2, #8]!           // NEXT (top: numb[l])
     lsr     x14, x28, x8
     lsl     x12, x13, x9
@@ -264,9 +264,9 @@ Lifft_s2tail:
     str     x4, [x0], #8             // diff -> numc
     cset    x11, cc
     subs    x25, x25, #1
-    b.ne    Lifft_s2tail
+    b.ne    Lssa_inv_s2tail
 
-Lifft_ret:                           // ret = (acy<<1)|bcy
+Lssa_inv_ret:                           // ret = (acy<<1)|bcy
     add     x0, x11, x10, lsl #1
     ldp     x3, x25, [sp], #16
     ldp     x27, x28, [sp], #16
@@ -277,14 +277,14 @@ Lifft_ret:                           // ret = (acy<<1)|bcy
     ret
 
 // ======================================
-// lmmp_fft_bfy_fused_
+// lmmp_ssa_bfy_fused_
 // ======================================
 // x0/x1/x2=cursor, x8=shl, x9=64-shl, x10=sum carry, x11=diff borrow,
 // x12=prev(shift chain), x21=dtmp, x3=tmp, x4-x7=x stream,
 // x13-x16=y stream, x19/x20=c pair
-ASM_FUNC(lmmp_fft_bfy_fused_)
+ASM_FUNC(lmmp_ssa_bfy_fused_)
 .p2align 2
-ASM_GSYM(lmmp_fft_bfy_fused_):
+ASM_GSYM(lmmp_ssa_bfy_fused_):
     stp     x19, x20, [sp, #-16]!
     stp     x21, x22, [sp, #-16]!
     stp     x23, x24, [sp, #-16]!
@@ -302,13 +302,13 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     mov     x12, #0                  // prev
     add     x0, x0, x4, lsl #3       // x0 <- base + w
 
-    cbz     x25, Lfft_mid
+    cbz     x25, Lssa_mid
     lsr     x24, x25, #2             // groups (4 limbs)
     and     x25, x25, #3             // tail limbs
-    cbz     x24, Lfft_s1tail
+    cbz     x24, Lssa_s1tail
 
 .p2align 4
-Lfft_s1blk:                          // scan1 main loop (x=numa, y=numb)
+Lssa_s1blk:                          // scan1 main loop (x=numa, y=numb)
     ldp     x4, x5, [x1], #16
     ldp     x6, x7, [x1], #16
     ldp     x13, x14, [x2], #16
@@ -348,11 +348,11 @@ Lfft_s1blk:                          // scan1 main loop (x=numa, y=numb)
     cset    x10, cs
 
     subs    x24, x24, #1
-    b.ne    Lfft_s1blk
-    cbz     x25, Lfft_mid
+    b.ne    Lssa_s1blk
+    cbz     x25, Lssa_mid
 
 .p2align 4
-Lfft_s1tail:                         // scan1 tail limbs
+Lssa_s1tail:                         // scan1 tail limbs
     ldr     x4, [x1], #8             // x = numa[j]
     ldr     x13, [x2], #8            // y = numb[j]
     cmp     xzr, x11
@@ -368,9 +368,9 @@ Lfft_s1tail:                         // scan1 tail limbs
     str     x4, [x1, #-8]            // s -> numa
     cset    x10, cs
     subs    x25, x25, #1
-    b.ne    Lfft_s1tail
+    b.ne    Lssa_s1tail
 
-Lfft_mid:                            // mid: split ch, reset chains
+Lssa_mid:                            // mid: split ch, reset chains
     ldr     x6, [sp, #8]             // out
     lsr     x13, x12, x9             // shlcy1 = prev>>rshl
     lsl     x14, x11, x8             // adj = b<<shl
@@ -384,13 +384,13 @@ Lfft_mid:                            // mid: split ch, reset chains
     ldr     x3, [sp]                 // -l*8
     add     x0, x0, x3               // x0 <- base
     ldr     x25, [sp, #16]           // w = scan2 len
-    cbz     x25, Lfft_end
+    cbz     x25, Lssa_end
     lsr     x24, x25, #2
     and     x25, x25, #3
-    cbz     x24, Lfft_s2tail
+    cbz     x24, Lssa_s2tail
 
 .p2align 4
-Lfft_s2blk:                          // scan2 main loop (x=numb, y=numa)
+Lssa_s2blk:                          // scan2 main loop (x=numb, y=numa)
     ldp     x4, x5, [x2], #16
     ldp     x6, x7, [x2], #16
     ldp     x13, x14, [x1], #16
@@ -430,11 +430,11 @@ Lfft_s2blk:                          // scan2 main loop (x=numb, y=numa)
     cset    x10, cs
 
     subs    x24, x24, #1
-    b.ne    Lfft_s2blk
-    cbz     x25, Lfft_end
+    b.ne    Lssa_s2blk
+    cbz     x25, Lssa_end
 
 .p2align 4
-Lfft_s2tail:
+Lssa_s2tail:
     ldr     x4, [x2], #8             // x = numb[l-w+j]
     ldr     x13, [x1], #8            // y = numa[l-w+j]
     cmp     xzr, x11
@@ -450,9 +450,9 @@ Lfft_s2tail:
     str     x13, [x1, #-8]
     cset    x10, cs
     subs    x25, x25, #1
-    b.ne    Lfft_s2tail
+    b.ne    Lssa_s2tail
 
-Lfft_end:
+Lssa_end:
     ldr     x6, [sp, #8]             // out
     lsr     x13, x12, x9             // out[2] = shlcy2 = prev>>rshl
     str     x13, [x6, #16]

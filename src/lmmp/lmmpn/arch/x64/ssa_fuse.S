@@ -19,15 +19,15 @@
 //  SPDX-License-Identifier: LGPL-3.0-or-later
 
 //
-// mp_limb_t lmmp_ifft_bfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb,
+// mp_limb_t lmmp_ssa_ibfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb,
 //                                mp_size_t l, mp_size_t w, mp_size_t shr);
 //
-// void lmmp_fft_bfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t l,
+// void lmmp_ssa_bfy_fused_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t l,
 //                          mp_size_t w, mp_size_t shl, mp_limb_t* out);
 //
-//   ifft: Windows: numc=rcx, numa=rdx, numb=r8, l=r9, w=[rsp+40], shr=[rsp+48]
+//   ssa_inv: Windows: numc=rcx, numa=rdx, numb=r8, l=r9, w=[rsp+40], shr=[rsp+48]
 //         SysV:    numc=rdi, numa=rsi, numb=rdx, l=rcx, w=r8, shr=r9
-//   fft:  Windows: numc=rcx, numa=rdx, numb=r8, l=r9, w=[rsp+40], shl=[rsp+48],
+//   ssa:  Windows: numc=rcx, numa=rdx, numb=r8, l=r9, w=[rsp+40], shl=[rsp+48],
 //                 out=[rsp+56]
 //         SysV:    numc=rdi, numa=rsi, numb=rdx, l=rcx, w=r8, shl=r9, out=[rsp+8]
 //
@@ -37,13 +37,13 @@
 .text
 
 // ======================================
-// lmmp_ifft_bfy_fused_
+// lmmp_ssa_ibfy_fused_
 // ======================================
 // rdi=numc, rsi=numa, rbx=numb, rcx=groups, r8=shr, r9=64-shr,
 // r10/r11=CUR/NEXT, rbp=T1/~t, r12=T2, r13=t, r14=sum(adcx), r15=diff(adox)
-ASM_FUNC(lmmp_ifft_bfy_fused_)
+ASM_FUNC(lmmp_ssa_ibfy_fused_)
 .p2align 4
-ASM_GSYM(lmmp_ifft_bfy_fused_):
+ASM_GSYM(lmmp_ssa_ibfy_fused_):
 #ifdef LMMP_WINDOWS
     mov     rax, [rsp+40]       // rax = w
     mov     r10, [rsp+48]       // r10 = shr
@@ -82,7 +82,7 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     lea     rdi, [rdi + r11*8]  // rdi cursor
 
     test    rax, rax            // w == 0: scan1 empty
-    jz      .Lifft_s1empty
+    jz      .Lssa_inv_s1empty
 
     lea     rcx, [rax-1]        // m1 = w-1
     mov     rax, rcx
@@ -91,13 +91,13 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     mov     r10, 0x4000000000000000
     add     r10, r10            // CF = 0, OF = 1
     mov     r10, [rbx]          // CUR = numb[0]
-    jrcxz   .Lifft_z1
-    jmp     .Lifft_g1
+    jrcxz   .Lssa_inv_z1
+    jmp     .Lssa_inv_g1
 
 .p2align 4
-.Lifft_z1:                      // scan1 zero-group trampoline
-    jmp     .Lifft_t1enter
-.Lifft_g1:                      // scan1 main loop, 8 limbs
+.Lssa_inv_z1:                      // scan1 zero-group trampoline
+    jmp     .Lssa_inv_t1enter
+.Lssa_inv_g1:                      // scan1 main loop, 8 limbs
     mov     r11, [rbx+8]
     shrx    rbp, r10, r8
     shlx    r12, r11, r9
@@ -206,14 +206,14 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     lea     rsi, [rsi+64]
     lea     rdi, [rdi+64]
     lea     rcx, [rcx-1]
-    jrcxz   .Lifft_t1enter
-    jmp     .Lifft_g1
+    jrcxz   .Lssa_inv_t1enter
+    jmp     .Lssa_inv_g1
 
-.Lifft_t1enter:
+.Lssa_inv_t1enter:
     mov     rcx, rax            // rcx = rem1
 .p2align 4
-.Lifft_t1:
-    jrcxz   .Lifft_top1
+.Lssa_inv_t1:
+    jrcxz   .Lssa_inv_top1
     mov     r11, [rbx+8]
     shrx    rbp, r10, r8
     shlx    r12, r11, r9
@@ -231,9 +231,9 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     lea     rsi, [rsi+8]
     lea     rdi, [rdi+8]
     lea     rcx, [rcx-1]
-    jmp     .Lifft_t1
+    jmp     .Lssa_inv_t1
 
-.Lifft_top1:                    // scan1 top limb
+.Lssa_inv_top1:                    // scan1 top limb
     shrx    rbp, r10, r8
     mov     rax, [rbx+8]
     shlx    rax, rax, r9
@@ -251,13 +251,13 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     lea     rdi, [rdi+8]
     setc    al                  // bcy_f
     setno   cl                  // acy_f
-    jmp     .Lifft_bdy
+    jmp     .Lssa_inv_bdy
 
-.Lifft_s1empty:                 // w == 0: chain ends 0/0
+.Lssa_inv_s1empty:                 // w == 0: chain ends 0/0
     xor     eax, eax
     xor     ecx, ecx
 
-.Lifft_bdy:                     // segment boundary
+.Lssa_inv_bdy:                     // segment boundary
     movzx   eax, al
     movzx   ecx, cl
     pop     rdx                 // l
@@ -266,7 +266,7 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     lea     rsi, [rsi + rdx*8]  // rsi <- base
     lea     rdi, [rdi + rdx*8]  // rdi <- base
     test    r11, r11
-    jz      .Lifft_ret
+    jz      .Lssa_inv_ret
 
     lea     r10, [r11-1]        // m2 = n2-1
     mov     r12, r10
@@ -282,13 +282,13 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     mov     rcx, r10            // groups2
     mov     r10, [rbx]          // CUR = numb[w]
     mov     rax, r12            // rem2
-    jrcxz   .Lifft_z2
-    jmp     .Lifft_g2
+    jrcxz   .Lssa_inv_z2
+    jmp     .Lssa_inv_g2
 
 .p2align 4
-.Lifft_z2:                      // scan2 zero-group trampoline
-    jmp     .Lifft_t2enter
-.Lifft_g2:                      // scan2 main loop, 8 limbs
+.Lssa_inv_z2:                      // scan2 zero-group trampoline
+    jmp     .Lssa_inv_t2enter
+.Lssa_inv_g2:                      // scan2 main loop, 8 limbs
     mov     r11, [rbx+8]
     shrx    rbp, r10, r8
     shlx    r12, r11, r9
@@ -397,14 +397,14 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     lea     rsi, [rsi+64]
     lea     rdi, [rdi+64]
     lea     rcx, [rcx-1]
-    jrcxz   .Lifft_t2enter
-    jmp     .Lifft_g2
+    jrcxz   .Lssa_inv_t2enter
+    jmp     .Lssa_inv_g2
 
-.Lifft_t2enter:
+.Lssa_inv_t2enter:
     mov     rcx, rax            // rcx = rem2
 .p2align 4
-.Lifft_t2:
-    jrcxz   .Lifft_top2
+.Lssa_inv_t2:
+    jrcxz   .Lssa_inv_top2
     mov     r11, [rbx+8]
     shrx    rbp, r10, r8
     shlx    r12, r11, r9
@@ -422,9 +422,9 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     lea     rsi, [rsi+8]
     lea     rdi, [rdi+8]
     lea     rcx, [rcx-1]
-    jmp     .Lifft_t2
+    jmp     .Lssa_inv_t2
 
-.Lifft_top2:                    // scan2 top limb
+.Lssa_inv_top2:                    // scan2 top limb
     shrx    rbp, r10, r8
     mov     rax, [rbx+8]
     shlx    rax, rax, r9
@@ -463,7 +463,7 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
 #endif
     ret
 
-.Lifft_ret:                     // scan2 empty: pack scan1 values
+.Lssa_inv_ret:                     // scan2 empty: pack scan1 values
     lea     eax, [rcx*2+rax]
 
 #ifdef LMMP_WINDOWS
@@ -486,13 +486,13 @@ ASM_GSYM(lmmp_ifft_bfy_fused_):
     ret
 
 // ======================================
-// lmmp_fft_bfy_fused_
+// lmmp_ssa_bfy_fused_
 // ======================================
 // rdi=numc, rsi=numa, rbx=numb, rbp=out, rcx=groups, r8=shl, r9=64-shl,
 // r10=X/D, r11=XS/sum, r12=Y/T1, r13=~Y, r14=OUT, r15=PD
-ASM_FUNC(lmmp_fft_bfy_fused_)
+ASM_FUNC(lmmp_ssa_bfy_fused_)
 .p2align 4
-ASM_GSYM(lmmp_fft_bfy_fused_):
+ASM_GSYM(lmmp_ssa_bfy_fused_):
 #ifdef LMMP_WINDOWS
     mov     r11, [rsp+40]       // w
     mov     r10, [rsp+48]       // shl
@@ -535,7 +535,7 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
 
     mov     r15d, 0             // PD = 0
     test    rdx, rdx
-    jz      .Lfft_s1empty
+    jz      .Lssa_s1empty
 
     mov     rax, rdx
     and     eax, 7              // rem1
@@ -543,13 +543,13 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     mov     r10, 0x4000000000000000
     add     r10, r10            // CF = 0, OF = 1
     mov     rcx, rdx            // groups1
-    jrcxz   .Lfft_z1
-    jmp     .Lfft_g1
+    jrcxz   .Lssa_z1
+    jmp     .Lssa_g1
 
 .p2align 4
-.Lfft_z1:                       // scan1 zero-group trampoline
-    jmp     .Lfft_t1enter
-.Lfft_g1:                       // scan1 main loop, 8 limbs
+.Lssa_z1:                       // scan1 zero-group trampoline
+    jmp     .Lssa_t1enter
+.Lssa_g1:                       // scan1 main loop, 8 limbs
     mov     r10, [rsi]
     mov     r11, r10
     mov     r12, [rbx]
@@ -666,14 +666,14 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     lea     rsi, [rsi+64]
     lea     rdi, [rdi+64]
     lea     rcx, [rcx-1]
-    jrcxz   .Lfft_t1enter
-    jmp     .Lfft_g1
+    jrcxz   .Lssa_t1enter
+    jmp     .Lssa_g1
 
-.Lfft_t1enter:
+.Lssa_t1enter:
     mov     rcx, rax            // rcx = rem1
 .p2align 4
-.Lfft_t1:
-    jrcxz   .Lfft_end1
+.Lssa_t1:
+    jrcxz   .Lssa_end1
     mov     r10, [rsi]
     mov     r11, r10
     mov     r12, [rbx]
@@ -691,22 +691,22 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     lea     rsi, [rsi+8]
     lea     rdi, [rdi+8]
     lea     rcx, [rcx-1]
-    jmp     .Lfft_t1
+    jmp     .Lssa_t1
 
-.Lfft_end1:                     // scan1 done: extract chain ends
+.Lssa_end1:                     // scan1 done: extract chain ends
     shrx    rax, r15, r9        // shlcy1
     setc    r11b                // acy1
     setno   r12b                // scy1
     movzx   r11d, r11b
     movzx   r12d, r12b
-    jmp     .Lfft_mid
+    jmp     .Lssa_mid
 
-.Lfft_s1empty:                  // l == w: chain ends 0
+.Lssa_s1empty:                  // l == w: chain ends 0
     xor     r11d, r11d
     xor     r12d, r12d
     xor     eax, eax
 
-.Lfft_mid:                      // ch = shlcy1 - (scy1<<shl)
+.Lssa_mid:                      // ch = shlcy1 - (scy1<<shl)
     shlx    r12, r12, r8        // adj
     sub     rax, r12            // CF = (shlcy1 < adj)
     mov     r13, rax
@@ -723,7 +723,7 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     neg     r10
     lea     rdi, [rdi + r10*8]  // rdi <- base
     test    rdx, rdx
-    jz      .Lfft_ret2empty
+    jz      .Lssa_ret2empty
 
     mov     rax, rdx
     and     eax, 7              // rem2
@@ -736,10 +736,10 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     or      r13, r11
     add     r13, r13            // CF = acy1, OF = 1
     mov     rcx, rdx            // groups2
-    jrcxz   .Lfft_z2
-    jmp     .Lfft_g2
+    jrcxz   .Lssa_z2
+    jmp     .Lssa_g2
 
-.Lfft_ret2empty:                // w == 0: out[2]=0, out[3]=acy1<<1
+.Lssa_ret2empty:                // w == 0: out[2]=0, out[3]=acy1<<1
     mov     rax, 0
     mov     [rbp+16], rax
     lea     rax, [r11*2]
@@ -765,9 +765,9 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     ret
 
 .p2align 4
-.Lfft_z2:                       // scan2 zero-group trampoline
-    jmp     .Lfft_t2enter
-.Lfft_g2:                       // scan2 main loop, 8 limbs
+.Lssa_z2:                       // scan2 zero-group trampoline
+    jmp     .Lssa_t2enter
+.Lssa_g2:                       // scan2 main loop, 8 limbs
     mov     r10, [rbx]
     mov     r11, r10
     mov     r12, [rsi]
@@ -884,14 +884,14 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     lea     rsi, [rsi+64]
     lea     rdi, [rdi+64]
     lea     rcx, [rcx-1]
-    jrcxz   .Lfft_t2enter
-    jmp     .Lfft_g2
+    jrcxz   .Lssa_t2enter
+    jmp     .Lssa_g2
 
-.Lfft_t2enter:
+.Lssa_t2enter:
     mov     rcx, rax            // rcx = rem2
 .p2align 4
-.Lfft_t2:
-    jrcxz   .Lfft_end2
+.Lssa_t2:
+    jrcxz   .Lssa_end2
     mov     r10, [rbx]
     mov     r11, r10
     mov     r12, [rsi]
@@ -909,9 +909,9 @@ ASM_GSYM(lmmp_fft_bfy_fused_):
     lea     rsi, [rsi+8]
     lea     rdi, [rdi+8]
     lea     rcx, [rcx-1]
-    jmp     .Lfft_t2
+    jmp     .Lssa_t2
 
-.Lfft_end2:
+.Lssa_end2:
     shrx    rax, r15, r9        // shlcy2
     setc    r11b                // acy_f
     setno   r12b                // scy_f

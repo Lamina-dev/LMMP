@@ -20,7 +20,6 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/fft_ssa.h"
 #include "impl/inlines.h"
 #include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
@@ -63,10 +62,10 @@ void lmmp_mul_n_plan_(
     lmmp_mul_plan_t*    plan
 ) {
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL && n > 0);
-    if (plan != NULL && (*plan != NULL || lmmp_should_cache_mul_fft_(n, repeats))) {
+    if (plan != NULL && (*plan != NULL || lmmp_should_cache_mul_n_(n, repeats))) {
         if (*plan == NULL)
-            *plan = lmmp_mul_n_plan_create_(numb, n);
-        lmmp_mul_fft_plan_exec_(dst, numa, n, *plan);
+            *plan = lmmp_mul_n_plan_create_(numb, n, repeats);
+        lmmp_mul_n_plan_exec_(dst, numa, *plan);
     } else {
         lmmp_mul_n_(dst, numa, numb, n);
     }
@@ -81,23 +80,28 @@ void lmmp_mullo_n_plan_(
     mp_size_t        repeats,
     lmmp_mul_plan_t*    plan
 ) {
-    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL && scratch != NULL && n > 0);
-    if (plan != NULL && (*plan != NULL || lmmp_should_cache_mullo_(n, repeats))) {
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL && n > 0);
+    int sqr = numa == numb;
+    if (!sqr && plan != NULL && (*plan != NULL || lmmp_should_cache_mullo_(n, repeats))) {
         if (*plan == NULL)
-            *plan = lmmp_mullo_plan_create_(numb, n);
-        lmmp_mullo_plan_exec_(dst, numa, scratch, *plan);
-    } else if (n < MULLO_DC_THRESHOLD) {
-        lmmp_mullo_dc_(dst, numa, numb, scratch, n);
+            *plan = lmmp_mullo_plan_create_(numb, n, repeats);
+        lmmp_mullo_plan_exec_(dst, numa, *plan);
+    } else if (n >= (sqr ? SQRLO_DC_THRESHOLD : MULLO_DC_THRESHOLD)) {
+        lmmp_mullo_large_(dst, numa, numb, n);
+    } else if (!scratch) {
+        lmmp_mullo_(dst, numa, numb, n);
+    } else if (sqr) {
+        lmmp_sqrlo_dc_(dst, numa, scratch, n);
     } else {
-        lmmp_mullo_fft_(dst, numa, numb, n, scratch);
+        lmmp_mullo_dc_(dst, numa, numb, scratch, n);
     }
 }
 
 void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo, mp_ptr tp) {
     lmmp_param_assert(dst != NULL && numa != NULL && lo != NULL && tp != NULL && n > 0);
 
-    mp_size_t s = n < SQR_MERSENNE_DC_THRESHOLD ? 0 : lmmp_mersenne_next_size_(n);
-    if (s == 0 || (s & 1) != 0 || s < SQR_MERSENNE_DC_THRESHOLD || s >= 2 * n) {
+    mp_size_t s = n < SQR_MERSENNE_DC_THRESHOLD ? 0 : lmmp_mersenne_size_(n, 1);
+    if (s == 0 || s < SQR_MERSENNE_DC_THRESHOLD || s >= 2 * n) {
         lmmp_sqr_(tp, numa, n);
         lmmp_copy(dst, tp + n, n);
         return;
@@ -314,14 +318,14 @@ void lmmp_mul_hi_known_lo_(
     int use_cache = plan != NULL && (*plan != NULL || lmmp_should_cache_mersenne_(min_m, repeats));
 
     if (use_cache) {
-        mp_size_t m = lmmp_fft_next_size_(min_m);
+        mp_size_t m = *plan ? lmmp_mersenne_plan_size_(*plan) : lmmp_mersenne_size_(min_m, repeats);
         if (m >= na + nb) {
             mul_hi_full(dst, fixed, na, var, nb, lo, mode);
             return;
         }
         mp_size_t rot = mode == LMMP_KNOWN_LO_EXACT ? m - nb : 0;
         if (*plan == NULL)
-            *plan = lmmp_mul_mersenne_plan_create_(m, fixed, na, rot);
+            *plan = lmmp_mul_mersenne_plan_create_(m, fixed, na, rot, repeats);
 
         TEMP_DECL;
         if (mode == LMMP_KNOWN_LO_EXACT) {
@@ -347,14 +351,14 @@ void lmmp_mul_hi_known_lo_(
 
     /* 未缓存精确模式尝试短模长加顶片下界恢复卷绕（需 na >= 9 保证 3g+3 <= na） */
     if (mode == LMMP_KNOWN_LO_EXACT && na >= 9) {
-        mp_size_t shorter = lmmp_mersenne_next_size_(na - na / 4);
+        mp_size_t shorter = lmmp_mersenne_size_(na - na / 4, 1);
         if (shorter < na) {
             mul_hi_short_exact(dst, fixed, na, var, nb, lo, shorter);
             return;
         }
     }
 
-    mp_size_t m = lmmp_mersenne_next_size_(min_m);
+    mp_size_t m = lmmp_mersenne_size_(min_m, 1);
     if (m >= na + nb) {
         mul_hi_full(dst, fixed, na, var, nb, lo, mode);
         return;
@@ -407,7 +411,7 @@ void lmmp_mul_mid_known_lo_(
         lmmp_mullo_n_plan_(tp, numa + nb, numb, k, tp + k, 1, NULL);
         (void)lmmp_add_n_(dst, dst, tp, k);
     } else {
-        mp_size_t m = lmmp_mersenne_next_size_(na);
+        mp_size_t m = lmmp_mersenne_size_(na, 1);
         if (m >= na + nb)
             m = na;
         lmmp_mul_mersenne_(tp, m, numa, na, numb, nb);
@@ -432,7 +436,8 @@ mp_limb_t lmmp_submul_bounded_(
     lmmp_param_assert(qn > 0 && qn <= dn);
 
     int use_cache = plan != NULL && (*plan != NULL || lmmp_should_cache_mersenne_(dn, repeats));
-    mp_size_t mn = use_cache ? lmmp_fft_next_size_(dn) : lmmp_mersenne_next_size_(dn);
+    mp_size_t mn = use_cache && *plan ? lmmp_mersenne_plan_size_(*plan)
+                                    : lmmp_mersenne_size_(dn, use_cache ? repeats : 1);
 
     TEMP_DECL;
     if ((!use_cache && dn < MUL_MERSENNE_DC_THRESHOLD) || mn >= dn + qn || qn < MUL_TOOM22_THRESHOLD) {
@@ -450,7 +455,7 @@ mp_limb_t lmmp_submul_bounded_(
 
     if (use_cache) {
         if (*plan == NULL)
-            *plan = lmmp_mul_mersenne_plan_create_(mn, dp, dn, 0);
+            *plan = lmmp_mul_mersenne_plan_create_(mn, dp, dn, 0, repeats);
         lmmp_mul_mersenne_plan_exec_(tp, qp, qn, *plan);
     } else {
         lmmp_mul_mersenne_(tp, mn, qp, qn, dp, dn);
@@ -503,7 +508,7 @@ int lmmp_mul_signed_res_(
     lmmp_param_assert(na > 0 && nb > 0 && nres > 0 && nres <= exp_limbs);
     lmmp_param_assert(top1 == 0 || top1 == 1);
 
-    mp_size_t mn = lmmp_mersenne_next_size_(nres);
+    mp_size_t mn = lmmp_mersenne_size_(nres, 1);
     int cmod = na >= MULMID_MODM_THRESHOLD && nb * 4 >= na && mn <= exp_limbs && mn < na + nb;
 
     TEMP_DECL;
@@ -566,7 +571,7 @@ int lmmp_sqrmul_signed_res_(
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
     lmmp_param_assert(na > 0 && nb > 0 && nres > 0 && nres <= exp_limbs);
 
-    mp_size_t mn = lmmp_mersenne_next_size_(nres);
+    mp_size_t mn = lmmp_mersenne_size_(nres, 1);
     mp_size_t nsqr;
     int cmod;
 

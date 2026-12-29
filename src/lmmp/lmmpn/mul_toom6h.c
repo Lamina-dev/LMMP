@@ -21,6 +21,7 @@
  */
 
 #include "impl/mul_hard.h"
+#include "impl/mul_plan.h"
 #include "mparam.h"
 #include "lmmpn/toom_interp.h"
 
@@ -29,7 +30,7 @@
 #define MAYBE_mul_basecase (MUL_TOOM6H_THRESHOLD < 6 * MUL_TOOM22_THRESHOLD)
 #define MAYBE_mul_toom22 (MUL_TOOM6H_THRESHOLD < 6 * MUL_TOOM33_THRESHOLD)
 #define MAYBE_mul_toom33 (MUL_TOOM6H_THRESHOLD < 6 * MUL_TOOM44_THRESHOLD)
-#define MAYBE_mul_toom6h (MUL_FFT_THRESHOLD >= 6 * MUL_TOOM6H_THRESHOLD)
+#define MAYBE_mul_toom6h (LMMP_MUL_LARGE_THRESHOLD >= 6 * MUL_TOOM6H_THRESHOLD)
 
 #define lmmp_mul_n_(dst, numa, numb, n)                       \
     if (MAYBE_mul_basecase && (n) < MUL_TOOM22_THRESHOLD)     \

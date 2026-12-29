@@ -20,22 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/fft_ssa.h"
+#include "impl/mul_ssa.h"
 #include "impl/inlines.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
-
-
-/**
- * @brief 判断 rn 是否为费马变换可行尺寸（rn * LIMB_BITS 能被 2^best_k 整除）。
- * @param rn 目标模长（limb）
- * @return 1 表示可行，0 表示不可行
- */
-static int mrs_fermat_usable(mp_size_t rn) {
-    mp_size_t sh = lmmp_fft_best_k_(rn) - LOG2_LIMB_BITS;
-    return (rn & (((mp_size_t)1 << sh) - 1)) == 0;
-}
 
 /**
  * @brief 取负 [dst,n] = B^n - [numa,n]。
@@ -196,18 +185,19 @@ static void mrs_mul_core(mp_ptr rp, mp_size_t rn, mp_srcptr ap, mp_size_t an, mp
             anp = an;
         }
 
-        if (n >= MUL_MERSENNE_FERMAT_THRESHOLD && mrs_fermat_usable(n)) {
-            lmmp_mul_fermat_(xp, n, ap1, anp, bp1, bnp);
-        } else if (bp1 == b0) {
-            lmmp_mul_(xp, ap1, anp, bp1, bnp);
-            anp = anp + bnp - n;
-            lmmp_debug_assert(anp <= n || xp[2 * n] == 0);
-            anp -= anp > n;
-            cy = lmmp_sub_(xp, xp, n, xp + n, anp);
-            xp[n] = 0;
-            lmmp_inc_1(xp, cy);
-        } else {
-            mrs_mul_bnp1(xp, ap1, bp1, n, xp);
+        if (n < MUL_MERSENNE_FERMAT_THRESHOLD ||
+            !lmmp_ssa_mul_fermat_(xp, n, ap1, anp, bp1, bnp)) {
+            if (bp1 == b0) {
+                lmmp_mul_(xp, ap1, anp, bp1, bnp);
+                anp = anp + bnp - n;
+                lmmp_debug_assert(anp <= n || xp[2 * n] == 0);
+                anp -= anp > n;
+                cy = lmmp_sub_(xp, xp, n, xp + n, anp);
+                xp[n] = 0;
+                lmmp_inc_1(xp, cy);
+            } else {
+                mrs_mul_bnp1(xp, ap1, bp1, n, xp);
+            }
         }
     }
 
@@ -308,16 +298,17 @@ static void mrs_sqr_core(mp_ptr rp, mp_size_t rn, mp_srcptr ap, mp_size_t an, mp
             anp = an;
         }
 
-        if (n >= SQR_MERSENNE_FERMAT_THRESHOLD && mrs_fermat_usable(n)) {
-            lmmp_sqr_fermat_(xp, n, ap1, anp);
-        } else if (ap1 == a0) {
-            lmmp_sqr_(xp, a0, an);
-            anp = 2 * an - n;
-            cy = lmmp_sub_(xp, xp, n, xp + n, anp);
-            xp[n] = 0;
-            lmmp_inc_1(xp, cy);
-        } else {
-            mrs_sqr_bnp1(xp, ap1, n, xp);
+        if (n < SQR_MERSENNE_FERMAT_THRESHOLD ||
+            !lmmp_ssa_sqr_fermat_(xp, n, ap1, anp)) {
+            if (ap1 == a0) {
+                lmmp_sqr_(xp, a0, an);
+                anp = 2 * an - n;
+                cy = lmmp_sub_(xp, xp, n, xp + n, anp);
+                xp[n] = 0;
+                lmmp_inc_1(xp, cy);
+            } else {
+                mrs_sqr_bnp1(xp, ap1, n, xp);
+            }
         }
     }
 
@@ -382,19 +373,6 @@ void lmmp_sqr_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t n
     TEMP_FREE;
 }
 
-mp_size_t lmmp_mersenne_next_size_(mp_size_t n) {
-    if (n < MUL_MERSENNE_DC_THRESHOLD)
-        return n;
-    if (n < 4 * (MUL_MERSENNE_DC_THRESHOLD - 1) + 1)
-        return (n + 1) & ~(mp_size_t)1;
-    if (n < 8 * (MUL_MERSENNE_DC_THRESHOLD - 1) + 1)
-        return (n + 3) & ~(mp_size_t)3;
-    mp_size_t nh = (n + 1) >> 1;
-    if (nh < MUL_FFT_MODF_THRESHOLD)
-        return (n + 7) & ~(mp_size_t)7;
-    return 2 * lmmp_fft_next_size_(nh);
-}
-
 void lmmp_mul_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb) {
     if (na < nb) {
         mp_srcptr tp = numa;
@@ -409,9 +387,7 @@ void lmmp_mul_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, 
         lmmp_zero(dst + na + nb, rn - (na + nb));
         return;
     }
-    if (rn >= MUL_MERSENNE_FFT_THRESHOLD && lmmp_fft_next_size_(rn) == rn)
-        lmmp_mul_mersenne_fft_(dst, rn, numa, na, numb, nb);
-    else
+    if (!lmmp_try_mersenne_(dst, rn, numa, na, numb, nb, 0))
         lmmp_mul_mersenne_dc_(dst, rn, numa, na, numb, nb);
 }
 
@@ -421,8 +397,6 @@ void lmmp_sqr_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na) 
         lmmp_zero(dst + 2 * na, rn - 2 * na);
         return;
     }
-    if (rn >= SQR_MERSENNE_FFT_THRESHOLD && lmmp_fft_next_size_(rn) == rn)
-        lmmp_sqr_mersenne_fft_(dst, rn, numa, na);
-    else
+    if (!lmmp_try_mersenne_(dst, rn, numa, na, numa, na, 1))
         lmmp_sqr_mersenne_dc_(dst, rn, numa, na);
 }

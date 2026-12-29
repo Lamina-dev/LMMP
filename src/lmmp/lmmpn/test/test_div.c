@@ -376,7 +376,7 @@ TEST_CASE("div/mulinv", div_mulinv_paths) {
         {40, 80, 0},
         {MUL_MERSENNE_DC_THRESHOLD > 1 ? MUL_MERSENNE_DC_THRESHOLD - 1 : 1, 1200, 0},
         {MUL_MERSENNE_DC_THRESHOLD, 1200, 0},
-        /* mn == nb（梅森分发与 FFT 缓存档）及奇数商/单块/1 limb 尾块 */
+        /* mn == nb（梅森分发与 SSA 缓存档）及奇数商/单块/1 limb 尾块 */
         {64, 64, 64},
         {128, 256, 0},
         {384, 767, 0},
@@ -387,14 +387,14 @@ TEST_CASE("div/mulinv", div_mulinv_paths) {
         {1024, 2048, 0},
         {1024, 4103, 0},
         /* mn > nb（非对齐尺寸） */
-        {MUL_FFT_CACHE_INF_THRESHOLD > 1 ? MUL_FFT_CACHE_INF_THRESHOLD - 1 : 1, 2280, 0},
-        {MUL_FFT_CACHE_INF_THRESHOLD, 2284, 0},
+        {MUL_N_CACHE_INF_THRESHOLD > 1 ? MUL_N_CACHE_INF_THRESHOLD - 1 : 1, 2280, 0},
+        {MUL_N_CACHE_INF_THRESHOLD, 2284, 0},
         {571, 2284, 0},
 #ifdef NDEBUG
-        /* Release 下覆盖大块长（含 MUL_FFT_THRESHOLD 及其两侧，以及 mn > nb） */
+        /* Release 下覆盖大块长（含 MUL_SSA_THRESHOLD 及其两侧，以及 mn > nb） */
         {1728, 5184, 0},
-        {MUL_FFT_THRESHOLD, 2 * MUL_FFT_THRESHOLD, MUL_FFT_THRESHOLD},
-        {MUL_FFT_THRESHOLD + 64, 2 * (MUL_FFT_THRESHOLD + 64), MUL_FFT_THRESHOLD + 64},
+        {MUL_SSA_THRESHOLD, 2 * MUL_SSA_THRESHOLD, MUL_SSA_THRESHOLD},
+        {MUL_SSA_THRESHOLD + 64, 2 * (MUL_SSA_THRESHOLD + 64), MUL_SSA_THRESHOLD + 64},
 #endif
     };
 

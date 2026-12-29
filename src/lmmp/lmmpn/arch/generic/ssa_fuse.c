@@ -21,15 +21,15 @@
  */
 
 /*
-    fft/ifft 蝶形数据面融合内核的纯 C 实现。
+    ssa/ssa_inv 蝶形数据面融合内核的纯 C 实现。
     顺序流式访问，每 limb 恰好读写一次，不做 PART_SIZE 分块。
     差链补码化同 add_n_sub_n_: d = a + ~t + k, k0 = 1 - b, 借位 = 1 - k。
 */
 
-#include "impl/fft_ssa.h"
+#include "impl/mul_ssa.h"
 #include "impl/longlong.h"
 
-mp_limb_t lmmp_ifft_bfy_fused_(
+mp_limb_t lmmp_ssa_ibfy_fused_(
     mp_ptr    numc,
     mp_ptr    numa,
     mp_ptr    numb,
@@ -85,7 +85,7 @@ mp_limb_t lmmp_ifft_bfy_fused_(
     return (acy << 1) | bcy;
 }
 
-void lmmp_fft_bfy_fused_(
+void lmmp_ssa_bfy_fused_(
     mp_ptr     numc,
     mp_ptr     numa,
     mp_ptr     numb,

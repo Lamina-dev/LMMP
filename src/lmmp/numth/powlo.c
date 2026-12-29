@@ -21,11 +21,11 @@
  */
 
 #include "impl/inlines.h"
+#include "impl/mul_plan.h"
 #include "impl/longlong.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "mparam.h"
 
 
 static inline void lmmp_sqrlo_n_(
@@ -34,11 +34,7 @@ static inline void lmmp_sqrlo_n_(
     mp_size_t             n,
     mp_ptr    restrict   tp
 ) {
-    if (n < SQRLO_DC_THRESHOLD) {
-        lmmp_sqrlo_dc_(dst, numa, tp, n);
-    } else {
-        lmmp_mullo_fft_(dst, numa, numa, n, tp);
-    }
+    lmmp_mullo_n_plan_(dst, numa, numa, n, tp, 1, NULL);
 }
 
 static inline void lmmp_mullo_n_(
@@ -48,11 +44,7 @@ static inline void lmmp_mullo_n_(
     mp_size_t             n,
     mp_ptr    restrict   tp
 ) {
-    if (n < MULLO_DC_THRESHOLD) {
-        lmmp_mullo_dc_(dst, numa, numb, tp, n);
-    } else {
-        lmmp_mullo_fft_(dst, numa, numb, n, tp);
-    }
+    lmmp_mullo_n_plan_(dst, numa, numb, n, tp, 1, NULL);
 }
 
 static inline mp_size_t win_size(mp_size_t eb) {

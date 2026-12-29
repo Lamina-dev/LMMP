@@ -44,7 +44,7 @@ bool lmmp_bsqrt_basecase_(mp_ptr x, mp_srcptr np, mp_size_t n, mp_ptr tp);
  * @param np 输入整数，长度为 n limb
  * @param n 输入的 limb 长度，令 m = ceil(n/2)
  * @param tp 工作缓冲区，长度至少为 2*s+2 limb
- * @param s 梅森模长，通常取 lmmp_mersenne_next_size_(m)
+ * @param s 梅森模长，通常取 lmmp_mersenne_size_(m, 1)
  * @warning n>=3, np[n-1]>0, np[0] mod 8 == 1, s>=m, sep(x,[np|tp]), sep(tp,np)
  * @return 完全平方返回 true，此时根的高位补零
  */

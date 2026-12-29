@@ -21,7 +21,6 @@
  */
 
 #include "bsqrt.h"
-#include "impl/fft_ssa.h"
 #include "impl/inlines.h"
 #include "impl/mul_plan.h"
 #include "lmmp/lmmpn.h"

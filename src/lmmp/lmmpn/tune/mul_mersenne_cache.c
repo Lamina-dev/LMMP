@@ -23,8 +23,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "impl/fft_ssa.h"
 #include "impl/mul_plan.h"
+#include "impl/mul_ssa.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
@@ -35,9 +35,9 @@
 /*
 Tune target: MUL_MERSENNE_CACHE_INF_THRESHOLD.
 Dispatch: lmmp_mul_hi_known_lo_ / lmmp_submul_bounded_ enable a cached Mersenne
-FFT plan when (m - t_inf) * (repeats - 1) >= (t_2 - t_inf).
+SSA plan when (m - t_inf) * (repeats - 1) >= (t_2 - t_inf).
 Forced paths: low calls uncached lmmp_mul_mersenne_; high calls warm
-lmmp_mul_mersenne_plan_exec_ at rn = lmmp_fft_next_size_(n).
+lmmp_mul_mersenne_plan_exec_ at rn = lmmp_ssa_next_mersenne_size_(n, MP_SIZE_MAX).
 Equivalence: both paths compute [numa,n]*[numb,n] mod (B^rn - 1).
 Scoring: mean selected-path time over stable inputs (R -> infinity endpoint).
 Oracle: exact limb-by-limb match between uncached and cached Mersenne products.
@@ -84,7 +84,7 @@ static mp_limb_t call_cached(void* opaque) {
 static int measure_point(void* opaque, const lmmp_tune_options* options, mp_size_t n,
                          double* low_us, double* high_us, bool* stable) {
     (void)opaque;
-    mp_size_t rn = lmmp_fft_next_size_(n);
+    mp_size_t rn = lmmp_ssa_next_mersenne_size_(n, MP_SIZE_MAX);
     mp_ptr buf = alloc_limbs(2 * n + 2 * rn + 8);
     path_ctx ctx = {
         .numa = buf,
@@ -97,7 +97,7 @@ static int measure_point(void* opaque, const lmmp_tune_options* options, mp_size
     mp_ptr ref = ctx.dst + rn;
     lmmp_seed_random_(ctx.numa, n, options->seed + (mp_limb_t)n, 1);
     lmmp_seed_random_(ctx.numb, n, options->seed + (mp_limb_t)n * 3 + 5, 1);
-    ctx.plan = lmmp_mul_mersenne_plan_create_(rn, ctx.numb, n, 0);
+    ctx.plan = lmmp_mul_mersenne_plan_create_(rn, ctx.numb, n, 0, MP_SIZE_MAX);
 
     lmmp_mul_mersenne_(ref, rn, ctx.numa, n, ctx.numb, n);
     lmmp_mul_mersenne_plan_exec_(ctx.dst, ctx.numa, n, ctx.plan);
@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
     const lmmp_tune_run_spec spec = {
         .program = "tune_lmmpn_mul_mersenne_cache",
         .binding_mode = "runtime-branch",
-        .consumer = "Mersenne FFT plan cache asymptotic endpoint (R -> infinity)",
+        .consumer = "Mersenne SSA plan cache asymptotic endpoint (R -> infinity)",
         .params = parameters,
         .param_count = ARRAY_SIZE(parameters),
         .candidates = "128..2048 step 1",

@@ -21,7 +21,7 @@
  */
 
 #include "lmmp/lmmpn.h"
-#include "impl/fft_ssa.h"
+#include "impl/mul_ssa.h"
 #include "impl/mul_plan.h"
 #include "mparam.h"
 #include "cases.h"
@@ -93,8 +93,7 @@ TEST_CASE("mul/mersenne_dc", mersenne_dc_vs_oracle) {
         }
 
         /* 平方：满长 / 3/4 长（2an>rn 路径）/ rn/4+1（2an<rn 路径，须 4an>rn）
-           / rn/2（2an==rn 边界）；满长另走分派入口（fft 分支仅 an==rn 满足
-           rn = fft_next_size((2an+1)>>1) 前置，rn 不可行时回落 dc 亦被覆盖） */
+           / rn/2（2an==rn 边界）；满长另走分派入口，覆盖固定模长不可行时的分治路径 */
         mp_size_t ans[4] = {rn, 3 * rn / 4 + 1, rn > 2 ? rn / 4 + 1 : rn, rn / 2};
         for (size_t an_index = 0; an_index < ARRAY_SIZE(ans); ++an_index) {
             mp_size_t an = ans[an_index];
@@ -182,24 +181,32 @@ TEST_CASE("mul/mersenne_dispatch_small", mersenne_dispatch_small_operands) {
     }
 }
 
-TEST_CASE("mul/mersenne_next_size", mersenne_next_size_props) {
+TEST_CASE("mul/mersenne_size", mersenne_size_props) {
     for (mp_size_t n = 1; n <= 5000; ++n) {
-        mp_size_t m = lmmp_mersenne_next_size_(n);
+        mp_size_t m = lmmp_mersenne_size_(n, 1);
         TEST_CHECK(m >= n);
     }
-    /* fft 档（nh 越过 MODF 阈值）输出 = 2*fft_next_size(nh)：固定对齐意图，
-       若退化为直接返回 n，分发入口在 rn>=FFT 阈值时回落 dc（性能回归
-       不可见于正确性用例）。不断言 m 本身 fft 可行——倍乘不保可行性
-       （nh=2171 可行而 2*2171=4342 不可行，fns(4342)=4344） */
-    for (mp_size_t n = 8 * (MUL_MERSENNE_DC_THRESHOLD - 1) + 1; n <= 5000; n += 97) {
-        if ((n + 1) >> 1 < MUL_FFT_MODF_THRESHOLD) continue;
-        TEST_CHECK(lmmp_mersenne_next_size_(n) == 2 * lmmp_fft_next_size_((n + 1) >> 1));
+    const mp_size_t uses[] = {1, 2, 5, MP_SIZE_MAX};
+    for (size_t i = 0; i < ARRAY_SIZE(uses); ++i) {
+        mp_size_t r = uses[i];
+        for (mp_size_t n = 641; n <= 16384; n += 37) {
+            mp_size_t m = lmmp_mersenne_size_(n, r);
+            TEST_CHECK(m >= n);
+            int cached = lmmp_should_cache_mersenne_(n, r);
+            if (cached || n >= MUL_MERSENNE_SSA_THRESHOLD) {
+                lmmp_ssa_spec_t s;
+                TEST_CHECK(m == lmmp_ssa_next_mersenne_size_(n, cached ? r : 1));
+                TEST_CHECK(lmmp_ssa_choose_single_(&s, m, 0, r, 0));
+            } else {
+                TEST_CHECK(m == lmmp_mersenne_size_(n, 1));
+            }
+        }
     }
     /* 分发入口与 next_size 尺寸下的正确性 */
     u64 seed = 0x2f6e1d5a9c83b701ull;
     for (int t = 0; t < 16; ++t) {
         mp_size_t n = 3 + (mp_size_t)(xorshift64(&seed) % 900);
-        mp_size_t rn = lmmp_mersenne_next_size_((n + n + 1) >> 1);
+        mp_size_t rn = lmmp_mersenne_size_((n + n + 1) >> 1, 1);
         mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
         mp_ptr r = alloc_limbs(rn), ro = alloc_limbs(rn), full = alloc_limbs(2 * rn + 2);
         random_limbs(a, n, &seed);
@@ -213,11 +220,11 @@ TEST_CASE("mul/mersenne_next_size", mersenne_next_size_props) {
     }
 }
 
-TEST_CASE("mul/mersenne_fft", mersenne_fft_single_limb) {
+TEST_CASE("mul/mersenne_ssa", mersenne_ssa_single_limb) {
     const mp_limb_t a[] = {LIMB_MAX, 0, 1, 0x8123456789abcdefull};
     const mp_limb_t b = 0xfedcba9876543210ull;
     mp_limb_t dst[2] = {0, LIMB_MAX}, ref, full[4];
-    lmmp_mul_plan_t plan = lmmp_mul_mersenne_plan_create_(1, &b, 1, 0);
+    lmmp_mul_plan_t plan = lmmp_mul_mersenne_plan_create_(1, &b, 1, 0, 2);
     lmmp_mul_mersenne_plan_exec_(dst, a, 1, plan);
     mersenne_oracle(&ref, 1, a, 1, &b, 1, full);
     TEST_CHECK(dst[0] == ref && dst[1] == LIMB_MAX);
@@ -228,11 +235,11 @@ TEST_CASE("mul/mersenne_fft", mersenne_fft_single_limb) {
         lmmp_mul_mersenne_plan_exec_(dst, a + i, 1, plan);
         TEST_CHECK(dst[0] == ref && dst[1] == LIMB_MAX);
         dst[0] = ~ref;
-        lmmp_mul_mersenne_fft_(dst, 1, a + i, 1, &b, 1);
+        lmmp_mul_mersenne_ssa_(dst, 1, a + i, 1, &b, 1);
         TEST_CHECK(dst[0] == ref && dst[1] == LIMB_MAX);
         mersenne_oracle(&ref, 1, a + i, 1, a + i, 1, full);
         dst[0] = ~ref;
-        lmmp_sqr_mersenne_fft_(dst, 1, a + i, 1);
+        lmmp_sqr_mersenne_ssa_(dst, 1, a + i, 1);
         TEST_CHECK(dst[0] == ref && dst[1] == LIMB_MAX);
     }
     lmmp_mul_plan_free_(plan);
@@ -241,7 +248,7 @@ TEST_CASE("mul/mersenne_fft", mersenne_fft_single_limb) {
 
 TEST_CASE("mul/plan_variants", plan_rot_full_and_mullo) {
     u64 seed = 0x3b7d19f52a4c8e01ull;
-    const mp_size_t rn = lmmp_fft_next_size_(256);
+    const mp_size_t rn = lmmp_ssa_next_mersenne_size_(256, 1);
     const mp_size_t nb = 200;
     const mp_size_t rot = rn - 137;
     mp_ptr a = alloc_limbs(rn + 1), b = alloc_limbs(rn + 1);
@@ -256,7 +263,7 @@ TEST_CASE("mul/plan_variants", plan_rot_full_and_mullo) {
     lmmp_copy(rotb + rot, b, fn);
     if (nb > fn)
         lmmp_copy(rotb, b + fn, nb - fn);
-    lmmp_mul_plan_t mplan = lmmp_mul_mersenne_plan_create_(rn, b, nb, rot);
+    lmmp_mul_plan_t mplan = lmmp_mul_mersenne_plan_create_(rn, b, nb, rot, 2);
     const mp_size_t nas[] = {1, 73, 137, rn};
     for (size_t i = 0; i < ARRAY_SIZE(nas); ++i) {
         mp_size_t na = nas[i];
@@ -270,33 +277,24 @@ TEST_CASE("mul/plan_variants", plan_rot_full_and_mullo) {
     /* 费马单 limb 基础正确性 */
     const mp_limb_t fa = 2, fb = LIMB_B_2;
     mp_limb_t fdst[3] = {LIMB_MAX, LIMB_MAX, LIMB_MAX};
-    lmmp_mul_fermat_(fdst, 1, &fa, 1, &fb, 1);
+    lmmp_ssa_mul_fermat_(fdst, 1, &fa, 1, &fb, 1);
     TEST_CHECK(fdst[0] == 0 && fdst[1] == 1 && fdst[2] == LIMB_MAX);
 
-    /* 双域全积计划与可变 na */
-    const mp_size_t hn = lmmp_fft_next_size_(256);
-    lmmp_mul_plan_t fplan = lmmp_mul_fft_plan_create_(hn, b, nb);
-    const mp_size_t fnas[] = {hn - nb + 1, hn, 2 * hn - nb};
-    for (size_t i = 0; i < ARRAY_SIZE(fnas); ++i) {
-        mp_size_t na = fnas[i];
-        mp_ptr aa = alloc_limbs(na);
-        random_limbs(aa, na, &seed);
-        dst[na + nb] = LIMB_MAX;
-        lmmp_mul_fft_plan_exec_(dst, aa, na, fplan);
-        if (na >= nb)
-            lmmp_mul_(ref, aa, na, b, nb);
-        else
-            lmmp_mul_(ref, b, nb, aa, na);
-        TEST_CHECK(limbs_same(dst, ref, na + nb) && dst[na + nb] == LIMB_MAX);
-        lmmp_free(aa);
+    lmmp_mul_plan_t fplan = lmmp_mul_n_plan_create_(b, nb, 3);
+    for (int i = 0; i < 3; ++i) {
+        random_limbs(a, nb, &seed);
+        dst[2 * nb] = LIMB_MAX;
+        lmmp_mul_n_plan_exec_(dst, a, fplan);
+        lmmp_mul_n_(ref, a, b, nb);
+        TEST_CHECK(limbs_same(dst, ref, 2 * nb) && dst[2 * nb] == LIMB_MAX);
     }
     lmmp_mul_plan_free_(fplan);
 
     /* 双域 mullo 计划 */
     const mp_size_t n = 256;
-    lmmp_mul_plan_t lplan = lmmp_mullo_plan_create_(b, n);
+    lmmp_mul_plan_t lplan = lmmp_mullo_plan_create_(b, n, 2);
     dst[n] = LIMB_MAX;
-    lmmp_mullo_plan_exec_(dst, a, scratch, lplan);
+    lmmp_mullo_plan_exec_(dst, a, lplan);
     lmmp_mul_n_(ref, a, b, n);
     TEST_CHECK(limbs_same(dst, ref, n) && dst[n] == LIMB_MAX);
     lmmp_mul_plan_free_(lplan);
@@ -305,21 +303,21 @@ TEST_CASE("mul/plan_variants", plan_rot_full_and_mullo) {
     lmmp_free(dst); lmmp_free(ref); lmmp_free(scratch);
 }
 
-/* 固定半模长的缓存全乘不走短模长，另用素数取模和已知低段检查。 */
-static void check_fft_product(mp_srcptr a, mp_srcptr b, mp_size_t n, mp_srcptr low) {
+/* 用等长缓存全积、素数取模和已知低段交叉检查。 */
+static void check_ssa_product(mp_srcptr a, mp_srcptr b, mp_size_t n, mp_srcptr low) {
     mp_ptr buf = alloc_limbs(6 * n + 4);
     mp_ptr dst = buf + 1, scratch = dst + 2 * n + 2, ref = scratch + 2 * n + 1;
-    lmmp_mul_plan_t plan = lmmp_mul_fft_plan_create_(lmmp_fft_next_size_(n), b, n);
-    lmmp_mul_fft_plan_exec_(ref, a, n, plan);
+    lmmp_mul_plan_t plan = lmmp_mul_n_plan_create_(b, n, 2);
+    lmmp_mul_n_plan_exec_(ref, a, plan);
     lmmp_mul_plan_free_(plan);
 
     dst[-1] = scratch[-1] = LIMB_MAX;
     dst[2 * n] = scratch[2 * n] = LIMB_B_2;
     if (a == b)
-        lmmp_sqr_fft_(dst, a, n);
+        lmmp_sqr_ssa_(dst, a, n);
     else
-        lmmp_mul_fft_(dst, a, n, b, n);
-    TEST_CHECK_MSG(limbs_same(dst, ref, 2 * n), "FFT vs full plan");
+        lmmp_mul_ssa_(dst, a, n, b, n);
+    TEST_CHECK_MSG(limbs_same(dst, ref, 2 * n), "SSA vs full plan");
     TEST_CHECK(mod_is_product(dst, 2 * n, a, n, b, n));
     TEST_CHECK(dst[-1] == LIMB_MAX && dst[2 * n] == LIMB_B_2);
     if (low)
@@ -327,19 +325,19 @@ static void check_fft_product(mp_srcptr a, mp_srcptr b, mp_size_t n, mp_srcptr l
 
     memset(dst, 0xa5, n * sizeof(mp_limb_t));
     dst[n] = LIMB_B_2;
-    lmmp_mullo_fft_(dst, a, b, n, scratch);
-    TEST_CHECK_MSG(limbs_same(dst, ref, n), "low FFT vs full plan");
+    lmmp_mullo_ssa_(dst, a, b, n);
+    TEST_CHECK_MSG(limbs_same(dst, ref, n), "low SSA vs full plan");
     TEST_CHECK(dst[-1] == LIMB_MAX && dst[n] == LIMB_B_2);
     TEST_CHECK(scratch[-1] == LIMB_MAX && scratch[2 * n] == LIMB_B_2);
 
-    memset(scratch, 0x5a, 2 * n * sizeof(mp_limb_t));
-    lmmp_mullo_fft_(scratch, a, b, n, scratch);
-    TEST_CHECK_MSG(limbs_same(scratch, ref, n), "low FFT dst == scratch");
+    lmmp_copy(scratch, b, n);
+    lmmp_mullo_ssa_(scratch, a, scratch, n);
+    TEST_CHECK_MSG(limbs_same(scratch, ref, n), "low SSA dst == numb");
     TEST_CHECK(scratch[-1] == LIMB_MAX && scratch[2 * n] == LIMB_B_2);
 
     /* 保留输出与输入同址的情形，特别是补偿仍要读取低 t 个 limb。 */
     lmmp_copy(dst, a, n);
-    lmmp_mullo_fft_(dst, dst, a == b ? dst : b, n, scratch);
+    lmmp_mullo_ssa_(dst, dst, a == b ? dst : b, n);
     TEST_CHECK(limbs_same(dst, ref, n));
     TEST_CHECK(dst[-1] == LIMB_MAX && dst[n] == LIMB_B_2);
     TEST_CHECK(scratch[-1] == LIMB_MAX && scratch[2 * n] == LIMB_B_2);
@@ -347,14 +345,14 @@ static void check_fft_product(mp_srcptr a, mp_srcptr b, mp_size_t n, mp_srcptr l
 }
 
 static mp_size_t choose_half_size(mp_size_t n) {
-    lmmp_fft_spec_t sm, sf;
-    lmmp_fft_choose_(&sm, &sf, n, 0);
+    lmmp_ssa_spec_t sm, sf;
+    lmmp_ssa_choose_dual_(&sm, &sf, n, n, 1, 1, 0);
     return sm.rn;
 }
 
-static void check_fft_size(mp_size_t n, u64* seed) {
-    lmmp_fft_spec_t sm, sf;
-    lmmp_fft_choose_(&sm, &sf, n, 0);
+static void check_ssa_size(mp_size_t n, u64* seed) {
+    lmmp_ssa_spec_t sm, sf;
+    lmmp_ssa_choose_dual_(&sm, &sf, n, n, 1, 1, 0);
     mp_size_t h = sm.rn;
     TEST_CHECK(sm.rn == sf.rn && sm.lenw < h && sf.lenw < h);
     TEST_CHECK(h < 2 * n && (h >= n || 6 * (n - h) <= h));
@@ -362,14 +360,14 @@ static void check_fft_size(mp_size_t n, u64* seed) {
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
     random_limbs(a, n, seed);
     random_limbs(b, n, seed);
-    check_fft_product(a, b, n, NULL);
-    check_fft_product(a, a, n, NULL);
+    check_ssa_product(a, b, n, NULL);
+    check_ssa_product(a, a, n, NULL);
     lmmp_free(a);
     lmmp_free(b);
 }
 
 /* 逐个改变源块的字内偏移，覆盖非整字预旋转、最后不足一块以及最高位。 */
-TEST_CASE("mul/fft_param", fft_fermat_extract) {
+TEST_CASE("mul/ssa_param", ssa_fermat_extract) {
     mp_limb_t a[193], dst[194], one = 1;
     u64 seed = 0x4829a853fdab761dull;
     for (mp_size_t rn = 128; rn < 192; ++rn) {
@@ -377,38 +375,38 @@ TEST_CASE("mul/fft_param", fft_fermat_extract) {
         a[rn] = 1;
         if (!a[0]) a[0] = 1;
         dst[rn + 1] = LIMB_MAX;
-        lmmp_mul_fermat_(dst, rn, a, rn + 1, &one, 1);
+        lmmp_ssa_mul_fermat_(dst, rn, a, rn + 1, &one, 1);
         --a[0];  /* B^rn 等于 -1。 */
         TEST_CHECK(!dst[rn] && limbs_same(dst, a, rn) && dst[rn + 1] == LIMB_MAX);
         mp_size_t na = rn / 2 + 1;
-        lmmp_mul_fermat_(dst, rn, a, na, &one, 1);
+        lmmp_ssa_mul_fermat_(dst, rn, a, na, &one, 1);
         TEST_CHECK(limbs_same(dst, a, na) && lmmp_zero_q_(dst + na, rn + 1 - na));
         TEST_CHECK(dst[rn + 1] == LIMB_MAX);
     }
 }
 
-TEST_CASE("mul/fft_param", fft_half_roots) {
+TEST_CASE("mul/ssa_param", ssa_half_roots) {
     /* N=64，K=256。以 2^64+1 为模，逆变换尚未除以 K。 */
     mp_limb_t buf[257][2];
     mp_ptr coef[256];
-    lmmp_fft_ctx_t ctx = {buf[256], 1};
+    lmmp_ssa_ctx_t ctx = {buf[256], 1};
     for (mp_size_t i = 0; i < 256; ++i) {
         coef[i] = buf[i];
         coef[i][0] = i + 1;
         coef[i][1] = 0;
-        lmmp_fft_sqrt2_coef_(&ctx, coef + i, 0);
-        lmmp_fft_sqrt2_coef_(&ctx, coef + i, 0);
+        lmmp_ssa_sqrt2_coef_(&ctx, coef + i, 0);
+        lmmp_ssa_sqrt2_coef_(&ctx, coef + i, 0);
         TEST_CHECK(coef[i][1] <= 1 && coef[i][0] == 2 * (i + 1) + coef[i][1]);
     }
-    lmmp_fft_mersenne_half_(&ctx, coef, 8, 0);
-    lmmp_fft_mersenne_half_(&ctx, coef, 8, 1);
+    lmmp_ssa_mersenne_half_(&ctx, coef, 8, 0);
+    lmmp_ssa_mersenne_half_(&ctx, coef, 8, 1);
     for (mp_size_t i = 0; i < 256; ++i)
         TEST_CHECK(coef[i][1] <= 1 && coef[i][0] == 512 * (i + 1) + coef[i][1]);
 }
 
-TEST_CASE("mul/fft_param", fft_param_contract) {
+TEST_CASE("mul/ssa_param", ssa_param_contract) {
     /* 覆盖层数切换、缩短补偿和缓存启用边界。大尺寸只检查规格，不分配乘积。 */
-    const mp_size_t cache_start = (mp_size_t)MUL_FFT_MODF_THRESHOLD * (LIMB_BITS / 2);
+    const mp_size_t cache_start = (mp_size_t)SSA_MODF_THRESHOLD * (LIMB_BITS / 2);
     const mp_size_t sizes[] = {
         5612, 5613, 5614, 5850, 8143, 8144, 8145, 9540, cache_start - 1, cache_start, cache_start + 1,
         31999, 32000, 32641, 53169, 81920, 130625, 131072, 196608, 276465, 300001, 524288,
@@ -416,17 +414,17 @@ TEST_CASE("mul/fft_param", fft_param_contract) {
     };
     for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {
         mp_size_t n = sizes[i];
-        mp_size_t ns = lmmp_fft_next_size_(n);
-        TEST_CHECK(ns >= n && lmmp_fft_best_k_(ns) == lmmp_fft_best_k_(n));
-        TEST_CHECK(lmmp_fft_next_size_(ns) == ns);
-        lmmp_fft_spec_t base[2];
+        mp_size_t ns = lmmp_ssa_next_fermat_size_(n);
+        TEST_CHECK(ns >= n);
+        TEST_CHECK(lmmp_ssa_next_fermat_size_(ns) == ns);
+        lmmp_ssa_spec_t base[2];
         for (int sqr = 0; sqr <= 1; ++sqr) {
-            lmmp_fft_spec_t pair[2];
-            lmmp_fft_choose_(pair, pair + 1, n, sqr);
+            lmmp_ssa_spec_t pair[2];
+            lmmp_ssa_choose_dual_(pair, pair + 1, n, n, 1, 1, sqr);
             mp_size_t h = pair[0].rn;
             TEST_CHECK(h == pair[1].rn && h < 2 * n && (h >= n || 6 * (n - h) <= h));
             for (int f = 0; f < 2; ++f) {
-                lmmp_fft_spec_t s = pair[f];
+                lmmp_ssa_spec_t s = pair[f];
                 if (!sqr)
                     base[f] = s;
                 else
@@ -434,11 +432,10 @@ TEST_CASE("mul/fft_param", fft_param_contract) {
                 TEST_CHECK((s.M << s.k) == h * LIMB_BITS);
                 TEST_CHECK(s.n_bits >= 2 * s.M + s.k + 2 * f && s.n_bits == s.lenw * LIMB_BITS);
                 TEST_CHECK(!(s.n_bits & (((mp_size_t)1 << (s.k - 2 + f)) - 1)));
-                TEST_CHECK(s.rec_limbs == lmmp_fft_recurse_limbs_(s.lenw, sqr));
-                while (s.lenw >= MUL_FFT_MODF_THRESHOLD) {
+                TEST_CHECK(s.rec_limbs == lmmp_ssa_recurse_limbs_(s.lenw, sqr));
+                while (s.lenw >= SSA_MODF_THRESHOLD) {
                     mp_size_t r = s.lenw;
-                    TEST_CHECK(lmmp_fft_next_size_(r) == r);
-                    lmmp_fft_level_(&s, r, 1);
+                    lmmp_ssa_level_fermat_(&s, r);
                     TEST_CHECK(s.lenw < r);
                 }
             }
@@ -447,16 +444,16 @@ TEST_CASE("mul/fft_param", fft_param_contract) {
     const mp_size_t idempotence_edges[] = {1, 2, 64, 410, 411, 479, 480, 1024, 98240, 276465, 393088};
     for (size_t i = 0; i < ARRAY_SIZE(idempotence_edges); ++i) {
         mp_size_t n = idempotence_edges[i];
-        mp_size_t ns = lmmp_fft_next_size_(n);
-        TEST_CHECK(ns >= n && lmmp_fft_best_k_(ns) == lmmp_fft_best_k_(n));
-        TEST_CHECK(lmmp_fft_next_size_(ns) == ns);
+        mp_size_t ns = lmmp_ssa_next_fermat_size_(n);
+        TEST_CHECK(ns >= n);
+        TEST_CHECK(lmmp_ssa_next_fermat_size_(ns) == ns);
     }
     u64 seed = 0xf063a531475891abull;
-    check_fft_size(53169, &seed);
-    check_fft_size(54476, &seed);
-    check_fft_size(81920, &seed);
+    check_ssa_size(53169, &seed);
+    check_ssa_size(54476, &seed);
+    check_ssa_size(81920, &seed);
 #ifdef NDEBUG
-    check_fft_size(222745, &seed);
+    check_ssa_size(222745, &seed);
 #endif
 }
 
@@ -469,7 +466,7 @@ static mp_size_t find_short_edge(mp_size_t lo, mp_size_t hi) {
     return 0;
 }
 
-TEST_CASE("mul/fft_short", fft_short_product) {
+TEST_CASE("mul/ssa_short", ssa_short_product) {
     u64 seed = 0x3a948cf270f65b17ull;
     /* 动态定位小、中、大三段内的缩短升档点，依次覆盖 h>n、h==n、h<n。 */
     const mp_size_t ranges[3][2] = {{2000, 11000}, {11000, 20000}, {60000, 140000}};
@@ -483,7 +480,7 @@ TEST_CASE("mul/fft_short", fft_short_product) {
             large_edge = h;
         for (mp_size_t n = h - 1; n <= h + 1; ++n) {
             TEST_CHECK(choose_half_size(n) == h);
-            check_fft_size(n, &seed);
+            check_ssa_size(n, &seed);
         }
     }
 
@@ -492,9 +489,9 @@ TEST_CASE("mul/fft_short", fft_short_product) {
         8191, 8192, 8193, 16383, 16384, 16385, 65535, 65536, 65537, 98304, 131071, 131072, 131073
     };
     for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i)
-        check_fft_size(sizes[i], &seed);
+        check_ssa_size(sizes[i], &seed);
 
-    /* t 为偶数。分治中的全乘或平方可进入 FFT，长补偿即使 t 本身可缩短也须用标准模长。 */
+    /* t 为偶数。分治中的全乘或平方可进入 SSA，长补偿即使 t 本身可缩短也须用标准模长。 */
     if (large_edge) {
         const mp_size_t limits[] = {MULLO_DC_THRESHOLD, SQRLO_DC_THRESHOLD};
         for (size_t i = 0; i < ARRAY_SIZE(limits); ++i) {
@@ -503,103 +500,107 @@ TEST_CASE("mul/fft_short", fft_short_product) {
             mp_size_t split = large_edge + (limits[i] + 1) / 2;
             for (mp_size_t n = split - 1; n <= split + 1; ++n) {
                 TEST_CHECK(choose_half_size(n) <= large_edge);
-                check_fft_size(n, &seed);
+                check_ssa_size(n, &seed);
             }
         }
-        check_fft_size(large_edge + 2048, &seed);
-        check_fft_size(large_edge + 4096, &seed);
+        check_ssa_size(large_edge + 2048, &seed);
+        check_ssa_size(large_edge + 4096, &seed);
     }
     TEST_CHECK(choose_half_size(8192) < 8192);
 }
 
-TEST_CASE("mul/fft_short", fft_crt_edges) {
+TEST_CASE("mul/ssa_short", ssa_crt_edges) {
     const mp_size_t n = 8192, h = choose_half_size(n);
     TEST_CHECK(h < n && 6 * (n - h) <= h);
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n), low = alloc_limbs(n);
     lmmp_zero(a, n);
     lmmp_zero(b, n);
     lmmp_zero(low, n);
-    check_fft_product(a, b, n, low);
-    check_fft_product(a, a, n, low);
+    check_ssa_product(a, b, n, low);
+    check_ssa_product(a, a, n, low);
 
     /* H=B^h。标准模长下平方为 H，V[h]=1，X=1，低段减一得到 0。 */
     a[h / 2] = 1;
-    check_fft_product(a, a, h, low);
-    check_fft_product(a, a, h - 1, low);
+    check_ssa_product(a, a, h, low);
+    check_ssa_product(a, a, h - 1, low);
     a[h / 2] = 0;
 
     /* H^2：两个输入对 H+1 取余都要保留顶 limb，x=1>L=0。 */
     a[h] = b[h] = 1;
-    check_fft_product(a, a, n, low);
-    check_fft_product(a, b, n, low);
+    check_ssa_product(a, a, n, low);
+    check_ssa_product(a, b, n, low);
 
     /* (H-1)(H+1)=H^2-1：X=V=0，x<L，借位一直传到输出末尾。 */
     a[h] = 0;
     memset(a, 0xff, h * sizeof(mp_limb_t));
     b[0] = 1;
     memset(low, 0xff, n * sizeof(mp_limb_t));
-    check_fft_product(a, b, n, low);
+    check_ssa_product(a, b, n, low);
 
     /* x=L=1 的两种情形：1 的平方 e=0，(B^n-1)^2 的 q=B^t-1、e=1。 */
     lmmp_zero(a, n);
     lmmp_zero(b, n);
     lmmp_zero(low, n);
     low[0] = a[0] = b[0] = 1;
-    check_fft_product(a, b, n, low);
-    check_fft_product(a, a, n, low);
+    check_ssa_product(a, b, n, low);
+    check_ssa_product(a, a, n, low);
     memset(a, 0xff, n * sizeof(mp_limb_t));
     memset(b, 0xff, n * sizeof(mp_limb_t));
-    check_fft_product(a, b, n, low);
-    check_fft_product(a, a, n, low);
+    check_ssa_product(a, b, n, low);
+    check_ssa_product(a, a, n, low);
 
     /* 同指针全乘也应得到完整的 (B^n-1)^2。 */
     mp_ptr full = alloc_limbs(2 * n);
-    lmmp_mul_fft_(full, a, n, a, n);
+    lmmp_mul_ssa_(full, a, n, a, n);
     TEST_CHECK(limbs_same(full, low, n) && full[n] == LIMB_MAX - 1);
     TEST_CHECK(limbs_same(full + n + 1, a, n - 1));
     lmmp_free(full);
 
     memset(a, 0xaa, n * sizeof(mp_limb_t));
     memset(b, 0x55, n * sizeof(mp_limb_t));
-    check_fft_product(a, b, n, NULL);
-    check_fft_product(a, a, n, NULL);
+    check_ssa_product(a, b, n, NULL);
+    check_ssa_product(a, a, n, NULL);
     lmmp_free(a);
     lmmp_free(b);
     lmmp_free(low);
 }
 
-static void check_unbalance_fft_product(mp_srcptr a, mp_size_t na, mp_srcptr b, mp_size_t nb) {
+static void check_unbalance_ssa_product(mp_srcptr a, mp_size_t na, mp_srcptr b, mp_size_t nb) {
     mp_size_t nab = na + nb;
-    mp_ptr buf = alloc_limbs(2 * nab + 4);
+    mp_ptr buf = alloc_limbs(nab + 2 * na + 4);
     mp_ptr dst = buf + 1;
     mp_ptr ref = dst + nab + 2;
     dst[-1] = LIMB_MAX;
     dst[nab] = LIMB_B_2;
-    lmmp_mul_fft_(dst, a, na, b, nb);
+    lmmp_mul_ssa_(dst, a, na, b, nb);
     TEST_CHECK(dst[-1] == LIMB_MAX && dst[nab] == LIMB_B_2);
 
-    mp_size_t h_ref = lmmp_fft_next_size_((nab + 1) >> 1);
-    lmmp_mul_plan_t plan = lmmp_mul_fft_plan_create_(h_ref, b, nb);
-    lmmp_mul_fft_plan_exec_(ref, a, na, plan);
+    /* 将短操作数补到等长，走缓存全积，另用素数取模交叉检查。 */
+    mp_ptr padded = alloc_limbs(na);
+    lmmp_copy(padded, b, nb);
+    lmmp_zero(padded + nb, na - nb);
+    lmmp_mul_plan_t plan = lmmp_mul_n_plan_create_(padded, na, MP_SIZE_MAX);
+    lmmp_mul_n_plan_exec_(ref, a, plan);
     lmmp_mul_plan_free_(plan);
-    TEST_CHECK_MSG(limbs_same(dst, ref, nab), "unbalance fft vs fixed plan");
+    lmmp_free(padded);
+    TEST_CHECK(lmmp_zero_q_(ref + nab, na - nb));
+    TEST_CHECK(limbs_same(dst, ref, nab));
     TEST_CHECK(mod_is_product(dst, nab, a, na, b, nb));
     lmmp_free(buf);
 }
 
-TEST_CASE("mul/fft_short", fft_short_unbalance) {
-    /* 1. 等长恒等：unbalance(n, n) 须与 choose(n) 逐字段完全一致。 */
-    const mp_size_t eq_sizes[] = {5613, 8192, 32768, 131072, 524288, (mp_size_t)1 << 47};
-    for (size_t i = 0; i < ARRAY_SIZE(eq_sizes); ++i) {
-        mp_size_t n = eq_sizes[i];
-        for (int sqr = 0; sqr <= 1; ++sqr) {
-            lmmp_fft_spec_t m0, f0, m1, f1;
-            lmmp_fft_choose_(&m0, &f0, n, sqr);
-            lmmp_fft_choose_unbalance_(&m1, &f1, n, n, sqr);
-            TEST_CHECK(memcmp(&m0, &m1, sizeof(m0)) == 0);
-            TEST_CHECK(memcmp(&f0, &f1, sizeof(f0)) == 0);
-        }
+TEST_CASE("mul/ssa_short", ssa_short_unbalance) {
+    /* 禁止缩短时无需补偿。复用仅改变根层变换在模型中的权重。 */
+    int changed = 0;
+    for (mp_size_t n = 1024; n <= 32768; n += 31) {
+        lmmp_ssa_spec_t m, f, mc, fc;
+        lmmp_ssa_choose_dual_(&m, &f, n, n, 1, 0, 0);
+        TEST_CHECK(m.rn >= n && m.rn == f.rn);
+        lmmp_ssa_choose_dual_(&m, &f, n, n, 1, 1, 0);
+        lmmp_ssa_choose_dual_(&mc, &fc, n, n, MP_SIZE_MAX, 1, 0);
+        changed |= m.rn != mc.rn || m.k != mc.k || f.k != fc.k;
     }
+    TEST_CHECK(changed);
 
     /* 2. 不平衡规格契约（覆盖奇偶 na+nb、不同比例及超大尺寸）。 */
     const struct { mp_size_t na, nb; } contract_shapes[] = {
@@ -614,8 +615,8 @@ TEST_CASE("mul/fft_short", fft_short_unbalance) {
         mp_size_t na = contract_shapes[i].na;
         mp_size_t nb = contract_shapes[i].nb;
         mp_size_t L = na + nb;
-        lmmp_fft_spec_t sm, sf;
-        lmmp_fft_choose_unbalance_(&sm, &sf, na, nb, 0);
+        lmmp_ssa_spec_t sm, sf;
+        lmmp_ssa_choose_dual_(&sm, &sf, na, nb, 1, 1, 0);
         mp_size_t h = sm.rn;
         TEST_CHECK(h == sf.rn && h < L && sm.lenw < h && sf.lenw < h);
         if (2 * h < L) {
@@ -645,7 +646,7 @@ TEST_CASE("mul/fft_short", fft_short_unbalance) {
         mp_ptr a = alloc_limbs(na), b = alloc_limbs(nb);
         random_limbs(a, na, &seed);
         random_limbs(b, nb, &seed);
-        check_unbalance_fft_product(a, na, b, nb);
+        check_unbalance_ssa_product(a, na, b, nb);
         lmmp_free(a);
         lmmp_free(b);
     }
@@ -658,20 +659,20 @@ TEST_CASE("mul/fft_short", fft_short_unbalance) {
         mp_ptr a = alloc_limbs(na), b = alloc_limbs(nb);
         lmmp_zero(a, na);
         lmmp_zero(b, nb);
-        check_unbalance_fft_product(a, na, b, nb);
+        check_unbalance_ssa_product(a, na, b, nb);
         memset(a, 0xff, (size_t)na * sizeof(mp_limb_t));
         memset(b, 0xff, (size_t)nb * sizeof(mp_limb_t));
-        check_unbalance_fft_product(a, na, b, nb);
+        check_unbalance_ssa_product(a, na, b, nb);
         random_limbs(a, na, &seed);
-        check_unbalance_fft_product(a, na, a, nb);
+        check_unbalance_ssa_product(a, na, a, nb);
         lmmp_free(a);
         lmmp_free(b);
     }
 }
 
 #ifdef NDEBUG
-TEST_CASE("mul/fft_multilevel_recurse", fft_multilevel_recurse_smoke) {
-    /* 固定全乘计划触发多层 SSA，验证 lmmp_fft_recurse_limbs_ 与线性游标 */
+TEST_CASE("mul/ssa_multilevel_recurse", ssa_multilevel_recurse_smoke) {
+    /* 等长全积计划触发多层 SSA，验证 lmmp_ssa_recurse_limbs_ 与线性游标 */
     const mp_size_t n = 1048576;
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
     mp_ptr r1 = alloc_limbs(2 * n + 1), r2 = alloc_limbs(2 * n + 1);
@@ -680,14 +681,14 @@ TEST_CASE("mul/fft_multilevel_recurse", fft_multilevel_recurse_smoke) {
     random_limbs(b, n, &seed);
     r1[2 * n] = LIMB_MAX;
     r2[2 * n] = LIMB_MAX;
-    lmmp_mul_fft_(r1, a, n, b, n);
-    lmmp_mul_plan_t plan = lmmp_mul_fft_plan_create_(lmmp_fft_next_size_(n), b, n);
-    lmmp_mul_fft_plan_exec_(r2, a, n, plan);
+    lmmp_mul_ssa_(r1, a, n, b, n);
+    lmmp_mul_plan_t plan = lmmp_mul_n_plan_create_(b, n, 2);
+    lmmp_mul_n_plan_exec_(r2, a, plan);
     lmmp_mul_plan_free_(plan);
     TEST_CHECK(limbs_same(r1, r2, 2 * n) && r1[2 * n] == LIMB_MAX && r2[2 * n] == LIMB_MAX);
-    lmmp_sqr_fft_(r1, a, n);
-    plan = lmmp_mul_fft_plan_create_(lmmp_fft_next_size_(n), a, n);
-    lmmp_mul_fft_plan_exec_(r2, a, n, plan);
+    lmmp_sqr_ssa_(r1, a, n);
+    plan = lmmp_mul_n_plan_create_(a, n, 2);
+    lmmp_mul_n_plan_exec_(r2, a, plan);
     lmmp_mul_plan_free_(plan);
     TEST_CHECK(limbs_same(r1, r2, 2 * n) && r1[2 * n] == LIMB_MAX && r2[2 * n] == LIMB_MAX);
     lmmp_free(a); lmmp_free(b); lmmp_free(r1); lmmp_free(r2);
@@ -707,11 +708,11 @@ static void check_unbalance_exec_and_oracle(
     mp_ptr ref = dst + nab + 2;
     dst[-1] = LIMB_MAX;
     dst[nab] = LIMB_B_2;
-    lmmp_mul_fft_unbalance_(dst, a, na, b, nb);
+    lmmp_mul_ssa_unbalance_(dst, a, na, b, nb);
     TEST_CHECK(dst[-1] == LIMB_MAX && dst[nab] == LIMB_B_2);
 
-    lmmp_mul_fft_(ref, a, na, b, nb);
-    TEST_CHECK_MSG(limbs_same(dst, ref, nab), "mul_fft_unbalance vs mul_fft");
+    lmmp_mul_ssa_(ref, a, na, b, nb);
+    TEST_CHECK_MSG(limbs_same(dst, ref, nab), "mul_ssa_unbalance vs mul_ssa");
     TEST_CHECK(mod_is_product(dst, nab, a, na, b, nb));
 
     if (check_dispatch) {
@@ -719,12 +720,12 @@ static void check_unbalance_exec_and_oracle(
         dst[nab] = LIMB_B_2;
         lmmp_mul_(dst, a, na, b, nb);
         TEST_CHECK(dst[-1] == LIMB_MAX && dst[nab] == LIMB_B_2);
-        TEST_CHECK_MSG(limbs_same(dst, ref, nab), "mul_ dispatch vs mul_fft");
+        TEST_CHECK_MSG(limbs_same(dst, ref, nab), "mul_ dispatch vs mul_ssa");
     }
     lmmp_free(buf);
 }
 
-TEST_CASE("mul/fft_unbalance", fft_unbalance_plan_and_tails) {
+TEST_CASE("mul/ssa_unbalance", ssa_unbalance_plan_and_tails) {
     u64 seed = 0x51a7e9c302468bdfull;
     int hit_single = 0, hit_none = 0, hit_absorb = 0, hit_mersenne = 0, hit_dual = 0, hit_uncached = 0;
 
@@ -750,19 +751,19 @@ TEST_CASE("mul/fft_unbalance", fft_unbalance_plan_and_tails) {
     };
     for (size_t i = 0; i < ARRAY_SIZE(shapes); ++i) {
         mp_size_t na = shapes[i].na, nb = shapes[i].nb;
-        lmmp_fft_unbal_plan_t up;
-        lmmp_fft_choose_unbal_plan_(&up, na, nb);
+        lmmp_ssa_unbal_plan_t up;
+        lmmp_ssa_choose_unbal_plan_(&up, na, nb);
         if (up.use_single) {
             ++hit_single;
         } else {
             mp_size_t h = up.sm.rn;
             TEST_CHECK(h == up.sf.rn && up.sna == 2 * h - nb);
             TEST_CHECK(up.sm.lenw < h && up.sf.lenw < h);
-            if (up.tail_mode == LMMP_FFT_TAIL_NONE) ++hit_none;
-            else if (up.tail_mode == LMMP_FFT_TAIL_ABSORB) ++hit_absorb;
-            else if (up.tail_mode == LMMP_FFT_TAIL_MERSENNE) ++hit_mersenne;
-            else if (up.tail_mode == LMMP_FFT_TAIL_DUAL) ++hit_dual;
-            else if (up.tail_mode == LMMP_FFT_TAIL_UNCACHED) ++hit_uncached;
+            if (up.tail_mode == LMMP_SSA_TAIL_NONE) ++hit_none;
+            else if (up.tail_mode == LMMP_SSA_TAIL_ABSORB) ++hit_absorb;
+            else if (up.tail_mode == LMMP_SSA_TAIL_MERSENNE) ++hit_mersenne;
+            else if (up.tail_mode == LMMP_SSA_TAIL_DUAL) ++hit_dual;
+            else if (up.tail_mode == LMMP_SSA_TAIL_UNCACHED) ++hit_uncached;
         }
         mp_ptr a = alloc_limbs(na), b = alloc_limbs(nb);
         random_limbs(a, na, &seed);
@@ -776,8 +777,8 @@ TEST_CASE("mul/fft_unbalance", fft_unbalance_plan_and_tails) {
     const mp_size_t probe_nbs[] = {4096, 16384};
     for (size_t bi = 0; bi < ARRAY_SIZE(probe_nbs); ++bi) {
         mp_size_t nb = probe_nbs[bi];
-        lmmp_fft_unbal_plan_t base_up;
-        lmmp_fft_choose_unbal_plan_(&base_up, 16 * nb, nb);
+        lmmp_ssa_unbal_plan_t base_up;
+        lmmp_ssa_choose_unbal_plan_(&base_up, 16 * nb, nb);
         if (base_up.use_single)
             continue;
         mp_size_t sna = base_up.sna;
@@ -794,16 +795,16 @@ TEST_CASE("mul/fft_unbalance", fft_unbalance_plan_and_tails) {
                 mp_size_t na = q * sna + offsets[oi];
                 if (na < 3 * nb)
                     continue;
-                lmmp_fft_unbal_plan_t up;
-                lmmp_fft_choose_unbal_plan_(&up, na, nb);
+                lmmp_ssa_unbal_plan_t up;
+                lmmp_ssa_choose_unbal_plan_(&up, na, nb);
                 if (up.use_single) {
                     ++hit_single;
                 } else {
-                    if (up.tail_mode == LMMP_FFT_TAIL_NONE) ++hit_none;
-                    else if (up.tail_mode == LMMP_FFT_TAIL_ABSORB) ++hit_absorb;
-                    else if (up.tail_mode == LMMP_FFT_TAIL_MERSENNE) ++hit_mersenne;
-                    else if (up.tail_mode == LMMP_FFT_TAIL_DUAL) ++hit_dual;
-                    else if (up.tail_mode == LMMP_FFT_TAIL_UNCACHED) ++hit_uncached;
+                    if (up.tail_mode == LMMP_SSA_TAIL_NONE) ++hit_none;
+                    else if (up.tail_mode == LMMP_SSA_TAIL_ABSORB) ++hit_absorb;
+                    else if (up.tail_mode == LMMP_SSA_TAIL_MERSENNE) ++hit_mersenne;
+                    else if (up.tail_mode == LMMP_SSA_TAIL_DUAL) ++hit_dual;
+                    else if (up.tail_mode == LMMP_SSA_TAIL_UNCACHED) ++hit_uncached;
                 }
                 mp_ptr a = alloc_limbs(na), b = alloc_limbs(nb);
                 random_limbs(a, na, &seed);
@@ -854,15 +855,15 @@ static void fold_mersenne_ref(mp_ptr dst, mp_srcptr src, mp_size_t sn, mp_size_t
         lmmp_zero(dst, rn);
 }
 
-TEST_CASE("mul/mersenne_fft", mersenne_opt_spec_and_plan) {
+TEST_CASE("mul/mersenne_ssa", mersenne_opt_spec_and_plan) {
     u64 seed = 0x3141592653589793ull;
     const mp_size_t sizes[] = {4096, 10240, 32768, 65536, 100000, 131072};
     for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {
         mp_size_t n = sizes[i];
-        mp_size_t rn = lmmp_fft_mersenne_next_size_(n, 2);
-        lmmp_fft_spec_t s;
+        mp_size_t rn = lmmp_mersenne_size_(n, 2);
+        lmmp_ssa_spec_t s;
         TEST_CHECK(rn >= n);
-        TEST_CHECK(lmmp_fft_choose_mersenne_(&s, rn, 2, 0) == 1);
+        TEST_CHECK(lmmp_ssa_choose_single_(&s, rn, 0, 2, 0) == 1);
         TEST_CHECK(s.rn == rn && s.lenw < rn);
 
         mp_size_t nb = rn / 2;
@@ -870,7 +871,7 @@ TEST_CASE("mul/mersenne_fft", mersenne_opt_spec_and_plan) {
         mp_ptr dst = alloc_limbs(rn), ref = alloc_limbs(rn), prod = alloc_limbs(rn + nb);
         random_limbs(a, rn, &seed);
         random_limbs(b, nb, &seed);
-        lmmp_mul_plan_t plan = lmmp_mul_mersenne_plan_create_(rn, b, nb, 0);
+        lmmp_mul_plan_t plan = lmmp_mul_mersenne_plan_create_(rn, b, nb, 0, 2);
         lmmp_mul_mersenne_plan_exec_(dst, a, rn, plan);
         lmmp_mul_plan_free_(plan);
         lmmp_mul_(prod, a, rn, b, nb);
@@ -883,7 +884,7 @@ TEST_CASE("mul/mersenne_fft", mersenne_opt_spec_and_plan) {
         lmmp_free(prod);
 
         if (n == 10240 || n == 32768 || n == 65536) {
-            mp_size_t rnf = lmmp_fft_next_size_(n);
+            mp_size_t rnf = lmmp_mersenne_size_(n, 1);
             a = alloc_limbs(rnf);
             b = alloc_limbs(rnf);
             dst = alloc_limbs(rnf);
@@ -892,13 +893,13 @@ TEST_CASE("mul/mersenne_fft", mersenne_opt_spec_and_plan) {
             random_limbs(a, rnf, &seed);
             random_limbs(b, rnf, &seed);
 
-            lmmp_mul_mersenne_fft_(dst, rnf, a, rnf, b, rnf);
-            lmmp_mul_fft_(prod, a, rnf, b, rnf);
+            lmmp_mul_mersenne_ssa_(dst, rnf, a, rnf, b, rnf);
+            lmmp_mul_ssa_(prod, a, rnf, b, rnf);
             fold_mersenne_ref(ref, prod, 2 * rnf, rnf);
             TEST_CHECK(limbs_same(dst, ref, rnf));
 
-            lmmp_sqr_mersenne_fft_(dst, rnf, a, rnf);
-            lmmp_sqr_fft_(prod, a, rnf);
+            lmmp_sqr_mersenne_ssa_(dst, rnf, a, rnf);
+            lmmp_sqr_ssa_(prod, a, rnf);
             fold_mersenne_ref(ref, prod, 2 * rnf, rnf);
             TEST_CHECK(limbs_same(dst, ref, rnf));
 
@@ -909,23 +910,46 @@ TEST_CASE("mul/mersenne_fft", mersenne_opt_spec_and_plan) {
             lmmp_free(prod);
         }
     }
+
+    /* 验证向上取整返回的可行模长与固定模长搜索在跳档边界附近保持一致。 */
+    const mp_size_t rep_cases[] = {1, 2, MP_SIZE_MAX};
+    for (size_t ri = 0; ri < ARRAY_SIZE(rep_cases); ++ri) {
+        mp_size_t repeats = rep_cases[ri];
+        for (mp_size_t n = 1; n <= 4096; ++n) {
+            mp_size_t rn = lmmp_ssa_next_mersenne_size_(n, repeats);
+            lmmp_ssa_spec_t s;
+            TEST_CHECK(rn >= n);
+            TEST_CHECK(lmmp_ssa_choose_single_(&s, rn, 0, repeats, 0) == 1);
+            TEST_CHECK(s.rn == rn && (s.lenw < rn || rn == 1));
+        }
+        for (mp_size_t p = 8192; p <= 131072; p <<= 1) {
+            for (mp_size_t d = 0; d <= 16; ++d) {
+                mp_size_t n = p - 8 + d;
+                mp_size_t rn = lmmp_ssa_next_mersenne_size_(n, repeats);
+                lmmp_ssa_spec_t s;
+                TEST_CHECK(rn >= n);
+                TEST_CHECK(lmmp_ssa_choose_single_(&s, rn, 0, repeats, 0) == 1);
+                TEST_CHECK(s.rn == rn && s.lenw < rn);
+            }
+        }
+    }
 }
 
 void test_mul_mersenne(void) {
     TEST_RUN("mul/mersenne_dc", mersenne_dc_vs_oracle);
     TEST_RUN("mul/mersenne_dispatch_small", mersenne_dispatch_small_operands);
-    TEST_RUN("mul/mersenne_next_size", mersenne_next_size_props);
-    TEST_RUN("mul/mersenne_fft", mersenne_fft_single_limb);
-    TEST_RUN("mul/mersenne_fft", mersenne_opt_spec_and_plan);
+    TEST_RUN("mul/mersenne_size", mersenne_size_props);
+    TEST_RUN("mul/mersenne_ssa", mersenne_ssa_single_limb);
+    TEST_RUN("mul/mersenne_ssa", mersenne_opt_spec_and_plan);
     TEST_RUN("mul/plan_variants", plan_rot_full_and_mullo);
-    TEST_RUN("mul/fft_param", fft_fermat_extract);
-    TEST_RUN("mul/fft_param", fft_half_roots);
-    TEST_RUN("mul/fft_param", fft_param_contract);
-    TEST_RUN("mul/fft_short", fft_short_product);
-    TEST_RUN("mul/fft_short", fft_crt_edges);
-    TEST_RUN("mul/fft_short", fft_short_unbalance);
-    TEST_RUN("mul/fft_unbalance", fft_unbalance_plan_and_tails);
+    TEST_RUN("mul/ssa_param", ssa_fermat_extract);
+    TEST_RUN("mul/ssa_param", ssa_half_roots);
+    TEST_RUN("mul/ssa_param", ssa_param_contract);
+    TEST_RUN("mul/ssa_short", ssa_short_product);
+    TEST_RUN("mul/ssa_short", ssa_crt_edges);
+    TEST_RUN("mul/ssa_short", ssa_short_unbalance);
+    TEST_RUN("mul/ssa_unbalance", ssa_unbalance_plan_and_tails);
 #ifdef NDEBUG
-    TEST_RUN("mul/fft_multilevel_recurse", fft_multilevel_recurse_smoke);
+    TEST_RUN("mul/ssa_multilevel_recurse", ssa_multilevel_recurse_smoke);
 #endif
 }

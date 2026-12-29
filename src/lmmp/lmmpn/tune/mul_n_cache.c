@@ -32,11 +32,11 @@
 #include "tune/simple.h"
 
 /*
-Tune target: MUL_FFT_CACHE_INF_THRESHOLD.
-Dispatch: lmmp_mul_n_plan_ enables a cached dual-domain FFT plan when
+Tune target: MUL_N_CACHE_INF_THRESHOLD.
+Dispatch: lmmp_mul_n_plan_ enables a cached dual-domain SSA plan when
 (n - t_inf) * (repeats - 1) >= (t_2 - t_inf).
 Forced paths: low calls uncached lmmp_mul_n_; high calls warm
-lmmp_mul_fft_plan_exec_ via lmmp_mul_n_plan_create_(numb, n).
+lmmp_mul_n_plan_exec_ via lmmp_mul_n_plan_create_(numb, n, MP_SIZE_MAX).
 Equivalence: both paths compute the exact 2*n limb product [numa,n]*[numb,n].
 Scoring: mean selected-path time over stable inputs (R -> infinity endpoint).
 Oracle: exact limb-by-limb match between uncached and cached full products.
@@ -76,7 +76,7 @@ static mp_limb_t call_uncached(void* opaque) {
 
 static mp_limb_t call_cached(void* opaque) {
     path_ctx* ctx = opaque;
-    lmmp_mul_fft_plan_exec_(ctx->dst, ctx->numa, ctx->n, ctx->plan);
+    lmmp_mul_n_plan_exec_(ctx->dst, ctx->numa, ctx->plan);
     return ctx->dst[0] ^ ctx->dst[2 * ctx->n - 1];
 }
 
@@ -94,12 +94,12 @@ static int measure_point(void* opaque, const lmmp_tune_options* options, mp_size
     mp_ptr ref = ctx.dst + 2 * n;
     lmmp_seed_random_(ctx.numa, n, options->seed + (mp_limb_t)n, 1);
     lmmp_seed_random_(ctx.numb, n, options->seed + (mp_limb_t)n * 3 + 5, 1);
-    ctx.plan = lmmp_mul_n_plan_create_(ctx.numb, n);
+    ctx.plan = lmmp_mul_n_plan_create_(ctx.numb, n, MP_SIZE_MAX);
 
     lmmp_mul_n_(ref, ctx.numa, ctx.numb, n);
-    lmmp_mul_fft_plan_exec_(ctx.dst, ctx.numa, n, ctx.plan);
+    lmmp_mul_n_plan_exec_(ctx.dst, ctx.numa, ctx.plan);
     if (lmmp_cmp_(ref, ctx.dst, 2 * n) != 0) {
-        fprintf(stderr, "mul_fft_cache mismatch at n=%llu\n", (unsigned long long)n);
+        fprintf(stderr, "mul_n_cache mismatch at n=%llu\n", (unsigned long long)n);
         lmmp_mul_plan_free_(ctx.plan);
         lmmp_free(buf);
         return EXIT_FAILURE;
@@ -123,14 +123,14 @@ static int measure_point(void* opaque, const lmmp_tune_options* options, mp_size
 static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, void* opaque) {
     tune_state* state = opaque;
     state->simple = (lmmp_tune_simple_1d){
-        .parameter = "MUL_FFT_CACHE_INF_THRESHOLD",
+        .parameter = "MUL_N_CACHE_INF_THRESHOLD",
         .min_n = MIN_N,
         .max_n = MAX_N,
         .step_n = STEP_N,
         .candidate_min = CANDIDATE_MIN,
         .candidate_max = CANDIDATE_MAX,
         .candidate_step = CANDIDATE_STEP,
-        .current = (int)lmmp_tune_MUL_FFT_CACHE_INF_THRESHOLD,
+        .current = (int)lmmp_tune_MUL_N_CACHE_INF_THRESHOLD,
         .measure_point = measure_point,
     };
     return lmmp_tune_run_simple_1d(&state->simple, options, progress, state, state->scores, state->counts);
@@ -139,14 +139,14 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
 int main(int argc, char** argv) {
     tune_state state = {0};
     const lmmp_tune_param_value parameters[] = {
-        {.name = "MUL_FFT_CACHE_INF_THRESHOLD",
-         .default_value = (double)MUL_FFT_CACHE_INF_THRESHOLD,
-         .current_value = (double)lmmp_tune_MUL_FFT_CACHE_INF_THRESHOLD},
+        {.name = "MUL_N_CACHE_INF_THRESHOLD",
+         .default_value = (double)MUL_N_CACHE_INF_THRESHOLD,
+         .current_value = (double)lmmp_tune_MUL_N_CACHE_INF_THRESHOLD},
     };
     const lmmp_tune_run_spec spec = {
-        .program = "tune_lmmpn_mul_fft_cache",
+        .program = "tune_lmmpn_mul_n_cache",
         .binding_mode = "runtime-branch",
-        .consumer = "Dual-domain FFT plan cache asymptotic endpoint (R -> infinity)",
+        .consumer = "Dual-domain SSA plan cache asymptotic endpoint (R -> infinity)",
         .params = parameters,
         .param_count = ARRAY_SIZE(parameters),
         .candidates = "512..4096 step 1",

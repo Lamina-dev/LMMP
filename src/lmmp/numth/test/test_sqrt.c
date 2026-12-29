@@ -35,7 +35,7 @@
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "cases.h"
-#include "impl/fft_ssa.h"
+#include "impl/mul_plan.h"
 #include "numth/bsqrt.h"
 #include "mparam.h"
 #include "support/lmmp_test_utils.h"
@@ -622,7 +622,7 @@ TEST_CASE("numth/sqrt", sqrt_newton_mersenne_residual) {
 static void check_bsqrt(mp_srcptr np, mp_size_t n, bool square, bool through_filter) {
     const mp_limb_t tag = 0x59ec7f1241d5b03aULL;
     mp_size_t m = (n + 1) / 2, cap = n / 2 + 1;
-    mp_size_t s = lmmp_mersenne_next_size_(m);
+    mp_size_t s = lmmp_mersenne_size_(m, 1);
     mp_ptr ref = alloc_limbs(3 * (cap + 1) + 2 * s + 3);
     mp_ptr rem = ref + cap + 1, x = rem + cap + 1, tp = x + cap + 1;
     ref[cap] = rem[cap] = tag;

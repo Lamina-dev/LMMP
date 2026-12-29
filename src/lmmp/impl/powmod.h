@@ -171,7 +171,7 @@ static inline void lmmp_mont_redcify_(
  * @param prod [2n] redcify 工作区（与 arena 分段分离，出口被破坏）
  * @warning n>0, mp[0]%2==1, mp[n-1]>0, sep([arena|prod],mp)
  * @note 分段布局见 lmmp_mont_t 注释；TEMP 工作区由调用者 TEMP_FREE 统一
- *       回收，FFT 变换缓存另经 lmmp_mont_free_ 释放
+ *       回收，SSA 变换缓存另经 lmmp_mont_free_ 释放
  */
 static inline void lmmp_mont_init_(
     lmmp_mont_t*         mc,
@@ -228,7 +228,7 @@ static inline void lmmp_mont_init_(
     }
 }
 
-/* 释放蒙域上下文的 FFT 变换缓存（TEMP 工作区由调用者 TEMP_FREE 统一回收） */
+/* 释放蒙域上下文的 SSA 变换缓存（TEMP 工作区由调用者 TEMP_FREE 统一回收） */
 static inline void lmmp_mont_free_(lmmp_mont_t* mc) {
     lmmp_mul_plan_free_(mc->mplan);
     mc->mplan = NULL;
@@ -270,7 +270,7 @@ static inline mp_size_t lmmp_powmod_odd_mont_need_(mp_size_t n, mp_bitcnt_t eb) 
  * @param pp 奇次幂表（n << (lmmp_powmod_win_size_(eb)-1) 个limb，出口死）
  * @warning n>2 建议走 1/2 limb 特化（见 lmmp_powmod_odd_），sep 各段与 mc
  * @note 大尺寸比二进制梯子省约 30% 乘法；e=1 时即 redcify。同一 mc 跨多次
- *       调用可复用 ninv 与 FFT 变换缓存（同模数批量模幂/素性检验轮）
+ *       调用可复用 ninv 与 SSA 变换缓存（同模数批量模幂/素性检验轮）
  */
 void lmmp_powmod_odd_mont_(
     mp_ptr       restrict u,

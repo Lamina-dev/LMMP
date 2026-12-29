@@ -24,7 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "impl/fft_ssa.h"
+#include "impl/mul_ssa.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
@@ -33,16 +33,16 @@
 #include "tune/simple.h"
 
 /*
-Tune target: MUL_MERSENNE_FFT_THRESHOLD.
-Dispatch: FFT-aligned Mersenne products use the SSA path at or above the
+Tune target: SQR_MERSENNE_SSA_THRESHOLD.
+Dispatch: SSA-aligned Mersenne squares use the SSA path at or above the
 threshold and fall back to dc below it. The threshold is read once at the root.
-Forced paths: low calls lmmp_mul_mersenne_dc_; high calls
-lmmp_mul_mersenne_fft_.
-Equivalence: dc and FFT recursion use independent thresholds, so no deployed
+Forced paths: low calls lmmp_sqr_mersenne_dc_; high calls
+lmmp_sqr_mersenne_ssa_.
+Equivalence: dc and SSA recursion use independent thresholds, so no deployed
 scan is needed.
-Scoring: adaptive sampling over balanced FFT-feasible inputs, scored over the
-full sampled grid with linear interpolation in settled intervals.
-Oracle: dc, FFT, and a full-product Mersenne fold must match, including all-ones
+Scoring: adaptive sampling over full-length SSA-feasible inputs, scored over
+the full sampled grid with linear interpolation in settled intervals.
+Oracle: dc, SSA, and a full-square Mersenne fold must match, including all-ones
 zero-class inputs.
 */
 enum { MIN_N = 128, MAX_N = 2048, GRID_CAP = 2048, GRID_STRIDE = 4 };
@@ -50,7 +50,6 @@ enum { MIN_N = 128, MAX_N = 2048, GRID_CAP = 2048, GRID_STRIDE = 4 };
 typedef struct {
     mp_ptr dst;
     mp_srcptr numa;
-    mp_srcptr numb;
     mp_size_t rn;
 } path_context;
 
@@ -85,19 +84,19 @@ static void reset_output(void* opaque) {
 
 static mp_limb_t call_dc(void* opaque) {
     path_context* context = opaque;
-    lmmp_mul_mersenne_dc_(context->dst, context->rn, context->numa, context->rn, context->numb, context->rn);
+    lmmp_sqr_mersenne_dc_(context->dst, context->rn, context->numa, context->rn);
     return context->dst[0] + context->dst[context->rn - 1];
 }
 
-static mp_limb_t call_fft(void* opaque) {
+static mp_limb_t call_ssa(void* opaque) {
     path_context* context = opaque;
-    lmmp_mul_mersenne_fft_(context->dst, context->rn, context->numa, context->rn, context->numb, context->rn);
+    lmmp_sqr_mersenne_ssa_(context->dst, context->rn, context->numa, context->rn);
     return context->dst[0] + context->dst[context->rn - 1];
 }
 
-static void mersenne_oracle(mp_ptr r, mp_size_t rn, mp_srcptr a, mp_srcptr b, mp_ptr full) {
+static void mersenne_oracle(mp_ptr r, mp_size_t rn, mp_srcptr a, mp_ptr full) {
     lmmp_zero(full, 2 * rn + 2);
-    lmmp_mul_n_(full, a, b, rn);
+    lmmp_sqr_(full, a, rn);
     const mp_limb_t cy = lmmp_add_n_(r, full, full + rn, rn);
     lmmp_inc_1(r, cy);
     mp_size_t i = 0;
@@ -107,11 +106,11 @@ static void mersenne_oracle(mp_ptr r, mp_size_t rn, mp_srcptr a, mp_srcptr b, mp
 
 static int prepare_metadata(void* opaque) {
     tune_state* state = opaque;
-    mp_size_t next = lmmp_fft_next_size_(MIN_N);
+    mp_size_t next = lmmp_ssa_next_mersenne_size_(MIN_N, 1);
     while (next <= MAX_N && state->cand_count < GRID_CAP) {
         if (state->cand_count % GRID_STRIDE == 0) state->grid[state->grid_count++] = next;
         state->cands[state->cand_count++] = next;
-        next = lmmp_fft_next_size_(next + 1);
+        next = lmmp_ssa_next_mersenne_size_(next + 1, 1);
     }
     state->spec->total_points = (unsigned)state->grid_count;
     return EXIT_SUCCESS;
@@ -120,7 +119,7 @@ static int prepare_metadata(void* opaque) {
 static int prepare_tuning(void* opaque) {
     tune_state* state = opaque;
     const mp_size_t stride = MAX_N + 4;
-    state->storage = alloc_limbs(6 * stride);
+    state->storage = alloc_limbs(5 * stride);
     state->full = alloc_limbs(2 * MAX_N + 2);
     state->scores = calloc((size_t)state->cand_count, sizeof(double));
     state->counts = calloc((size_t)state->cand_count, sizeof(unsigned long));
@@ -134,13 +133,13 @@ static int prepare_tuning(void* opaque) {
     state->ref = state->high + stride;
     state->ones = state->ref + stride;
     for (mp_size_t i = 0; i < stride; ++i) state->ones[i] = ~(mp_limb_t)0;
-    state->saved_threshold = lmmp_tune_MUL_MERSENNE_FFT_THRESHOLD;
+    state->saved_threshold = lmmp_tune_SQR_MERSENNE_SSA_THRESHOLD;
     return EXIT_SUCCESS;
 }
 
 static void cleanup_tuning(void* opaque) {
     tune_state* state = opaque;
-    if (state->saved_threshold != 0) lmmp_tune_MUL_MERSENNE_FFT_THRESHOLD = state->saved_threshold;
+    if (state->saved_threshold != 0) lmmp_tune_SQR_MERSENNE_SSA_THRESHOLD = state->saved_threshold;
     free(state->counts);
     free(state->scores);
     if (state->full != NULL) lmmp_free(state->full);
@@ -154,25 +153,25 @@ static int measure_grid_idx(void* opaque, unsigned index) {
     grid_point* point = &state->points[index];
     fill_random(state->numa, rn, (mp_limb_t)(options->seed + 4 * rn));
 
-    lmmp_mul_mersenne_dc_(state->low, rn, state->numa, rn, state->numa, rn);
-    lmmp_mul_mersenne_fft_(state->high, rn, state->numa, rn, state->numa, rn);
-    mersenne_oracle(state->ref, rn, state->numa, state->numa, state->full);
+    lmmp_sqr_mersenne_dc_(state->low, rn, state->numa, rn);
+    lmmp_sqr_mersenne_ssa_(state->high, rn, state->numa, rn);
+    mersenne_oracle(state->ref, rn, state->numa, state->full);
     if (lmmp_cmp_(state->low, state->high, rn) != 0 || lmmp_cmp_(state->low, state->ref, rn) != 0) {
-        fprintf(stderr, "mersenne result mismatch at rn=%llu\n", (unsigned long long)rn);
+        fprintf(stderr, "mersenne sqr result mismatch at rn=%llu\n", (unsigned long long)rn);
         return EXIT_FAILURE;
     }
-    lmmp_mul_mersenne_dc_(state->low, rn, state->ones, rn, state->ones, rn);
-    lmmp_mul_mersenne_fft_(state->high, rn, state->ones, rn, state->ones, rn);
-    mersenne_oracle(state->ref, rn, state->ones, state->ones, state->full);
+    lmmp_sqr_mersenne_dc_(state->low, rn, state->ones, rn);
+    lmmp_sqr_mersenne_ssa_(state->high, rn, state->ones, rn);
+    mersenne_oracle(state->ref, rn, state->ones, state->full);
     if (lmmp_cmp_(state->low, state->high, rn) != 0 || lmmp_cmp_(state->low, state->ref, rn) != 0) {
-        fprintf(stderr, "mersenne all-ones mismatch at rn=%llu\n", (unsigned long long)rn);
+        fprintf(stderr, "mersenne sqr all-ones mismatch at rn=%llu\n", (unsigned long long)rn);
         return EXIT_FAILURE;
     }
 
-    path_context low_ctx = {.dst = state->low, .numa = state->numa, .numb = state->numa, .rn = rn};
-    path_context high_ctx = {.dst = state->high, .numa = state->numa, .numb = state->numa, .rn = rn};
+    path_context low_ctx = {.dst = state->low, .numa = state->numa, .rn = rn};
+    path_context high_ctx = {.dst = state->high, .numa = state->numa, .rn = rn};
     const lmmp_tune_bench low_bench = {.bind = bind_default, .reset = reset_output, .call = call_dc, .context = &low_ctx};
-    const lmmp_tune_bench high_bench = {.bind = bind_default, .reset = reset_output, .call = call_fft, .context = &high_ctx};
+    const lmmp_tune_bench high_bench = {.bind = bind_default, .reset = reset_output, .call = call_ssa, .context = &high_ctx};
     double low_mad, high_mad;
     unsigned retries;
     if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, &point->low_us, &low_mad,
@@ -256,7 +255,7 @@ static void finish_tuning(const tune_state* state, const lmmp_tune_options* opti
             ++flat_high;
     }
     const lmmp_tune_result_1d result = {
-        .name = "MUL_MERSENNE_FFT_THRESHOLD",
+        .name = "SQR_MERSENNE_SSA_THRESHOLD",
         .recommended = (double)state->cands[best],
         .current = (double)state->saved_threshold,
         .flat_low = (double)state->cands[flat_low],
@@ -288,19 +287,19 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
 int main(int argc, char** argv) {
     tune_state state = {0};
     const lmmp_tune_param_value parameter = {
-        .name = "MUL_MERSENNE_FFT_THRESHOLD",
-        .default_value = (double)MUL_MERSENNE_FFT_THRESHOLD,
-        .current_value = (double)lmmp_tune_MUL_MERSENNE_FFT_THRESHOLD,
+        .name = "SQR_MERSENNE_SSA_THRESHOLD",
+        .default_value = (double)SQR_MERSENNE_SSA_THRESHOLD,
+        .current_value = (double)lmmp_tune_SQR_MERSENNE_SSA_THRESHOLD,
         .is_double = false,
     };
     lmmp_tune_run_spec spec = {
-        .program = "tune_lmmpn_mersenne_fft",
+        .program = "tune_lmmpn_sqr_mersenne_ssa",
         .binding_mode = "runtime-branch",
-        .consumer = "lmmp_mul_mersenne_ root dispatch",
+        .consumer = "lmmp_sqr_mersenne_ root dispatch",
         .params = &parameter,
         .param_count = 1,
-        .candidates = "all FFT-feasible sizes in 128..2048",
-        .inputs = "balanced every fourth FFT-feasible rn in 128..2048",
+        .candidates = "all SSA-feasible sizes in 128..2048",
+        .inputs = "full-length every fourth SSA-feasible rn in 128..2048",
         .adaptive = true,
     };
     const lmmp_tune_app app = {

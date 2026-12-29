@@ -83,7 +83,7 @@ mp_limb_t lmmp_div_mulinv_(
     }
 
     lmmp_mul_plan_t mersenne_plan = NULL;
-    lmmp_mul_plan_t fft_plan = NULL;
+    lmmp_mul_plan_t mul_plan = NULL;
     mp_size_t mul_repeats = nq / ni;
     mp_size_t sub_repeats = nq / ni + (nq % ni >= MUL_TOOM22_THRESHOLD);
 
@@ -100,7 +100,7 @@ mp_limb_t lmmp_div_mulinv_(
         mp_limb_t cy, r;
 
         /* 估商：[dstq,ni] = floor([numa+nb,ni] * (B^ni + [invappr,ni]) / B^ni) */
-        lmmp_mul_n_plan_(tp, numa + nb, invappr, ni, is_tail ? 1 : mul_repeats, is_tail ? NULL : &fft_plan);
+        lmmp_mul_n_plan_(tp, numa + nb, invappr, ni, is_tail ? 1 : mul_repeats, is_tail ? NULL : &mul_plan);
         cy = lmmp_add_n_(dstq, tp + ni, numa + nb, ni);
         lmmp_debug_assert(cy == 0);
 
@@ -118,7 +118,7 @@ mp_limb_t lmmp_div_mulinv_(
     }
 
     lmmp_mul_plan_free_(mersenne_plan);
-    lmmp_mul_plan_free_(fft_plan);
+    lmmp_mul_plan_free_(mul_plan);
     TEMP_FREE;
     return qh;
 }

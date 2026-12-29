@@ -22,7 +22,7 @@
 
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "impl/fft_ssa.h"
+#include "impl/mul_plan.h"
 #include "impl/trialdiv.h"
 #include "cases.h"
 #include "mparam.h"
@@ -153,7 +153,7 @@ TEST_CASE("numth/binvert", binvert_n_dc_oob) {
     }
     // 全 1 输入覆盖 m==n 的零余数，以及 m>n 时直接取中段的路径。
     const mp_size_t modm = MULMID_MODM_THRESHOLD;
-    const mp_size_t ones_values[] = {modm, lmmp_mersenne_next_size_(modm), 4096, 8192};
+    const mp_size_t ones_values[] = {modm, lmmp_mersenne_size_(modm, 1), 4096, 8192};
     for (size_t i = 0; i < ARRAY_SIZE(ones_values); ++i) {
         mp_size_t n = ones_values[i];
         mp_ptr a = alloc_limbs(n), inv = alloc_limbs(n + 1), tp = alloc_limbs((5 * n + 5) / 2 + 1);
