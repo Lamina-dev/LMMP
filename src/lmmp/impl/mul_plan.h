@@ -141,10 +141,18 @@ void lmmp_mul_mersenne_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp
 lmmp_mul_plan_t lmmp_mul_fft_plan_create_(mp_size_t h, mp_srcptr numb, mp_size_t nb);
 
 /**
+ * @brief 创建等长双域全积 FFT 变换计划并缓存 [numb,n]（经 lmmp_fft_choose_ 支持缩短与半位旋转）
+ * @param numb 被缓存操作数指针
+ * @param n 操作数 limb 长度（n > 0）
+ * @return 新建的计划句柄（梅森谱、费马谱与缩短补偿低段合入同一独立块）
+ */
+lmmp_mul_plan_t lmmp_mul_n_plan_create_(mp_srcptr numb, mp_size_t n);
+
+/**
  * @brief 执行双域全积 FFT 变换计划 [dst,na+nb] = [numa,na] * [numb,nb]
  * @param dst 输出结果缓冲区，长度至少为 na + nb
  * @param numa 可变操作数指针
- * @param na 可变操作数 limb 长度（h < na + nb <= 2*h）
+ * @param na 可变操作数 limb 长度（缩短等长计划须 na == nb；标准计划须 h < na + nb <= 2*h）
  * @param plan 已创建的全积计划句柄
  * @warning sep(dst,numa), plan!=NULL
  */

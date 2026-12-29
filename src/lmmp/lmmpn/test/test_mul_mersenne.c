@@ -346,9 +346,17 @@ static void check_fft_product(mp_srcptr a, mp_srcptr b, mp_size_t n, mp_srcptr l
     lmmp_free(buf);
 }
 
+static mp_size_t choose_half_size(mp_size_t n) {
+    lmmp_fft_spec_t sm, sf;
+    lmmp_fft_choose_(&sm, &sf, n, 0);
+    return sm.rn;
+}
+
 static void check_fft_size(mp_size_t n, u64* seed) {
-    mp_size_t h = lmmp_mul_fft_half_size_(n);
-    TEST_CHECK(lmmp_fft_next_size_(h) == h);
+    lmmp_fft_spec_t sm, sf;
+    lmmp_fft_choose_(&sm, &sf, n, 0);
+    mp_size_t h = sm.rn;
+    TEST_CHECK(sm.rn == sf.rn && sm.lenw < h && sf.lenw < h);
     TEST_CHECK(h < 2 * n && (h >= n || 6 * (n - h) <= h));
 
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
@@ -454,8 +462,8 @@ TEST_CASE("mul/fft_param", fft_param_contract) {
 
 static mp_size_t find_short_edge(mp_size_t lo, mp_size_t hi) {
     for (mp_size_t n = lo; n < hi; ++n) {
-        mp_size_t h = lmmp_mul_fft_half_size_(n);
-        if (h == n && lmmp_mul_fft_half_size_(n + 1) == n)
+        mp_size_t h = choose_half_size(n);
+        if (h == n && choose_half_size(n + 1) == n)
             return n;
     }
     return 0;
@@ -474,7 +482,7 @@ TEST_CASE("mul/fft_short", fft_short_product) {
         if (i == 2)
             large_edge = h;
         for (mp_size_t n = h - 1; n <= h + 1; ++n) {
-            TEST_CHECK(lmmp_mul_fft_half_size_(n) == h);
+            TEST_CHECK(choose_half_size(n) == h);
             check_fft_size(n, &seed);
         }
     }
@@ -494,18 +502,18 @@ TEST_CASE("mul/fft_short", fft_short_product) {
                 continue;
             mp_size_t split = large_edge + (limits[i] + 1) / 2;
             for (mp_size_t n = split - 1; n <= split + 1; ++n) {
-                TEST_CHECK(lmmp_mul_fft_half_size_(n) <= large_edge);
+                TEST_CHECK(choose_half_size(n) <= large_edge);
                 check_fft_size(n, &seed);
             }
         }
         check_fft_size(large_edge + 2048, &seed);
         check_fft_size(large_edge + 4096, &seed);
     }
-    TEST_CHECK(lmmp_mul_fft_half_size_(8192) < 8192);
+    TEST_CHECK(choose_half_size(8192) < 8192);
 }
 
 TEST_CASE("mul/fft_short", fft_crt_edges) {
-    const mp_size_t n = 8192, h = lmmp_mul_fft_half_size_(n);
+    const mp_size_t n = 8192, h = choose_half_size(n);
     TEST_CHECK(h < n && 6 * (n - h) <= h);
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n), low = alloc_limbs(n);
     lmmp_zero(a, n);

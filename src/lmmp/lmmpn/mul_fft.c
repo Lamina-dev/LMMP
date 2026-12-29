@@ -300,7 +300,10 @@ static void ssa_mersenne_exec_work(
 
     ssa_extract_mersenne(&ctx, pfca, numa, na, s);
     ssa_mul_fermat_recurse(pfca, spectrum, K, s->lenw, work + a_limbs);
-    lmmp_ifft_(&ctx, pfca, s->k, s->n_bits >> (s->k - 1));
+    if (s->n_bits & (K / 2 - 1))
+        lmmp_fft_mersenne_half_(&ctx, pfca, s->k, 1);
+    else
+        lmmp_ifft_(&ctx, pfca, s->k, s->n_bits >> (s->k - 1));
     lmmp_mul_mersenne_recombine_(&ctx, dst, pfca, K, s->k, s->M, s->rn);
 }
 
@@ -548,20 +551,20 @@ void lmmp_mullo_fft_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp
 }
 
 static lmmp_mul_plan_t ssa_dual_plan_create(
-    mp_size_t           h,
-    mp_srcptr        numb,
-    mp_size_t          nb,
-    lmmp_plan_kind_t kind,
-    mp_size_t         aux
+    const lmmp_fft_spec_t*   sm,
+    const lmmp_fft_spec_t*   sf,
+          mp_srcptr        numb,
+          mp_size_t          nb,
+          lmmp_plan_kind_t kind,
+          mp_size_t         aux
 ) {
+    mp_size_t h = sm->rn;
+    lmmp_debug_assert(sm->rn == sf->rn);
     mp_size_t t = nb > h ? 2 * (nb - h) : 0;
-    lmmp_debug_assert(t == 0 || (kind == LMMP_PLAN_MULLO && t < nb && t <= h / 3));
+    lmmp_debug_assert(t == 0 || (t < nb && t <= h / 3));
 
-    lmmp_fft_spec_t sm, sf;
-    lmmp_fft_default_(&sm, h, 0, 0);
-    lmmp_fft_default_(&sf, h, 1, 0);
-    mp_size_t m_limbs = ssa_spec_limbs(&sm);
-    mp_size_t f_limbs = ssa_spec_limbs(&sf);
+    mp_size_t m_limbs = ssa_spec_limbs(sm);
+    mp_size_t f_limbs = ssa_spec_limbs(sf);
     size_t hdr_bytes = ssa_plan_hdr_bytes();
 
     mp_byte_t* raw = (mp_byte_t*)lmmp_temp_alloc_independent(
@@ -569,11 +572,11 @@ static lmmp_mul_plan_t ssa_dual_plan_create(
     lmmp_mul_plan_t plan = (lmmp_mul_plan_t)raw;
     mp_ptr base = (mp_ptr)(raw + hdr_bytes);
 
-    mp_ptr* m_spectrum = (mp_ptr*)(base + sm.lenw + 1);
-    lmmp_fft_ctx_t m_ctx = {base, sm.lenw};
+    mp_ptr* m_spectrum = (mp_ptr*)(base + sm->lenw + 1);
+    lmmp_fft_ctx_t m_ctx = {base, sm->lenw};
     mp_ptr fbase = base + m_limbs;
-    mp_ptr* f_spectrum = (mp_ptr*)(fbase + sf.lenw + 1);
-    lmmp_fft_ctx_t f_ctx = {fbase, sf.lenw};
+    mp_ptr* f_spectrum = (mp_ptr*)(fbase + sf->lenw + 1);
+    lmmp_fft_ctx_t f_ctx = {fbase, sf->lenw};
 
     mp_ptr comp_lo = NULL;
     if (t != 0) {
@@ -582,22 +585,22 @@ static lmmp_mul_plan_t ssa_dual_plan_create(
         TEMP_DECL;
         mp_ptr fold = TALLOC_TYPE(h + 1, mp_limb_t);
         ssa_fold_mersenne(fold, numb, nb, h);
-        ssa_extract_mersenne(&m_ctx, m_spectrum, fold, h, &sm);
+        ssa_extract_mersenne(&m_ctx, m_spectrum, fold, h, sm);
         ssa_fold_fermat(fold, numb, nb, h);
-        ssa_extract_fermat(&f_ctx, f_spectrum, fold, h + 1, &sf);
+        ssa_extract_fermat(&f_ctx, f_spectrum, fold, h + 1, sf);
         TEMP_FREE;
     } else {
-        ssa_extract_mersenne(&m_ctx, m_spectrum, numb, nb, &sm);
-        ssa_extract_fermat(&f_ctx, f_spectrum, numb, nb, &sf);
+        ssa_extract_mersenne(&m_ctx, m_spectrum, numb, nb, sm);
+        ssa_extract_fermat(&f_ctx, f_spectrum, numb, nb, sf);
     }
 
     plan->backend = LMMP_MUL_BACKEND_SSA;
     plan->kind = (mp_hlimb_t)kind;
     plan->nb = nb;
     plan->aux = aux;
-    plan->u.ssa.primary = sm;
+    plan->u.ssa.primary = *sm;
     plan->u.ssa.m_spectrum = m_spectrum;
-    plan->u.ssa.secondary = sf;
+    plan->u.ssa.secondary = *sf;
     plan->u.ssa.f_spectrum = f_spectrum;
     plan->u.ssa.comp_lo = comp_lo;
     return plan;
@@ -606,7 +609,17 @@ static lmmp_mul_plan_t ssa_dual_plan_create(
 lmmp_mul_plan_t lmmp_mul_fft_plan_create_(mp_size_t h, mp_srcptr numb, mp_size_t nb) {
     lmmp_param_assert(h > 0 && numb != NULL && nb > 0 && nb <= h);
     lmmp_param_assert(lmmp_fft_next_size_(h) == h);
-    return ssa_dual_plan_create(h, numb, nb, LMMP_PLAN_FULL, 0);
+    lmmp_fft_spec_t sm, sf;
+    lmmp_fft_default_(&sm, h, 0, 0);
+    lmmp_fft_default_(&sf, h, 1, 0);
+    return ssa_dual_plan_create(&sm, &sf, numb, nb, LMMP_PLAN_FULL, 0);
+}
+
+lmmp_mul_plan_t lmmp_mul_n_plan_create_(mp_srcptr numb, mp_size_t n) {
+    lmmp_param_assert(numb != NULL && n > 0);
+    lmmp_fft_spec_t sm, sf;
+    lmmp_fft_choose_(&sm, &sf, n, 0);
+    return ssa_dual_plan_create(&sm, &sf, numb, n, LMMP_PLAN_FULL, n);
 }
 
 void lmmp_mul_fft_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp_mul_plan_t plan) {
@@ -615,13 +628,16 @@ void lmmp_mul_fft_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp_mul_
     const lmmp_fft_spec_t* sm = &plan->u.ssa.primary;
     const lmmp_fft_spec_t* sf = &plan->u.ssa.secondary;
     mp_size_t h = sm->rn;
-    lmmp_param_assert(na + plan->nb > h && na + plan->nb <= 2 * h);
+    mp_size_t t = (plan->u.ssa.comp_lo != NULL) ? 2 * (plan->nb - h) : 0;
+    lmmp_param_assert(t != 0 ? (na == plan->nb && t < na && t <= h / 3)
+                             : (na + plan->nb > h && na + plan->nb <= 2 * h));
 
     mp_size_t m_work = ssa_spec_limbs(sm) + sm->rec_limbs;
     mp_size_t f_work = ssa_spec_limbs(sf) + sf->rec_limbs;
+    mp_size_t need = (h + 1) + LMMP_MAX(m_work, f_work);
 
     TEMP_DECL;
-    mp_ptr tp = TALLOC_TYPE((h + 1) + LMMP_MAX(m_work, f_work), mp_limb_t);
+    mp_ptr tp = TALLOC_TYPE(need, mp_limb_t);
     mp_ptr work = tp + (h + 1);
 
     if (na > h)
@@ -632,14 +648,20 @@ void lmmp_mul_fft_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp_mul_
         ssa_fold_fermat(tp, numa, na, h);
     ssa_fermat_exec_work(tp, na > h ? tp : numa, na > h ? h + 1 : na, sf, plan->u.ssa.f_spectrum, work);
 
-    ssa_full_crt(dst, tp, h, na + plan->nb);
+    ssa_full_crt(dst, tp, h, t != 0 ? 2 * h : na + plan->nb);
+    if (t != 0) {
+        lmmp_debug_assert(need >= 3 * t);
+        ssa_compensate(tp, numa, plan->u.ssa.comp_lo, t, need);
+        ssa_recover_product(dst, tp, h, t);
+    }
     TEMP_FREE;
 }
 
 lmmp_mul_plan_t lmmp_mullo_plan_create_(mp_srcptr numb, mp_size_t n) {
     lmmp_param_assert(numb != NULL && n > 0);
-    mp_size_t h = lmmp_mul_fft_half_size_(n);
-    return ssa_dual_plan_create(h, numb, n, LMMP_PLAN_MULLO, n);
+    lmmp_fft_spec_t sm, sf;
+    lmmp_fft_choose_(&sm, &sf, n, 0);
+    return ssa_dual_plan_create(&sm, &sf, numb, n, LMMP_PLAN_MULLO, n);
 }
 
 void lmmp_mullo_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_ptr scratch, lmmp_mul_plan_t plan) {

@@ -24,7 +24,6 @@
 
 #include "impl/fft_ssa.h"
 #include "impl/inlines.h"
-#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "mparam.h"
 
@@ -289,15 +288,6 @@ static void fft_initial(fft_cache_t* cache, fft_choice_t* best, mp_size_t n, mp_
             }
         }
     }
-}
-
-mp_size_t lmmp_mul_fft_half_size_(mp_size_t n) {
-    lmmp_param_assert(n > 0);
-    fft_choice_t best;
-    fft_cache_t storage;
-    fft_cache_t* cache = fft_cache_init(&storage, n);
-    fft_initial(cache, &best, n, fft_best_k(cache, n));
-    return best.m.rn;
 }
 
 static void fft_try_pair(fft_cache_t* cache, fft_choice_t* best, mp_size_t n, mp_size_t km, mp_size_t kf) {

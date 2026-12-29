@@ -92,16 +92,6 @@ mp_size_t lmmp_fft_best_k_(mp_size_t n);
 mp_size_t lmmp_fft_next_size_(mp_size_t n);
 
 /**
- * @brief 计算等长 FFT 的基准半模长 h。
- * @param n 每个输入操作数的 limb 长度
- * @warning n>0
- * @note 仅当 h < n 时须补算低 t = 2*(n - h) 个 limb。低积计划直接沿用此值；
- *       无缓存等长顶层用 lmmp_fft_choose_，固定模长及全积/梅森计划仍用 lmmp_fft_next_size_。
- * @return 基准半模长 h
- */
-mp_size_t lmmp_mul_fft_half_size_(mp_size_t n);
-
-/**
  * @brief 计算不小于 n 的最小分治梅森乘法可行尺寸。
  * @param n 目标模长（limb）
  * @return 满足分治梅森对齐约束的最小模长

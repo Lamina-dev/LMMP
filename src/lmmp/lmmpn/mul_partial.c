@@ -28,35 +28,59 @@
 #include "mparam.h"
 
 
-static int partial_all_ones_(mp_srcptr p, mp_size_t n) {
+/**
+ * @brief 判断 [p,n] 是否全为 LIMB_MAX。
+ * @param p 待检查缓冲区指针
+ * @param n 缓冲区 limb 长度
+ * @return 全为 1 返回 1，否则返回 0
+ */
+static int partial_all_ones(mp_srcptr p, mp_size_t n) {
     for (mp_size_t i = 0; i < n; ++i)
         if (p[i] != ~(mp_limb_t)0)
             return 0;
     return 1;
 }
 
-/* m < n < 2m，允许用全 1 表示零余数 */
-static void partial_fold_once_(mp_ptr dst, mp_srcptr src, mp_size_t n, mp_size_t m) {
+/**
+ * @brief 将 [src,n] 按模 B^m - 1 折叠一次写入 [dst,m]。
+ * @param dst 输出缓冲区，长度至少为 m
+ * @param src 输入缓冲区，长度为 n
+ * @param n 输入 limb 长度
+ * @param m 目标模长（limb）
+ * @warning m < n < 2*m，允许以全 1 表示零余数
+ */
+static void partial_fold_once(mp_ptr dst, mp_srcptr src, mp_size_t n, mp_size_t m) {
     if (lmmp_add_(dst, src, m, src + m, n - m))
         lmmp_add_1_(dst, dst, m, 1);
 }
 
-void lmmp_mul_n_plan_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n,
-                      mp_size_t repeats, lmmp_mul_plan_t* plan) {
+void lmmp_mul_n_plan_(
+    mp_ptr               dst,
+    mp_srcptr           numa,
+    mp_srcptr           numb,
+    mp_size_t              n,
+    mp_size_t        repeats,
+    lmmp_mul_plan_t*    plan
+) {
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL && n > 0);
     if (plan != NULL && (*plan != NULL || lmmp_should_cache_mul_fft_(n, repeats))) {
-        if (*plan == NULL) {
-            mp_size_t hn = lmmp_fft_next_size_(n);
-            *plan = lmmp_mul_fft_plan_create_(hn, numb, n);
-        }
+        if (*plan == NULL)
+            *plan = lmmp_mul_n_plan_create_(numb, n);
         lmmp_mul_fft_plan_exec_(dst, numa, n, *plan);
     } else {
         lmmp_mul_n_(dst, numa, numb, n);
     }
 }
 
-void lmmp_mullo_n_plan_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n,
-                        mp_ptr scratch, mp_size_t repeats, lmmp_mul_plan_t* plan) {
+void lmmp_mullo_n_plan_(
+    mp_ptr               dst,
+    mp_srcptr           numa,
+    mp_srcptr           numb,
+    mp_size_t              n,
+    mp_ptr           scratch,
+    mp_size_t        repeats,
+    lmmp_mul_plan_t*    plan
+) {
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL && scratch != NULL && n > 0);
     if (plan != NULL && (*plan != NULL || lmmp_should_cache_mullo_(n, repeats))) {
         if (*plan == NULL)
@@ -88,7 +112,7 @@ void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo
     lmmp_sqr_mersenne_(w, s, numa, n);
     if (lmmp_sub_(w, w, s, lo, n))
         (void)lmmp_sub_1_(w, w, s, 1);
-    if (partial_all_ones_(w, s)) {
+    if (partial_all_ones(w, s)) {
         lmmp_zero(dst, n);
     } else if (s > n) {
         lmmp_copy(dst, w + n, s - n);
@@ -96,8 +120,25 @@ void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo
     }
 }
 
-static void mul_hi_full_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr var, mp_size_t nb,
-                         mp_srcptr lo, lmmp_known_lo_mode_t mode) {
+/**
+ * @brief 计算完整乘积 [fixed,na] * [var,nb] 并提取高 na 个 limb（负低段模式按需加一）。
+ * @param dst 输出缓冲区，长度至少为 na
+ * @param fixed 较长操作数指针，长度为 na
+ * @param na fixed 与输出 limb 长度
+ * @param var 较短操作数指针，长度为 nb
+ * @param nb var 与已知低段 limb 长度
+ * @param lo 已知低段指针（LMMP_KNOWN_LO_ONE 时可为 NULL）
+ * @param mode 已知低段约束形式
+ */
+static void mul_hi_full(
+    mp_ptr                 dst,
+    mp_srcptr            fixed,
+    mp_size_t               na,
+    mp_srcptr              var,
+    mp_size_t               nb,
+    mp_srcptr               lo,
+    lmmp_known_lo_mode_t  mode
+) {
     TEMP_DECL;
     mp_ptr tp = TALLOC_TYPE(na + nb, mp_limb_t);
     lmmp_mul_(tp, fixed, na, var, nb);
@@ -110,18 +151,43 @@ static void mul_hi_full_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr va
     TEMP_FREE;
 }
 
-static void mul_hi_recover_exact_(mp_ptr dst, mp_ptr w, mp_ptr v, mp_srcptr lo,
-                                  mp_size_t na, mp_size_t nb, mp_size_t m) {
+/**
+ * @brief 精确低段模式下，由模 B^m - 1 的旋转乘积 [w,m] 与已知低段 [lo,nb] 恢复高 na 个 limb。
+ * @param dst 输出缓冲区，长度至少为 na
+ * @param w 输入输出旋转乘积缓冲区，长度为 m
+ * @param v 临时对齐缓冲区，长度至少为 m
+ * @param lo 已知低段指针，长度为 nb
+ * @param na 输出高段 limb 长度
+ * @param nb 已知低段 limb 长度
+ * @param m 梅森模长（limb），满足 na + 1 <= m
+ */
+static void mul_hi_recover_exact(
+    mp_ptr     dst,
+    mp_ptr       w,
+    mp_ptr       v,
+    mp_srcptr   lo,
+    mp_size_t   na,
+    mp_size_t   nb,
+    mp_size_t    m
+) {
     lmmp_zero(v, m - nb);
     lmmp_copy(v + m - nb, lo, nb);
     if (lmmp_sub_n_(w, w, v, m))
         lmmp_sub_1_(w, w, m, 1);
-    if (partial_all_ones_(w, m))
+    if (partial_all_ones(w, m))
         lmmp_zero(w, m);
     lmmp_copy(dst, w, na);
 }
 
-static void mul_hi_recover_one_(mp_ptr dst, mp_ptr v, mp_size_t na, mp_size_t nb, mp_size_t m) {
+/**
+ * @brief 低 nb limb 恒为 1 时，由模 B^m - 1 的乘积 [v,m] 恢复高 na 个 limb。
+ * @param dst 输出缓冲区，长度至少为 na
+ * @param v 输入输出乘积缓冲区，长度为 m
+ * @param na 输出高段 limb 长度
+ * @param nb 已知低段 limb 长度
+ * @param m 梅森模长（limb），满足 na + 1 <= m
+ */
+static void mul_hi_recover_one(mp_ptr dst, mp_ptr v, mp_size_t na, mp_size_t nb, mp_size_t m) {
     mp_size_t fn = m - nb;
     (void)lmmp_sub_1_(v, v, nb, 1);
     if (fn < na) {
@@ -132,8 +198,23 @@ static void mul_hi_recover_one_(mp_ptr dst, mp_ptr v, mp_size_t na, mp_size_t nb
     }
 }
 
-static void mul_hi_recover_neg_(mp_ptr dst, mp_ptr v, mp_srcptr lo,
-                                mp_size_t na, mp_size_t nb, mp_size_t m) {
+/**
+ * @brief 低段满足 (P + lo) mod B^nb == 0 时，由模 B^m - 1 的乘积 [v,m] 恢复高 na 个 limb。
+ * @param dst 输出缓冲区，长度至少为 na
+ * @param v 输入输出乘积缓冲区，长度为 m
+ * @param lo 低段补项指针，长度为 nb
+ * @param na 输出高段 limb 长度
+ * @param nb 低段 limb 长度
+ * @param m 梅森模长（limb），满足 na <= m
+ */
+static void mul_hi_recover_neg(
+    mp_ptr     dst,
+    mp_ptr       v,
+    mp_srcptr   lo,
+    mp_size_t   na,
+    mp_size_t   nb,
+    mp_size_t    m
+) {
     mp_size_t fn = m - nb;
     mp_size_t sn = na - fn;
     mp_limb_t cy = lmmp_add_(v, v, m, lo, nb);
@@ -147,8 +228,25 @@ static void mul_hi_recover_neg_(mp_ptr dst, mp_ptr v, mp_srcptr lo,
     }
 }
 
-static void mul_hi_short_exact_(mp_ptr dst, mp_srcptr fixed, mp_size_t na,
-                                mp_srcptr var, mp_size_t nb, mp_srcptr lo, mp_size_t m) {
+/**
+ * @brief 使用短梅森模长 B^m - 1（m < na）与顶片下界唯一恢复卷绕次数并输出高 na 个 limb。
+ * @param dst 输出缓冲区，长度至少为 na
+ * @param fixed 较长操作数指针，长度为 na
+ * @param na fixed 与输出 limb 长度
+ * @param var 较短操作数指针，长度为 nb
+ * @param nb var 与已知低段 limb 长度
+ * @param lo 已知低段指针，长度为 nb
+ * @param m 短梅森模长（limb），满足 m < na 且 3*(na - m) + 3 <= na
+ */
+static void mul_hi_short_exact(
+    mp_ptr      dst,
+    mp_srcptr fixed,
+    mp_size_t    na,
+    mp_srcptr   var,
+    mp_size_t    nb,
+    mp_srcptr    lo,
+    mp_size_t     m
+) {
     mp_size_t g = na - m;
     mp_size_t s = LMMP_MIN(nb, g + 1);
     mp_size_t shift = m - 1 - s;
@@ -159,7 +257,7 @@ static void mul_hi_short_exact_(mp_ptr dst, mp_srcptr fixed, mp_size_t na,
     mp_ptr dpad = work + 2 * m;
     mp_ptr z = work + m;
 
-    partial_fold_once_(work, fixed, na, m);
+    partial_fold_once(work, fixed, na, m);
     lmmp_copy(dpad, work + rot, m - rot);
     lmmp_copy(dpad + m - rot, work, rot);
 
@@ -168,7 +266,7 @@ static void mul_hi_short_exact_(mp_ptr dst, mp_srcptr fixed, mp_size_t na,
         lmmp_zero(work, m - nb);
         lmmp_copy(work + m - nb, lo, nb);
     } else {
-        partial_fold_once_(work, var, nb, m);
+        partial_fold_once(work, var, nb, m);
         lmmp_mul_mersenne_(z, m, dpad, m, work, m);
         mp_size_t tail = nb - m;
         lmmp_copy(work, lo + tail, m - tail);
@@ -197,9 +295,17 @@ static void mul_hi_short_exact_(mp_ptr dst, mp_srcptr fixed, mp_size_t na,
     TEMP_FREE;
 }
 
-void lmmp_mul_hi_known_lo_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr var, mp_size_t nb,
-                           mp_srcptr lo, lmmp_known_lo_mode_t mode,
-                           mp_size_t repeats, lmmp_mul_plan_t* plan) {
+void lmmp_mul_hi_known_lo_(
+    mp_ptr                   dst,
+    mp_srcptr              fixed,
+    mp_size_t                 na,
+    mp_srcptr                var,
+    mp_size_t                 nb,
+    mp_srcptr                 lo,
+    lmmp_known_lo_mode_t    mode,
+    mp_size_t            repeats,
+    lmmp_mul_plan_t*        plan
+) {
     lmmp_param_assert(dst != NULL && fixed != NULL && var != NULL);
     lmmp_param_assert(nb > 0 && na >= nb);
     lmmp_param_assert(mode == LMMP_KNOWN_LO_ONE ? lo == NULL : lo != NULL);
@@ -210,7 +316,7 @@ void lmmp_mul_hi_known_lo_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr 
     if (use_cache) {
         mp_size_t m = lmmp_fft_next_size_(min_m);
         if (m >= na + nb) {
-            mul_hi_full_(dst, fixed, na, var, nb, lo, mode);
+            mul_hi_full(dst, fixed, na, var, nb, lo, mode);
             return;
         }
         mp_size_t rot = mode == LMMP_KNOWN_LO_EXACT ? m - nb : 0;
@@ -221,21 +327,21 @@ void lmmp_mul_hi_known_lo_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr 
         if (mode == LMMP_KNOWN_LO_EXACT) {
             mp_ptr work = TALLOC_TYPE(2 * m, mp_limb_t);
             lmmp_mul_mersenne_plan_exec_(work + m, var, nb, *plan);
-            mul_hi_recover_exact_(dst, work + m, work, lo, na, nb, m);
+            mul_hi_recover_exact(dst, work + m, work, lo, na, nb, m);
         } else {
             mp_ptr v = TALLOC_TYPE(m, mp_limb_t);
             lmmp_mul_mersenne_plan_exec_(v, var, nb, *plan);
             if (mode == LMMP_KNOWN_LO_ONE)
-                mul_hi_recover_one_(dst, v, na, nb, m);
+                mul_hi_recover_one(dst, v, na, nb, m);
             else
-                mul_hi_recover_neg_(dst, v, lo, na, nb, m);
+                mul_hi_recover_neg(dst, v, lo, na, nb, m);
         }
         TEMP_FREE;
         return;
     }
 
     if (na < MUL_MERSENNE_DC_THRESHOLD) {
-        mul_hi_full_(dst, fixed, na, var, nb, lo, mode);
+        mul_hi_full(dst, fixed, na, var, nb, lo, mode);
         return;
     }
 
@@ -243,14 +349,14 @@ void lmmp_mul_hi_known_lo_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr 
     if (mode == LMMP_KNOWN_LO_EXACT && na >= 9) {
         mp_size_t shorter = lmmp_mersenne_next_size_(na - na / 4);
         if (shorter < na) {
-            mul_hi_short_exact_(dst, fixed, na, var, nb, lo, shorter);
+            mul_hi_short_exact(dst, fixed, na, var, nb, lo, shorter);
             return;
         }
     }
 
     mp_size_t m = lmmp_mersenne_next_size_(min_m);
     if (m >= na + nb) {
-        mul_hi_full_(dst, fixed, na, var, nb, lo, mode);
+        mul_hi_full(dst, fixed, na, var, nb, lo, mode);
         return;
     }
 
@@ -262,20 +368,27 @@ void lmmp_mul_hi_known_lo_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr 
         lmmp_copy(dpad, fixed + nb, na - nb);
         lmmp_copy(dpad + m - nb, fixed, nb);
         lmmp_mul_mersenne_(work + m, m, var, nb, dpad, m);
-        mul_hi_recover_exact_(dst, work + m, work, lo, na, nb, m);
+        mul_hi_recover_exact(dst, work + m, work, lo, na, nb, m);
     } else {
         mp_ptr v = TALLOC_TYPE(m, mp_limb_t);
         lmmp_mul_mersenne_(v, m, fixed, na, var, nb);
         if (mode == LMMP_KNOWN_LO_ONE)
-            mul_hi_recover_one_(dst, v, na, nb, m);
+            mul_hi_recover_one(dst, v, na, nb, m);
         else
-            mul_hi_recover_neg_(dst, v, lo, na, nb, m);
+            mul_hi_recover_neg(dst, v, lo, na, nb, m);
     }
     TEMP_FREE;
 }
 
-void lmmp_mul_mid_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
-                            mp_srcptr lo, mp_ptr tp) {
+void lmmp_mul_mid_known_lo_(
+    mp_ptr     dst,
+    mp_srcptr numa,
+    mp_size_t   na,
+    mp_srcptr numb,
+    mp_size_t   nb,
+    mp_srcptr   lo,
+    mp_ptr      tp
+) {
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
     lmmp_param_assert(nb > 0 && na > nb && na - nb <= nb);
 
@@ -306,8 +419,15 @@ void lmmp_mul_mid_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr 
     TEMP_FREE;
 }
 
-mp_limb_t lmmp_submul_bounded_(mp_ptr ap, mp_srcptr dp, mp_size_t dn, mp_srcptr qp, mp_size_t qn,
-                               mp_size_t repeats, lmmp_mul_plan_t* plan) {
+mp_limb_t lmmp_submul_bounded_(
+    mp_ptr                ap,
+    mp_srcptr             dp,
+    mp_size_t             dn,
+    mp_srcptr             qp,
+    mp_size_t             qn,
+    mp_size_t        repeats,
+    lmmp_mul_plan_t*    plan
+) {
     lmmp_param_assert(ap != NULL && dp != NULL && qp != NULL);
     lmmp_param_assert(qn > 0 && qn <= dn);
 
@@ -369,8 +489,16 @@ mp_limb_t lmmp_submul_bounded_(mp_ptr ap, mp_srcptr dp, mp_size_t dn, mp_srcptr 
     return r;
 }
 
-int lmmp_mul_signed_res_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
-                         mp_size_t nres, mp_size_t exp_limbs, int top1) {
+int lmmp_mul_signed_res_(
+    mp_ptr          dst,
+    mp_srcptr      numa,
+    mp_size_t        na,
+    mp_srcptr      numb,
+    mp_size_t        nb,
+    mp_size_t      nres,
+    mp_size_t exp_limbs,
+    int            top1
+) {
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
     lmmp_param_assert(na > 0 && nb > 0 && nres > 0 && nres <= exp_limbs);
     lmmp_param_assert(top1 == 0 || top1 == 1);
@@ -426,8 +554,15 @@ int lmmp_mul_signed_res_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr num
     return neg;
 }
 
-int lmmp_sqrmul_signed_res_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
-                            mp_size_t nres, mp_size_t exp_limbs) {
+int lmmp_sqrmul_signed_res_(
+    mp_ptr          dst,
+    mp_srcptr      numa,
+    mp_size_t        na,
+    mp_srcptr      numb,
+    mp_size_t        nb,
+    mp_size_t      nres,
+    mp_size_t exp_limbs
+) {
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
     lmmp_param_assert(na > 0 && nb > 0 && nres > 0 && nres <= exp_limbs);
 

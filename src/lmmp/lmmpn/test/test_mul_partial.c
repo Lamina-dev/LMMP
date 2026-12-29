@@ -440,7 +440,9 @@ TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
     mp_limb_t seed = 0x3c6ef372fe94f82bULL;
     mp_size_t std_n = MULLO_DC_THRESHOLD;
     for (mp_size_t c = MULLO_DC_THRESHOLD; c < MULLO_DC_THRESHOLD + 16384; ++c) {
-        if (lmmp_mul_fft_half_size_(c) >= c) {
+        lmmp_fft_spec_t sm, sf;
+        lmmp_fft_choose_(&sm, &sf, c, 0);
+        if (sm.rn >= c) {
             std_n = c;
             break;
         }
@@ -455,7 +457,9 @@ TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
     bool saw_short = false, saw_std = false;
     for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); ++si) {
         mp_size_t n = sizes[si];
-        mp_size_t hn = lmmp_mul_fft_half_size_(n);
+        lmmp_fft_spec_t sm, sf;
+        lmmp_fft_choose_(&sm, &sf, n, 0);
+        mp_size_t hn = sm.rn;
         if (hn < n)
             saw_short = true;
         else
