@@ -81,7 +81,8 @@ void lmmp_sqr_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na) {
 
 void lmmp_sqr_mersenne_fft_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na) {
     lmmp_fft_spec_t s;
-    lmmp_fft_default_(&s, rn, 0, 1);
+    if (!lmmp_fft_choose_mersenne_(&s, rn, 1, 1))
+        lmmp_fft_default_(&s, rn, 0, 1);
     TEMP_DECL;
     mp_ptr work = TALLOC_TYPE(lmmp_fft_pair_limbs_(&s, 1), mp_limb_t);
     lmmp_fft_pair_mul_(dst, numa, na, numa, na, &s, work, 0, 1);

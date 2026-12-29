@@ -76,6 +76,80 @@ void lmmp_fft_default_(lmmp_fft_spec_t* s, mp_size_t rn, int fermat, int sqr);
 void lmmp_fft_choose_(lmmp_fft_spec_t* sm, lmmp_fft_spec_t* sf, mp_size_t n, int sqr);
 
 /**
+ * @brief 为无缓存的不平衡全积选择顶层双域规格。
+ * @param sm 输出梅森域规格，与 sf 共享半模长 h = sm->rn
+ * @param sf 输出费马域规格，两域可独立选取层数及旋转粒度
+ * @param na 较长操作数长度（limb）
+ * @param nb 较短操作数长度（limb），须满足 0 < nb <= na
+ * @param sqr 平方取 1，乘法取 0，仅影响两域的递归工作区长度
+ * @warning sm!=NULL, sf!=NULL, nb>0, na>=nb
+ * @note 若 2*h < na + nb，调用方另需补算低 t = na + nb - 2*h 个 limb。
+ */
+void lmmp_fft_choose_unbalance_(lmmp_fft_spec_t* sm, lmmp_fft_spec_t* sf, mp_size_t na, mp_size_t nb, int sqr);
+
+/**
+ * @brief 不平衡全积 FFT 的尾块执行策略
+ */
+typedef enum {
+    LMMP_FFT_TAIL_NONE     = 0, /* 整除无尾块（r == 0） */
+    LMMP_FFT_TAIL_ABSORB   = 1, /* 末块拉长至 sna + r 走缩短补偿 */
+    LMMP_FFT_TAIL_MERSENNE = 2, /* 复用计划内梅森单域谱（r + nb <= h） */
+    LMMP_FFT_TAIL_DUAL     = 3, /* 复用计划内双域谱（r + nb > h） */
+    LMMP_FFT_TAIL_UNCACHED = 4  /* 交由无缓存 lmmp_mul_ 处理 */
+} lmmp_fft_tail_mode_t;
+
+/**
+ * @brief 不平衡全积 FFT 的顶层执行方案
+ */
+typedef struct {
+    int                  use_single; /* 非零表示直接走单块 lmmp_mul_fft_ */
+    lmmp_fft_tail_mode_t tail_mode;  /* 多块模式下的尾块策略 */
+    mp_size_t            sna;        /* 标准块长 2*h - nb（use_single == 0 时有效） */
+    lmmp_fft_spec_t      sm;         /* 梅森域规格 */
+    lmmp_fft_spec_t      sf;         /* 费马域规格 */
+} lmmp_fft_unbal_plan_t;
+
+/**
+ * @brief 为固定半模长 h 与给定复用次数选择最优双域规格（支持独立层数与半位旋转）。
+ * @param sm 输出梅森域规格
+ * @param sf 输出费马域规格
+ * @param h 双域共享半模长（limb）
+ * @param repeats 预期执行次数（1 表示无缓存，MP_SIZE_MAX 表示无限复用）
+ * @warning sm!=NULL, sf!=NULL, h>0, repeats>0
+ * @return 成功选出可行规格返回 1，否则返回 0
+ */
+int lmmp_fft_choose_fixed_(lmmp_fft_spec_t* sm, lmmp_fft_spec_t* sf, mp_size_t h, mp_size_t repeats);
+
+/**
+ * @brief 为固定模长 rn 的单域梅森 FFT 选择最优规格（支持半位旋转与缓存权重）。
+ * @param s 输出梅森域规格
+ * @param rn 模长（limb）
+ * @param repeats 预期执行次数（1 表示无缓存，MP_SIZE_MAX 表示无限复用）
+ * @param sqr 平方取 1，乘法取 0，仅影响递归工作区长度
+ * @warning s!=NULL, rn>0, repeats>0
+ * @return 成功选出可行规格返回 1，否则返回 0
+ */
+int lmmp_fft_choose_mersenne_(lmmp_fft_spec_t* s, mp_size_t rn, mp_size_t repeats, int sqr);
+
+/**
+ * @brief 为单域梅森 FFT 向上选择不小于 n 的最优可行模长。
+ * @param n 目标模长下界（limb）
+ * @param repeats 预期执行次数（1 表示无缓存，MP_SIZE_MAX 表示无限复用）
+ * @warning n>0, repeats>0
+ * @return 不小于 n 且存在可行梅森 FFT 规格的最优模长
+ */
+mp_size_t lmmp_fft_mersenne_next_size_(mp_size_t n, mp_size_t repeats);
+
+/**
+ * @brief 为不平衡全积 [numa,na] * [numb,nb] 选择最优执行方案（单块或多块缓存与尾块策略）。
+ * @param out 输出执行方案指针
+ * @param na 较长操作数长度（limb）
+ * @param nb 较短操作数长度（limb），须满足 0 < nb <= na
+ * @warning out!=NULL, nb>0, na>=nb
+ */
+void lmmp_fft_choose_unbal_plan_(lmmp_fft_unbal_plan_t* out, mp_size_t na, mp_size_t nb);
+
+/**
  * @brief 按普通费马变换的估计代价选择层数 k。
  * @param n 目标模长（limb）
  * @warning n>0

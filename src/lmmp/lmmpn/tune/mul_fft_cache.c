@@ -23,7 +23,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "impl/fft_ssa.h"
 #include "impl/mul_plan.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
@@ -37,7 +36,7 @@ Tune target: MUL_FFT_CACHE_INF_THRESHOLD.
 Dispatch: lmmp_mul_n_plan_ enables a cached dual-domain FFT plan when
 (n - t_inf) * (repeats - 1) >= (t_2 - t_inf).
 Forced paths: low calls uncached lmmp_mul_n_; high calls warm
-lmmp_mul_fft_plan_exec_ at hn = lmmp_fft_next_size_(n).
+lmmp_mul_fft_plan_exec_ via lmmp_mul_n_plan_create_(numb, n).
 Equivalence: both paths compute the exact 2*n limb product [numa,n]*[numb,n].
 Scoring: mean selected-path time over stable inputs (R -> infinity endpoint).
 Oracle: exact limb-by-limb match between uncached and cached full products.
@@ -84,7 +83,6 @@ static mp_limb_t call_cached(void* opaque) {
 static int measure_point(void* opaque, const lmmp_tune_options* options, mp_size_t n,
                          double* low_us, double* high_us, bool* stable) {
     (void)opaque;
-    mp_size_t hn = lmmp_fft_next_size_(n);
     mp_ptr buf = alloc_limbs(6 * n + 8);
     path_ctx ctx = {
         .numa = buf,
@@ -96,13 +94,12 @@ static int measure_point(void* opaque, const lmmp_tune_options* options, mp_size
     mp_ptr ref = ctx.dst + 2 * n;
     lmmp_seed_random_(ctx.numa, n, options->seed + (mp_limb_t)n, 1);
     lmmp_seed_random_(ctx.numb, n, options->seed + (mp_limb_t)n * 3 + 5, 1);
-    ctx.plan = lmmp_mul_fft_plan_create_(hn, ctx.numb, n);
+    ctx.plan = lmmp_mul_n_plan_create_(ctx.numb, n);
 
     lmmp_mul_n_(ref, ctx.numa, ctx.numb, n);
     lmmp_mul_fft_plan_exec_(ctx.dst, ctx.numa, n, ctx.plan);
     if (lmmp_cmp_(ref, ctx.dst, 2 * n) != 0) {
-        fprintf(stderr, "mul_fft_cache mismatch at n=%llu hn=%llu\n",
-                (unsigned long long)n, (unsigned long long)hn);
+        fprintf(stderr, "mul_fft_cache mismatch at n=%llu\n", (unsigned long long)n);
         lmmp_mul_plan_free_(ctx.plan);
         lmmp_free(buf);
         return EXIT_FAILURE;
@@ -118,8 +115,8 @@ static int measure_point(void* opaque, const lmmp_tune_options* options, mp_size
     lmmp_free(buf);
     if (!ok)
         return EXIT_FAILURE;
-    lmmp_tune_verbosef(options, "point n=%llu hn=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f retries=%u stable=%d\n",
-                       (unsigned long long)n, (unsigned long long)hn, *low_us, low_mad, *high_us, high_mad, retries, *stable);
+    lmmp_tune_verbosef(options, "point n=%llu low_us=%.6f low_mad=%.6f high_us=%.6f high_mad=%.6f retries=%u stable=%d\n",
+                       (unsigned long long)n, *low_us, low_mad, *high_us, high_mad, retries, *stable);
     return EXIT_SUCCESS;
 }
 

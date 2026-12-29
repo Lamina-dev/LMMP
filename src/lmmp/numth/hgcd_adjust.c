@@ -170,7 +170,7 @@ mp_size_t lmmp_hgcd_apply_mod_(
     mp_size_t nn = lmmp_hgcd_bound_(an, bn, m00, m01, m10, m11);
     int use_cache = lmmp_should_cache_mersenne_(nn + 1, 2);
     /* 模长至少比结果上界多一个 limb，用于识别模减后的负差。 */
-    mp_size_t rn = use_cache ? lmmp_fft_next_size_(nn + 1)
+    mp_size_t rn = use_cache ? lmmp_fft_mersenne_next_size_(nn + 1, 2)
                              : lmmp_mersenne_next_size_(nn + 1);
     if (rn <= lmmp_gcd_matrix_maxlen_(M1) || rn > n + 1) {
         *blen = 0;

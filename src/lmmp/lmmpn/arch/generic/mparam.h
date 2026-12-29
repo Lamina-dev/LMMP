@@ -107,3 +107,6 @@
 #define MULMID_MODM_THRESHOLD 256
 // 某些计算中，一次性处理的64位数组的长度（此大小为64位数组的长度）
 #define PART_SIZE 256
+// 保守的 L3 缓存容量预算（以 64 位数组长度计，81920 limb 对应 640 KiB，
+// 兼顾多核共享 L3、异构芯片与较老架构；不可调优）
+#define L3_CACHE_SIZE 81920

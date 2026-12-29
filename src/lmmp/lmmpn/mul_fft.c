@@ -250,7 +250,8 @@ void lmmp_mul_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp
 
 void lmmp_mul_mersenne_fft_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb) {
     lmmp_fft_spec_t s;
-    lmmp_fft_default_(&s, rn, 0, 0);
+    if (!lmmp_fft_choose_mersenne_(&s, rn, 1, 0))
+        lmmp_fft_default_(&s, rn, 0, 0);
     TEMP_DECL;
     mp_ptr work = TALLOC_TYPE(lmmp_fft_pair_limbs_(&s, 0), mp_limb_t);
     lmmp_fft_pair_mul_(dst, numa, na, numb, nb, &s, work, 0, 0);
@@ -314,10 +315,12 @@ void lmmp_mul_plan_free_(lmmp_mul_plan_t plan) {
 
 lmmp_mul_plan_t lmmp_mul_mersenne_plan_create_(mp_size_t rn, mp_srcptr numb, mp_size_t nb, mp_size_t rot) {
     lmmp_param_assert(rn > 0 && numb != NULL && nb > 0 && nb <= rn && rot < rn);
-    lmmp_param_assert(lmmp_fft_next_size_(rn) == rn);
 
     lmmp_fft_spec_t s;
-    lmmp_fft_default_(&s, rn, 0, 0);
+    if (!lmmp_fft_choose_mersenne_(&s, rn, MP_SIZE_MAX, 0)) {
+        lmmp_param_assert(lmmp_fft_next_size_(rn) == rn);
+        lmmp_fft_default_(&s, rn, 0, 0);
+    }
     mp_size_t nlen = s.lenw + 1;
     mp_size_t spec_limbs = ssa_spec_limbs(&s);
     size_t hdr_bytes = ssa_plan_hdr_bytes();
@@ -482,8 +485,7 @@ static void ssa_dual(
         lmmp_fft_default_(&sm, h, 0, sqr);
         lmmp_fft_default_(&sf, h, 1, sqr);
     } else {
-        lmmp_debug_assert(na == nb);
-        lmmp_fft_choose_(&sm, &sf, na, sqr);
+        lmmp_fft_choose_unbalance_(&sm, &sf, na, nb, sqr);
         h = sm.rn;
     }
     lmmp_debug_assert(na + nb > h);
@@ -498,10 +500,9 @@ static void ssa_dual(
     ssa_dual_mods(u, v, numa, na, numb, nb, &sm, &sf, work, sqr);
 
     mp_size_t t = 0;
-    if (nb > h) {
-        lmmp_debug_assert(na == nb);
-        t = 2 * (na - h);
-        lmmp_debug_assert(t > 0 && t < na && t <= h / 3 && limbs >= h);
+    if (na + nb > 2 * h) {
+        t = na + nb - 2 * h;
+        lmmp_debug_assert(t > 0 && t <= nb && t <= h / 3 && limbs >= h);
     }
     if (tp) {
         if (t)
@@ -534,8 +535,7 @@ void lmmp_mul_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_
     lmmp_param_assert(na > 0 && nb > 0);
     lmmp_param_assert(na >= nb);
     lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
-    mp_size_t h = na == nb ? 0 : lmmp_fft_next_size_((na + nb + 1) >> 1);
-    ssa_dual(dst, numa, na, numb, nb, h, NULL, 0);
+    ssa_dual(dst, numa, na, numb, nb, 0, NULL, 0);
 }
 
 void lmmp_sqr_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na) {
@@ -610,8 +610,10 @@ lmmp_mul_plan_t lmmp_mul_fft_plan_create_(mp_size_t h, mp_srcptr numb, mp_size_t
     lmmp_param_assert(h > 0 && numb != NULL && nb > 0 && nb <= h);
     lmmp_param_assert(lmmp_fft_next_size_(h) == h);
     lmmp_fft_spec_t sm, sf;
-    lmmp_fft_default_(&sm, h, 0, 0);
-    lmmp_fft_default_(&sf, h, 1, 0);
+    if (!lmmp_fft_choose_fixed_(&sm, &sf, h, MP_SIZE_MAX)) {
+        lmmp_fft_default_(&sm, h, 0, 0);
+        lmmp_fft_default_(&sf, h, 1, 0);
+    }
     return ssa_dual_plan_create(&sm, &sf, numb, nb, LMMP_PLAN_FULL, 0);
 }
 
@@ -620,6 +622,37 @@ lmmp_mul_plan_t lmmp_mul_n_plan_create_(mp_srcptr numb, mp_size_t n) {
     lmmp_fft_spec_t sm, sf;
     lmmp_fft_choose_(&sm, &sf, n, 0);
     return ssa_dual_plan_create(&sm, &sf, numb, n, LMMP_PLAN_FULL, n);
+}
+
+static void ssa_full_plan_exec_work(
+    mp_ptr              dst,
+    mp_srcptr          numa,
+    mp_size_t            na,
+    mp_srcptr       comp_lo,
+    mp_size_t             t,
+    lmmp_mul_plan_t    plan,
+    mp_ptr               tp,
+    mp_size_t          need
+) {
+    const lmmp_fft_spec_t* sm = &plan->u.ssa.primary;
+    const lmmp_fft_spec_t* sf = &plan->u.ssa.secondary;
+    mp_size_t h = sm->rn;
+    mp_ptr work = tp + (h + 1);
+
+    if (na > h)
+        ssa_fold_mersenne(dst, numa, na, h);
+    ssa_mersenne_exec_work(dst, na > h ? dst : numa, LMMP_MIN(na, h), sm, plan->u.ssa.m_spectrum, work);
+
+    if (na > h)
+        ssa_fold_fermat(tp, numa, na, h);
+    ssa_fermat_exec_work(tp, na > h ? tp : numa, na > h ? h + 1 : na, sf, plan->u.ssa.f_spectrum, work);
+
+    ssa_full_crt(dst, tp, h, t != 0 ? 2 * h : na + plan->nb);
+    if (t != 0) {
+        lmmp_debug_assert(comp_lo != NULL && need >= 3 * t);
+        ssa_compensate(tp, numa, comp_lo, t, need);
+        ssa_recover_product(dst, tp, h, t);
+    }
 }
 
 void lmmp_mul_fft_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp_mul_plan_t plan) {
@@ -638,22 +671,7 @@ void lmmp_mul_fft_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp_mul_
 
     TEMP_DECL;
     mp_ptr tp = TALLOC_TYPE(need, mp_limb_t);
-    mp_ptr work = tp + (h + 1);
-
-    if (na > h)
-        ssa_fold_mersenne(dst, numa, na, h);
-    ssa_mersenne_exec_work(dst, na > h ? dst : numa, LMMP_MIN(na, h), sm, plan->u.ssa.m_spectrum, work);
-
-    if (na > h)
-        ssa_fold_fermat(tp, numa, na, h);
-    ssa_fermat_exec_work(tp, na > h ? tp : numa, na > h ? h + 1 : na, sf, plan->u.ssa.f_spectrum, work);
-
-    ssa_full_crt(dst, tp, h, t != 0 ? 2 * h : na + plan->nb);
-    if (t != 0) {
-        lmmp_debug_assert(need >= 3 * t);
-        ssa_compensate(tp, numa, plan->u.ssa.comp_lo, t, need);
-        ssa_recover_product(dst, tp, h, t);
-    }
+    ssa_full_plan_exec_work(dst, numa, na, plan->u.ssa.comp_lo, t, plan, tp, need);
     TEMP_FREE;
 }
 
@@ -697,46 +715,101 @@ void lmmp_mullo_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_ptr scratch, lmmp_mul_
 }
 
 void lmmp_mul_fft_unbalance_(
-    mp_ptr    restrict dst,
+    mp_ptr    restrict  dst,
     mp_srcptr restrict numa,
-    mp_size_t          na,
+    mp_size_t            na,
     mp_srcptr restrict numb,
-    mp_size_t          nb
+    mp_size_t            nb
 ) {
-    lmmp_param_assert(na >= 3 * nb);
-    mp_size_t sna = 3 * nb;
-    mp_size_t h = lmmp_fft_next_size_((sna + nb + 1) >> 1);
-    sna = (h << 1) - 1 - nb;
-    if (na < 2 * sna) {
+    lmmp_param_assert(dst != NULL && numa != NULL && numb != NULL);
+    lmmp_param_assert(nb > 0 && na >= 3 * nb);
+
+    lmmp_fft_unbal_plan_t up;
+    lmmp_fft_choose_unbal_plan_(&up, na, nb);
+    if (up.use_single) {
         lmmp_mul_fft_(dst, numa, na, numb, nb);
         return;
     }
 
+    mp_size_t h = up.sm.rn;
+    mp_size_t sna = up.sna;
+    mp_size_t q = na / sna;
+    mp_size_t r = na % sna;
+
+    /* q == 1 且尾块走无缓存：仅执行一次主块，直接无缓存双域算完再接尾块，免建计划。 */
+    if (q == 1 && up.tail_mode == LMMP_FFT_TAIL_UNCACHED) {
+        TEMP_DECL;
+        mp_size_t limbs = LMMP_MAX(lmmp_fft_pair_limbs_(&up.sm, 0), lmmp_fft_pair_limbs_(&up.sf, 0));
+        mp_ptr buf = TALLOC_TYPE(nb + h + 1 + limbs, mp_limb_t);
+        mp_ptr ws = buf;
+        mp_ptr v = buf + nb;
+        ssa_dual_mods(dst, v, numa, sna, numb, nb, &up.sm, &up.sf, v + h + 1, 0);
+        ssa_full_crt(dst, v, h, 2 * h);
+        dst += sna;
+        numa += sna;
+        lmmp_copy(ws, dst, nb);
+        if (r >= nb)
+            lmmp_mul_(dst, numa, r, numb, nb);
+        else
+            lmmp_mul_(dst, numb, nb, numa, r);
+        if (lmmp_add_n_(dst, dst, ws, nb))
+            lmmp_inc(dst + nb);
+        TEMP_FREE;
+        return;
+    }
+
+    mp_size_t m_work = ssa_spec_limbs(&up.sm) + up.sm.rec_limbs;
+    mp_size_t f_work = ssa_spec_limbs(&up.sf) + up.sf.rec_limbs;
+    mp_size_t need = (h + 1) + LMMP_MAX(m_work, f_work);
+
     TEMP_DECL;
-    mp_ptr restrict ws = TALLOC_TYPE(nb, mp_limb_t);
-    lmmp_mul_plan_t plan = lmmp_mul_fft_plan_create_(h, numb, nb);
-    lmmp_mul_fft_plan_exec_(dst, numa, sna, plan);
+    mp_ptr buf = TALLOC_TYPE(nb + need, mp_limb_t);
+    mp_ptr ws = buf;
+    mp_ptr tp = buf + nb;
+    lmmp_mul_plan_t plan = ssa_dual_plan_create(&up.sm, &up.sf, numb, nb, LMMP_PLAN_FULL, 0);
+
+    mp_size_t full_blocks = up.tail_mode == LMMP_FFT_TAIL_ABSORB ? q - 1 : q;
+    lmmp_debug_assert(full_blocks >= 1);
+
+    ssa_full_plan_exec_work(dst, numa, sna, NULL, 0, plan, tp, need);
     dst += sna;
     numa += sna;
-    na -= sna;
     lmmp_copy(ws, dst, nb);
-    while (na >= sna) {
-        lmmp_mul_fft_plan_exec_(dst, numa, sna, plan);
+
+    for (mp_size_t i = 1; i < full_blocks; ++i) {
+        ssa_full_plan_exec_work(dst, numa, sna, NULL, 0, plan, tp, need);
         if (lmmp_add_n_(dst, dst, ws, nb))
             lmmp_inc(dst + nb);
         dst += sna;
         numa += sna;
-        na -= sna;
         lmmp_copy(ws, dst, nb);
     }
-    lmmp_mul_plan_free_(plan);
-    /* 处理剩余 na < sna 的尾部 */
-    if (na >= nb)
-        lmmp_mul_(dst, numa, na, numb, nb);
-    else if (na > 0)
-        lmmp_mul_(dst, numb, nb, numa, na);
-    else
-        lmmp_zero(dst, nb);
+
+    if (up.tail_mode == LMMP_FFT_TAIL_ABSORB) {
+        /* 末块拉长至 sna + r（<= 2*h），复用 plan 谱并以原 numb 低 r limb 补偿。 */
+        lmmp_debug_assert(r > 0 && r <= nb && r <= h / 3);
+        ssa_full_plan_exec_work(dst, numa, sna + r, numb, r, plan, tp, need);
+        lmmp_mul_plan_free_(plan);
+    } else if (up.tail_mode == LMMP_FFT_TAIL_MERSENNE) {
+        /* r + nb <= h：单梅森谱即得精确线性积，写入 tp 再拷出防越界写 dst。 */
+        lmmp_debug_assert(r > 0 && r + nb <= h);
+        ssa_mersenne_exec_work(tp, numa, r, &up.sm, plan->u.ssa.m_spectrum, tp + (h + 1));
+        lmmp_copy(dst, tp, r + nb);
+        lmmp_mul_plan_free_(plan);
+    } else if (up.tail_mode == LMMP_FFT_TAIL_DUAL) {
+        lmmp_debug_assert(r > 0 && r + nb > h && r + nb < 2 * h);
+        ssa_full_plan_exec_work(dst, numa, r, NULL, 0, plan, tp, need);
+        lmmp_mul_plan_free_(plan);
+    } else {
+        lmmp_mul_plan_free_(plan);
+        if (r == 0)
+            lmmp_zero(dst, nb);
+        else if (r >= nb)
+            lmmp_mul_(dst, numa, r, numb, nb);
+        else
+            lmmp_mul_(dst, numb, nb, numa, r);
+    }
+
     if (lmmp_add_n_(dst, dst, ws, nb))
         lmmp_inc(dst + nb);
     TEMP_FREE;

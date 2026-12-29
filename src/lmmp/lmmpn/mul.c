@@ -147,7 +147,7 @@ void lmmp_mul_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na, mp_sr
         else
             lmmp_mul_toom93_unbalance_(dst, numa, na, numb, nb);
     } else {
-        if (na < 6 * nb)
+        if (na < 3 * nb)
             lmmp_mul_fft_(dst, numa, na, numb, nb);
         else
             lmmp_mul_fft_unbalance_(dst, numa, na, numb, nb);

@@ -113,7 +113,7 @@ void lmmp_mul_plan_free_(lmmp_mul_plan_t plan);
 
 /**
  * @brief 创建单域梅森变换计划并缓存 [numb,nb] * B^rot mod (B^rn - 1) 的变换谱
- * @param rn 模阶数，须满足 lmmp_fft_next_size_(rn) == rn
+ * @param rn 模阶数，须为梅森 FFT 可行模长（由 lmmp_fft_next_size_ 或 lmmp_fft_mersenne_next_size_ 给出）
  * @param numb 被缓存操作数指针
  * @param nb 被缓存操作数 limb 长度（0 < nb <= rn）
  * @param rot 预旋转 limb 数（0 <= rot < rn，0 表示不旋转）
