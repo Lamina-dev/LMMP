@@ -146,13 +146,14 @@ int main(int argc, char** argv) {
     };
     const lmmp_tune_run_spec spec = {
         .program = "tune_lmmpn_mullo_cache",
-        .binding_mode = "forced-path",
+        .binding_mode = "runtime-branch",
         .consumer = "Mullo FFT plan cache asymptotic endpoint (R -> infinity)",
         .params = parameters,
         .param_count = ARRAY_SIZE(parameters),
         .candidates = "512..6144 step 1",
         .inputs = "n=512..6144 step 64",
         .total_points = POINT_COUNT,
+        .adaptive = true,
     };
     const lmmp_tune_app app = {.spec = &spec, .run = run_tuning};
     return lmmp_tune_main(argc, argv, &app, &state);

@@ -61,21 +61,24 @@
 #define SQR_TOOM6_THRESHOLD 609
 #define SQR_TOOM8_THRESHOLD 646
 // FFT乘法阈值：超过此规模使用快速傅里叶变换(FFT)乘法
-#define MUL_FFT_THRESHOLD 2345
-// FFT平方阈值：超过此规模使用FFT平方。平方与乘法的 toom4/FFT 交叉点
-#define SQR_FFT_THRESHOLD 1544
+#define MUL_FFT_THRESHOLD 1883
+// FFT平方阈值：超过此规模使用FFT平方。平方与乘法的 toom8/FFT 交叉点
+#define SQR_FFT_THRESHOLD 1551
 // 低位乘法阈值：低于此规模使用朴素乘法
 #define MULLO_BASECASE_THRESHOLD 32
 // 低位平方阈值：低于此规模使用朴素平方
 #define SQRLO_BASECASE_THRESHOLD 32
 // 低位乘法阈值：低于此规模使用分治乘法
-#define MULLO_DC_THRESHOLD 3538
+#define MULLO_DC_THRESHOLD 5953
 // 低位平方阈值：低于此规模使用分治平方
-#define SQRLO_DC_THRESHOLD 3538
+#define SQRLO_DC_THRESHOLD 5985
 // 精确逆元阈值：高于此规模使用牛顿迭代法
 #define BNINV_NEWTON_THRESHOLD 20
 // 费马变换阈值：低于此规模使用直接乘法而不再进行递归
-#define MUL_FFT_MODF_THRESHOLD 411
+#define MUL_FFT_MODF_THRESHOLD 320
+// SSA 变换的每系数附加开销（limb）与叶子代价权重
+#define FFT_SSA_B 20
+#define FFT_SSA_LAMBDA 4.5
 // 转字符串除法阈值：字符串转换时选择除法算法的临界值
 #define TO_STR_DIVIDE_THRESHOLD 20
 // 转字符串基数幂阈值：字符串转换时基数幂计算的策略选择临界值
@@ -89,16 +92,16 @@
 // 分治梅森平方（lmmp_sqr_mersenne_dc_）递归入口阈值
 #define SQR_MERSENNE_DC_THRESHOLD 72
 // dc 递归内 mod B^n+1 半域积切换阈值：n 不低于此值且按 best_k 粒度对齐时走
-// lmmp_mul_fermat_，否则用普通乘法再对 B^n+1 取余（本机费马引擎 <640L 相对直乘无优势）
-#define MUL_MERSENNE_FERMAT_THRESHOLD 469
-#define SQR_MERSENNE_FERMAT_THRESHOLD 458
+// lmmp_mul_fermat_，否则用普通乘法再对 B^n+1 取余
+#define MUL_MERSENNE_FERMAT_THRESHOLD 318
+#define SQR_MERSENNE_FERMAT_THRESHOLD 308
 // 梅森乘法分发阈值（lmmp_mul_mersenne_）：rn 低于此值走分治 dc，否则走 SSA FFT
-#define MUL_MERSENNE_FFT_THRESHOLD 543
-#define SQR_MERSENNE_FFT_THRESHOLD 543
+#define MUL_MERSENNE_FFT_THRESHOLD 789
+#define SQR_MERSENNE_FFT_THRESHOLD 649
 // 变换缓存渐近端点阈值（R -> inf）
-#define MUL_MERSENNE_CACHE_INF_THRESHOLD 577
-#define MUL_FFT_CACHE_INF_THRESHOLD 1600
-#define MULLO_CACHE_INF_THRESHOLD 2000
+#define MUL_MERSENNE_CACHE_INF_THRESHOLD 385
+#define MUL_FFT_CACHE_INF_THRESHOLD 1665
+#define MULLO_CACHE_INF_THRESHOLD 1729
 // 2:1 中段乘与带号窄带残差阈值
 #define MULMID_SPLIT_THRESHOLD 8
 #define MULMID_MODM_THRESHOLD 256

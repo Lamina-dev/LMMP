@@ -37,7 +37,9 @@ or above it. The threshold is read only at the root dispatch.
 Forced paths: low calls lmmp_sqrlo_dc_; high calls lmmp_mullo_fft_ with equal
 operands, matching the deployed square caller.
 Equivalence: dc recursion uses MULLO thresholds and FFT internals use
-MUL_FFT_MODF_THRESHOLD, so all candidates share the same subpaths.
+MUL_FFT_MODF_THRESHOLD. Shortened FFT compensation has t <= 2*n/7 <
+MULLO_DC_THRESHOLD throughout 1024..6144, so all candidates share the same
+subpaths.
 Scoring: mean selected-path time over stable balanced inputs.
 Oracle: dc and FFT low halves must match, dc must equal mullo(a,a), and dc must
 match the low half of the full square.

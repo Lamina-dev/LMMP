@@ -32,48 +32,75 @@
  */
 typedef struct lmmp_mul_plan_s* lmmp_mul_plan_t;
 
+/**
+ * @brief 变换缓存计划的底层乘法引擎类型
+ */
 typedef enum {
-    LMMP_MUL_BACKEND_SSA = 0
+    LMMP_MUL_BACKEND_SSA = 0 /* Schönhage–Strassen FFT 引擎 */
 } lmmp_mul_backend_t;
 
+/**
+ * @brief 变换缓存计划的运算种类
+ */
 typedef enum {
-    LMMP_PLAN_MERSENNE = 0,
-    LMMP_PLAN_FERMAT   = 1,
-    LMMP_PLAN_FULL     = 2,
-    LMMP_PLAN_MULLO    = 3
+    LMMP_PLAN_MERSENNE = 0, /* 单域梅森模乘 mod (B^rn - 1) */
+    LMMP_PLAN_FULL     = 1, /* 双域全积乘法 */
+    LMMP_PLAN_MULLO    = 2  /* 双域低半积乘法 mod B^n */
 } lmmp_plan_kind_t;
 
+/**
+ * @brief 已知低段约束的表达形式
+ */
 typedef enum {
-    LMMP_KNOWN_LO_EXACT = 0,
-    LMMP_KNOWN_LO_ONE   = 1,
-    LMMP_KNOWN_LO_NEG   = 2
+    LMMP_KNOWN_LO_EXACT = 0, /* P mod B^nb == lo */
+    LMMP_KNOWN_LO_ONE   = 1, /* P mod B^nb == 1（lo 传 NULL） */
+    LMMP_KNOWN_LO_NEG   = 2  /* (P + lo) mod B^nb == 0 */
 } lmmp_known_lo_mode_t;
 
 /**
  * @brief 无除法整数摊薄选路：判断在 repeats 次复用下是否值得启用变换缓存
  * @param m 问题尺寸（limb）
  * @param repeats 预期复用次数（< 2 恒不缓存，MP_SIZE_MAX 表示无限复用）
- * @param t_inf 无限复用时的渐近缓存阈值
- * @param t_2 两次复用时的阈值上限
+ * @param tinf 无限复用时的渐近缓存阈值
+ * @param t2 两次复用时的阈值上限
  * @return 非零表示启用缓存，0 表示不缓存
  */
-static inline int lmmp_plan_should_cache_(mp_size_t m, mp_size_t repeats,
-                                          mp_size_t t_inf, mp_size_t t_2) {
-    if (repeats < 2 || m < t_inf)
+static inline int lmmp_plan_should_cache_(
+    mp_size_t m, mp_size_t repeats, mp_size_t tinf, mp_size_t t2
+) {
+    if (repeats < 2 || m < tinf)
         return 0;
-    if (m >= t_2 || repeats == MP_SIZE_MAX)
+    if (m >= t2 || repeats == MP_SIZE_MAX)
         return 1;
-    return (u128)(m - t_inf) * (u128)(repeats - 1) >= (u128)(t_2 - t_inf);
+    return (u128)(m - tinf) * (u128)(repeats - 1) >= (u128)(t2 - tinf);
 }
 
+/**
+ * @brief 判断梅森模乘在给定模长与复用次数下是否启用缓存
+ * @param m 模长（limb）
+ * @param repeats 预期复用次数
+ * @return 非零表示启用缓存，0 表示不缓存
+ */
 static inline int lmmp_should_cache_mersenne_(mp_size_t m, mp_size_t repeats) {
     return lmmp_plan_should_cache_(m, repeats, MUL_MERSENNE_CACHE_INF_THRESHOLD, MUL_MERSENNE_FFT_THRESHOLD);
 }
 
+/**
+ * @brief 判断双域全积 FFT 在给定输入长度与复用次数下是否启用缓存
+ * @param n 输入长度（limb）
+ * @param repeats 预期复用次数
+ * @return 非零表示启用缓存，0 表示不缓存
+ */
 static inline int lmmp_should_cache_mul_fft_(mp_size_t n, mp_size_t repeats) {
     return lmmp_plan_should_cache_(n, repeats, MUL_FFT_CACHE_INF_THRESHOLD, MUL_FFT_THRESHOLD);
 }
 
+/**
+ * @brief 判断双域低半积 FFT 在给定截断长度与复用次数下是否启用缓存
+ * @param n 操作数与截断长度（limb）
+ * @param repeats 预期复用次数
+ * @return 非零表示启用缓存，0 表示不缓存
+ */
 static inline int lmmp_should_cache_mullo_(mp_size_t n, mp_size_t repeats) {
     return lmmp_plan_should_cache_(n, repeats, MULLO_CACHE_INF_THRESHOLD, MULLO_DC_THRESHOLD);
 }
@@ -106,18 +133,18 @@ void lmmp_mul_mersenne_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp
 
 /**
  * @brief 创建双域全积 FFT 变换计划并缓存 [numb,nb]
- * @param hn 双域模阶数，须满足 lmmp_fft_next_size_(hn) == hn 且 nb <= hn
+ * @param h 双域共享半模长，须满足 lmmp_fft_next_size_(h) == h 且 nb <= h
  * @param numb 被缓存操作数指针
  * @param nb 被缓存操作数 limb 长度
  * @return 新建的计划句柄（梅森谱与费马谱合入同一独立块）
  */
-lmmp_mul_plan_t lmmp_mul_fft_plan_create_(mp_size_t hn, mp_srcptr numb, mp_size_t nb);
+lmmp_mul_plan_t lmmp_mul_fft_plan_create_(mp_size_t h, mp_srcptr numb, mp_size_t nb);
 
 /**
  * @brief 执行双域全积 FFT 变换计划 [dst,na+nb] = [numa,na] * [numb,nb]
  * @param dst 输出结果缓冲区，长度至少为 na + nb
  * @param numa 可变操作数指针
- * @param na 可变操作数 limb 长度（hn < na + nb <= 2*hn）
+ * @param na 可变操作数 limb 长度（h < na + nb <= 2*h）
  * @param plan 已创建的全积计划句柄
  * @warning sep(dst,numa), plan!=NULL
  */
@@ -170,11 +197,11 @@ void lmmp_mullo_n_plan_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n,
 
 /**
  * @brief 已知 [lo,n] = [numa,n]^2 mod B^n，求 [dst,n] = floor([numa,n]^2 / B^n)
- * @param dst 输出高半平方，长度为 n limb
- * @param numa 被平方数，长度为 n limb
+ * @param dst 输出高半平方，长度为 n 个 limb
+ * @param numa 被平方数，长度为 n 个 limb
  * @param n 被平方数与输出的 limb 长度
  * @param lo 平方的精确低 n limb
- * @param tp 工作缓冲区，长度至少为 2*n limb
+ * @param tp 工作缓冲区，长度至少为 2*n 个 limb
  * @warning n>0, sep(dst,[numa|lo|tp]), sep(tp,[numa|lo])
  */
 void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo, mp_ptr tp);
@@ -190,7 +217,7 @@ void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo
  * @param mode EXACT: P mod B^nb == lo；ONE: P mod B^nb == 1；NEG: (P + lo) mod B^nb == 0
  * @param repeats 预期复用次数（1 表示不缓存）
  * @param plan 可选计划句柄指针（NULL 表示不缓存）
- * @warning sep(dst,[fixed|var|lo]), 0 < nb <= na
+ * @warning sep(dst,[fixed|var|lo]), 0<nb<=na
  */
 void lmmp_mul_hi_known_lo_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr var, mp_size_t nb,
                            mp_srcptr lo, lmmp_known_lo_mode_t mode,
@@ -205,7 +232,7 @@ void lmmp_mul_hi_known_lo_(mp_ptr dst, mp_srcptr fixed, mp_size_t na, mp_srcptr 
  * @param nb numb 的 limb 长度（0 < na - nb <= nb < na）
  * @param lo 已知低段指针（NULL 表示低 nb limb 恒为 1）
  * @param tp 可选工作缓冲区，非 NULL 时容量须至少 na + nb limb；NULL 时内部申请 TEMP
- * @warning sep(dst,[numa|numb|lo|tp]), 0 < na - nb <= nb < na
+ * @warning sep(dst,[numa|numb|lo|tp]), 0<na-nb<=nb<na
  */
 void lmmp_mul_mid_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
                             mp_srcptr lo, mp_ptr tp);
@@ -219,7 +246,7 @@ void lmmp_mul_mid_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr 
  * @param qn qp 的 limb 长度（0 < qn <= dn）
  * @param repeats 预期复用次数（1 表示不缓存）
  * @param plan 可选计划句柄指针（NULL 表示不缓存）
- * @warning sep(ap,[dp|qp]), 0 < qn <= dn
+ * @warning sep(ap,[dp|qp]), 0<qn<=dn
  * @return 余数高 limb floor(R / B^dn)
  */
 mp_limb_t lmmp_submul_bounded_(mp_ptr ap, mp_srcptr dp, mp_size_t dn, mp_srcptr qp, mp_size_t qn,
@@ -228,14 +255,14 @@ mp_limb_t lmmp_submul_bounded_(mp_ptr ap, mp_srcptr dp, mp_size_t dn, mp_srcptr 
 /**
  * @brief 高位与 B^exp_limbs 相消的带号窄带残差：R = [numa,na] * ([numb,nb] + top1 * B^nb) - B^exp_limbs
  * @param dst 输出缓冲区，长度至少为 nres
- * @param numa 第一操作数，长度为 na
+ * @param numa 第一个操作数，长度为 na
  * @param na numa 的 limb 长度
- * @param numb 第二操作数，长度为 nb
+ * @param numb 第二个操作数，长度为 nb
  * @param nb numb 的 limb 长度
  * @param nres 有效残差窗口 limb 数（契约 |R| < B^nres / 2）
  * @param exp_limbs 相消幂次（limb）
  * @param top1 0 或 1，表示 numb 是否隐含最高位 B^nb
- * @warning sep(dst,[numa|numb]), nres <= exp_limbs, top1 == 0 || top1 == 1
+ * @warning sep(dst,[numa|numb]), nres<=exp_limbs, top1 == 0 || top1 == 1
  * @return 0 表示 R >= 0（dst 为 R）；1 表示 R < 0（dst 为 1 的补码 ~|R| = B^nres - 1 + R）
  */
 int lmmp_mul_signed_res_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,
@@ -250,7 +277,7 @@ int lmmp_mul_signed_res_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr num
  * @param nb numb 的 limb 长度
  * @param nres 有效残差窗口 limb 数（契约 |R| < B^nres / 2）
  * @param exp_limbs 相消幂次（limb）
- * @warning sep(dst,[numa|numb]), nres <= exp_limbs
+ * @warning sep(dst,[numa|numb]), nres<=exp_limbs
  * @return 0 表示 R >= 0（dst 为 R）；1 表示 R < 0（dst 为 1 的补码 ~|R| = B^nres - 1 + R）
  */
 int lmmp_sqrmul_signed_res_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb,

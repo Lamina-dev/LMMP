@@ -438,8 +438,16 @@ TEST_CASE("lmmpn/mul_partial", sqr_hi_known_lo) {
 
 TEST_CASE("lmmpn/mul_partial", mullo_plan_shortened) {
     mp_limb_t seed = 0x3c6ef372fe94f82bULL;
+    mp_size_t std_n = MULLO_DC_THRESHOLD;
+    for (mp_size_t c = MULLO_DC_THRESHOLD; c < MULLO_DC_THRESHOLD + 16384; ++c) {
+        if (lmmp_mul_fft_half_size_(c) >= c) {
+            std_n = c;
+            break;
+        }
+    }
     const mp_size_t sizes[] = {
-        MULLO_DC_THRESHOLD - 1, MULLO_DC_THRESHOLD, 8192, 8193, 16384, 16385, 25000
+        MULLO_DC_THRESHOLD - 1, MULLO_DC_THRESHOLD, std_n,
+        8192, 8193, 16384, 16385, 25000
 #ifdef NDEBUG
         , 69536
 #endif

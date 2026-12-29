@@ -30,12 +30,10 @@
 #include <string.h>
 
 /*
-    梅森域乘法（B^rn - 1 卷绕）验证：oracle = 全积（lmmp_mul_，大尺寸走
-    FFT，与被测分治/数论路径算法族独立）+ 梅森折叠 + 全 1 零类归一化
-    （B^rn-1 ≡ 0）——全库内路径，无自建算法。
+    梅森域乘法（B^rn - 1 卷绕）验证：oracle 为全积（lmmp_mul_）加梅森折叠与
+    全 1 零类归一化（B^rn - 1 转为 0）。
 */
 
-/* oracle：全积 + 梅森折叠 + 零类归一化（B^rn-1 -> 0）——全库内路径 */
 static void mersenne_oracle(mp_ptr r, mp_size_t rn, mp_srcptr a, mp_size_t na, mp_srcptr b, mp_size_t nb,
                      mp_ptr full) {
     lmmp_zero(full, 2 * rn + 2);
@@ -351,10 +349,7 @@ static void check_fft_product(mp_srcptr a, mp_srcptr b, mp_size_t n, mp_srcptr l
 static void check_fft_size(mp_size_t n, u64* seed) {
     mp_size_t h = lmmp_mul_fft_half_size_(n);
     TEST_CHECK(lmmp_fft_next_size_(h) == h);
-    if (n < MULLO_DC_THRESHOLD)
-        TEST_CHECK(h == lmmp_fft_next_size_(n));
-    if (h < n)
-        TEST_CHECK(6 * (n - h) <= h);
+    TEST_CHECK(h < 2 * n && (h >= n || 6 * (n - h) <= h));
 
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
     random_limbs(a, n, seed);
@@ -365,12 +360,119 @@ static void check_fft_size(mp_size_t n, u64* seed) {
     lmmp_free(b);
 }
 
+/* 逐个改变源块的字内偏移，覆盖非整字预旋转、最后不足一块以及最高位。 */
+TEST_CASE("mul/fft_param", fft_fermat_extract) {
+    mp_limb_t a[193], dst[194], one = 1;
+    u64 seed = 0x4829a853fdab761dull;
+    for (mp_size_t rn = 128; rn < 192; ++rn) {
+        random_limbs(a, rn, &seed);
+        a[rn] = 1;
+        if (!a[0]) a[0] = 1;
+        dst[rn + 1] = LIMB_MAX;
+        lmmp_mul_fermat_(dst, rn, a, rn + 1, &one, 1);
+        --a[0];  /* B^rn 等于 -1。 */
+        TEST_CHECK(!dst[rn] && limbs_same(dst, a, rn) && dst[rn + 1] == LIMB_MAX);
+        mp_size_t na = rn / 2 + 1;
+        lmmp_mul_fermat_(dst, rn, a, na, &one, 1);
+        TEST_CHECK(limbs_same(dst, a, na) && lmmp_zero_q_(dst + na, rn + 1 - na));
+        TEST_CHECK(dst[rn + 1] == LIMB_MAX);
+    }
+}
+
+TEST_CASE("mul/fft_param", fft_half_roots) {
+    /* N=64，K=256。以 2^64+1 为模，逆变换尚未除以 K。 */
+    mp_limb_t buf[257][2];
+    mp_ptr coef[256];
+    lmmp_fft_ctx_t ctx = {buf[256], 1};
+    for (mp_size_t i = 0; i < 256; ++i) {
+        coef[i] = buf[i];
+        coef[i][0] = i + 1;
+        coef[i][1] = 0;
+        lmmp_fft_sqrt2_coef_(&ctx, coef + i, 0);
+        lmmp_fft_sqrt2_coef_(&ctx, coef + i, 0);
+        TEST_CHECK(coef[i][1] <= 1 && coef[i][0] == 2 * (i + 1) + coef[i][1]);
+    }
+    lmmp_fft_mersenne_half_(&ctx, coef, 8, 0);
+    lmmp_fft_mersenne_half_(&ctx, coef, 8, 1);
+    for (mp_size_t i = 0; i < 256; ++i)
+        TEST_CHECK(coef[i][1] <= 1 && coef[i][0] == 512 * (i + 1) + coef[i][1]);
+}
+
+TEST_CASE("mul/fft_param", fft_param_contract) {
+    /* 覆盖层数切换、缩短补偿和缓存启用边界。大尺寸只检查规格，不分配乘积。 */
+    const mp_size_t cache_start = (mp_size_t)MUL_FFT_MODF_THRESHOLD * (LIMB_BITS / 2);
+    const mp_size_t sizes[] = {
+        5612, 5613, 5614, 5850, 8143, 8144, 8145, 9540, cache_start - 1, cache_start, cache_start + 1,
+        31999, 32000, 32641, 53169, 81920, 130625, 131072, 196608, 276465, 300001, 524288,
+        624439, 654047, 1048576, 2097152, 4194304, 4194305, (mp_size_t)1 << 47
+    };
+    for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {
+        mp_size_t n = sizes[i];
+        mp_size_t ns = lmmp_fft_next_size_(n);
+        TEST_CHECK(ns >= n && lmmp_fft_best_k_(ns) == lmmp_fft_best_k_(n));
+        TEST_CHECK(lmmp_fft_next_size_(ns) == ns);
+        lmmp_fft_spec_t base[2];
+        for (int sqr = 0; sqr <= 1; ++sqr) {
+            lmmp_fft_spec_t pair[2];
+            lmmp_fft_choose_(pair, pair + 1, n, sqr);
+            mp_size_t h = pair[0].rn;
+            TEST_CHECK(h == pair[1].rn && h < 2 * n && (h >= n || 6 * (n - h) <= h));
+            for (int f = 0; f < 2; ++f) {
+                lmmp_fft_spec_t s = pair[f];
+                if (!sqr)
+                    base[f] = s;
+                else
+                    TEST_CHECK(s.rn == base[f].rn && s.k == base[f].k && s.lenw == base[f].lenw);
+                TEST_CHECK((s.M << s.k) == h * LIMB_BITS);
+                TEST_CHECK(s.n_bits >= 2 * s.M + s.k + 2 * f && s.n_bits == s.lenw * LIMB_BITS);
+                TEST_CHECK(!(s.n_bits & (((mp_size_t)1 << (s.k - 2 + f)) - 1)));
+                TEST_CHECK(s.rec_limbs == lmmp_fft_recurse_limbs_(s.lenw, sqr));
+                while (s.lenw >= MUL_FFT_MODF_THRESHOLD) {
+                    mp_size_t r = s.lenw;
+                    TEST_CHECK(lmmp_fft_next_size_(r) == r);
+                    lmmp_fft_level_(&s, r, 1);
+                    TEST_CHECK(s.lenw < r);
+                }
+            }
+        }
+    }
+    const mp_size_t idempotence_edges[] = {1, 2, 64, 410, 411, 479, 480, 1024, 98240, 276465, 393088};
+    for (size_t i = 0; i < ARRAY_SIZE(idempotence_edges); ++i) {
+        mp_size_t n = idempotence_edges[i];
+        mp_size_t ns = lmmp_fft_next_size_(n);
+        TEST_CHECK(ns >= n && lmmp_fft_best_k_(ns) == lmmp_fft_best_k_(n));
+        TEST_CHECK(lmmp_fft_next_size_(ns) == ns);
+    }
+    u64 seed = 0xf063a531475891abull;
+    check_fft_size(53169, &seed);
+    check_fft_size(54476, &seed);
+    check_fft_size(81920, &seed);
+#ifdef NDEBUG
+    check_fft_size(222745, &seed);
+#endif
+}
+
+static mp_size_t find_short_edge(mp_size_t lo, mp_size_t hi) {
+    for (mp_size_t n = lo; n < hi; ++n) {
+        mp_size_t h = lmmp_mul_fft_half_size_(n);
+        if (h == n && lmmp_mul_fft_half_size_(n + 1) == n)
+            return n;
+    }
+    return 0;
+}
+
 TEST_CASE("mul/fft_short", fft_short_product) {
     u64 seed = 0x3a948cf270f65b17ull;
-    /* 每个升档点依次覆盖 h>n、h==n、h<n。 */
-    const mp_size_t edges[] = {8172, 16336, 65440, 130848};
-    for (size_t i = 0; i < ARRAY_SIZE(edges); ++i) {
-        mp_size_t h = edges[i];
+    /* 动态定位小、中、大三段内的缩短升档点，依次覆盖 h>n、h==n、h<n。 */
+    const mp_size_t ranges[3][2] = {{2000, 11000}, {11000, 20000}, {60000, 140000}};
+    mp_size_t large_edge = 0;
+    for (size_t i = 0; i < ARRAY_SIZE(ranges); ++i) {
+        mp_size_t h = find_short_edge(ranges[i][0], ranges[i][1]);
+        TEST_CHECK(h != 0);
+        if (!h)
+            continue;
+        if (i == 2)
+            large_edge = h;
         for (mp_size_t n = h - 1; n <= h + 1; ++n) {
             TEST_CHECK(lmmp_mul_fft_half_size_(n) == h);
             check_fft_size(n, &seed);
@@ -385,20 +487,21 @@ TEST_CASE("mul/fft_short", fft_short_product) {
         check_fft_size(sizes[i], &seed);
 
     /* t 为偶数。分治中的全乘或平方可进入 FFT，长补偿即使 t 本身可缩短也须用标准模长。 */
-    const mp_size_t edge = 65440;
-    const mp_size_t limits[] = {MULLO_DC_THRESHOLD, SQRLO_DC_THRESHOLD};
-    for (size_t i = 0; i < ARRAY_SIZE(limits); ++i) {
-        if (i && limits[i] == limits[0])
-            continue;
-        mp_size_t split = edge + (limits[i] + 1) / 2;
-        for (mp_size_t n = split - 1; n <= split + 1; ++n) {
-            TEST_CHECK(lmmp_mul_fft_half_size_(n) == edge);
-            check_fft_size(n, &seed);
+    if (large_edge) {
+        const mp_size_t limits[] = {MULLO_DC_THRESHOLD, SQRLO_DC_THRESHOLD};
+        for (size_t i = 0; i < ARRAY_SIZE(limits); ++i) {
+            if (i && limits[i] == limits[0])
+                continue;
+            mp_size_t split = large_edge + (limits[i] + 1) / 2;
+            for (mp_size_t n = split - 1; n <= split + 1; ++n) {
+                TEST_CHECK(lmmp_mul_fft_half_size_(n) <= large_edge);
+                check_fft_size(n, &seed);
+            }
         }
+        check_fft_size(large_edge + 2048, &seed);
+        check_fft_size(large_edge + 4096, &seed);
     }
-    check_fft_size(edge + 2048, &seed);
-    TEST_CHECK(lmmp_mul_fft_half_size_(edge + 4096) == edge && lmmp_mul_fft_half_size_(8192) < 8192);
-    check_fft_size(edge + 4096, &seed);
+    TEST_CHECK(lmmp_mul_fft_half_size_(8192) < 8192);
 }
 
 TEST_CASE("mul/fft_short", fft_crt_edges) {
@@ -459,7 +562,7 @@ TEST_CASE("mul/fft_short", fft_crt_edges) {
 
 #ifdef NDEBUG
 TEST_CASE("mul/fft_multilevel_recurse", fft_multilevel_recurse_smoke) {
-    /* 触发至少 2 层 SSA 递归，验证 lmmp_fft_recurse_limbs_ 与线性游标 */
+    /* 固定全乘计划触发多层 SSA，验证 lmmp_fft_recurse_limbs_ 与线性游标 */
     const mp_size_t n = 1048576;
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n);
     mp_ptr r1 = alloc_limbs(2 * n + 1), r2 = alloc_limbs(2 * n + 1);
@@ -488,6 +591,9 @@ void test_mul_mersenne(void) {
     TEST_RUN("mul/mersenne_next_size", mersenne_next_size_props);
     TEST_RUN("mul/mersenne_fft", mersenne_fft_single_limb);
     TEST_RUN("mul/plan_variants", plan_rot_full_and_mullo);
+    TEST_RUN("mul/fft_param", fft_fermat_extract);
+    TEST_RUN("mul/fft_param", fft_half_roots);
+    TEST_RUN("mul/fft_param", fft_param_contract);
     TEST_RUN("mul/fft_short", fft_short_product);
     TEST_RUN("mul/fft_short", fft_crt_edges);
 #ifdef NDEBUG

@@ -165,13 +165,14 @@ int main(int argc, char** argv) {
     };
     const lmmp_tune_run_spec spec = {
         .program = "tune_lmmpn_mulmid_modm",
-        .binding_mode = "forced-path",
+        .binding_mode = "runtime-branch",
         .consumer = "2:1 middle product split vs Mersenne modm cutoff",
         .params = parameters,
         .param_count = ARRAY_SIZE(parameters),
         .candidates = "64..1024 step 1",
         .inputs = "na=64..1024 step 8, nb=(na+1)/2",
         .total_points = POINT_COUNT,
+        .adaptive = true,
     };
     const lmmp_tune_app app = {.spec = &spec, .run = run_tuning};
     return lmmp_tune_main(argc, argv, &app, &state);

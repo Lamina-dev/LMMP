@@ -36,6 +36,8 @@ LMMP_API extern mp_size_t lmmp_tune_MULLO_BASECASE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_SQRLO_BASECASE_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_MULLO_DC_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_SQRLO_DC_THRESHOLD;
+LMMP_API extern mp_size_t lmmp_tune_FFT_SSA_B;
+LMMP_API extern double lmmp_tune_FFT_SSA_LAMBDA;
 LMMP_API extern mp_size_t lmmp_tune_MUL_FFT_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_SQR_FFT_THRESHOLD;
 LMMP_API extern mp_size_t lmmp_tune_MOD_1_1P_THRESHOLD;

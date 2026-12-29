@@ -36,8 +36,9 @@ Dispatch: root mullo dispatch uses dc below the threshold and the FFT path at or
 above it. The dc recursion is keyed by MULLO_BASECASE_THRESHOLD and FFT internals
 by MUL_FFT_MODF_THRESHOLD, neither of which is bound here.
 Forced paths: low calls lmmp_mullo_dc_; high calls lmmp_mullo_fft_.
-Equivalence: all candidates reuse the same two root kernels, so no deployed scan
-is needed.
+Equivalence: all candidates reuse the same two root kernels. Shortened FFT
+compensation has t <= 2*n/7 < MULLO_DC_THRESHOLD throughout 1024..6144, so
+lmmp_mullo_fft_ does not depend on MULLO_DC_THRESHOLD in this window.
 Scoring: mean selected-path time over stable balanced inputs.
 Oracle: dc and FFT low halves must match, and both must match the low half of the
 full product.
