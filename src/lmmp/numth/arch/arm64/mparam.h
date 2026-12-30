@@ -65,7 +65,7 @@
 // jacobi 算法选择阈值：较短输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法
 #define JACOBI_HGCD_THRESHOLD 321
 // hgcd 矩阵应用模乘的低档：朴素调整改走梅森乘法（分发入口，不缓存）
-#define HGCD_MODMUL_THRESHOLD 15873
+#define HGCD_MODMUL_THRESHOLD 3073
 // 单 limb 精确除法改用每次求 2 limb 商的被除数长度阈值
 #define DIVEXACT_RESIDUE_THRESHOLD 7
 // 精确除法中，除数小于此阈值时使用朴素法

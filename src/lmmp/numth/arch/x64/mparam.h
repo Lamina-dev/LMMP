@@ -59,13 +59,13 @@
 // REDC 归约的 basecase 阈值
 #define REDC_BASECASE_THRESHOLD 72
 // gcd 算法选择阈值：较大输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法
-#define GCD_HGCD_THRESHOLD 1665
+#define GCD_HGCD_THRESHOLD 1409
 // 扩展 gcd 按较短输入长度选择 hgcd 分治算法
 #define GCDEXT_HGCD_THRESHOLD 609
 // jacobi 算法选择阈值：较短输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法
 #define JACOBI_HGCD_THRESHOLD 1217
 // hgcd 矩阵应用模乘的低档：朴素调整改走梅森乘法（分发入口，不缓存）
-#define HGCD_MODMUL_THRESHOLD 8449
+#define HGCD_MODMUL_THRESHOLD 4353
 // 单 limb 精确除法改用每次求 2 limb 商的被除数长度阈值
 #define DIVEXACT_RESIDUE_THRESHOLD 16
 // 精确除法中，除数小于此阈值时使用朴素法
