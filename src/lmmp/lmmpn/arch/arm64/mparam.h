@@ -21,25 +21,25 @@
  */
 
 // 单 limb 取余：按除数范围选择预计算的幂数，再按被除数长度切换到 8 链
-#define MOD_1_1P_THRESHOLD 14
-#define MOD_1S_2P_THRESHOLD 10
-#define MOD_1S_4P_THRESHOLD 14
-#define MOD_1_4P_THRESHOLD 48
-#define MOD_1_MID_4P_THRESHOLD 384
-#define MOD_1_CHUNK_THRESHOLD 80
-#define MOD_1_MID_CHUNK_THRESHOLD 384
-#define MOD_1_SMALL_CHUNK_THRESHOLD 1025
+#define MOD_1_1P_THRESHOLD 8
+#define MOD_1S_2P_THRESHOLD 6
+#define MOD_1S_4P_THRESHOLD 7
+#define MOD_1_4P_THRESHOLD 20
+#define MOD_1_MID_4P_THRESHOLD 51
+#define MOD_1_CHUNK_THRESHOLD 48
+#define MOD_1_MID_CHUNK_THRESHOLD 51
+#define MOD_1_SMALL_CHUNK_THRESHOLD 192
 // 奇除数的幂表已就绪，按小于 B/4、介于 B/4 和 B/2、至少 B/2 分档
 #define MOD_1_PRE_4P_THRESHOLD 2
-#define MOD_1_PRE_SMALL_CHUNK_THRESHOLD 513
-#define MOD_1_PRE_MID_CHUNK_THRESHOLD 384
-#define MOD_1_PRE_CHUNK_THRESHOLD 80
+#define MOD_1_PRE_SMALL_CHUNK_THRESHOLD 256
+#define MOD_1_PRE_MID_CHUNK_THRESHOLD 56
+#define MOD_1_PRE_CHUNK_THRESHOLD 28
 
 // 除法阈值：当操作数规模超过此值时，使用分治除法算法
 #define DIV_DIVIDE_THRESHOLD 16
 // 预逆除法阈值：除数长度不低于 L 且被除数长度不低于 2*N 时改走 lmmp_div_mulinv_
-#define DIV_MULINV_L_THRESHOLD 320
-#define DIV_MULINV_N_THRESHOLD 1236
+#define DIV_MULINV_L_THRESHOLD 64
+#define DIV_MULINV_N_THRESHOLD 1280
 // 牛顿迭代求逆阈值：超过此规模使用牛顿迭代法求逆
 #define INV_NEWTON_THRESHOLD 12
 // Toom-22乘法阈值：超过此规模使用Toom-22乘法
@@ -61,24 +61,24 @@
 #define SQR_TOOM6_THRESHOLD 450
 #define SQR_TOOM8_THRESHOLD 610
 // SSA 乘法阈值：达到此规模使用 Schönhage–Strassen 乘法
-#define MUL_SSA_THRESHOLD 2345
+#define MUL_SSA_THRESHOLD 1491
 // SSA平方阈值：超过此规模使用SSA平方。平方与乘法的 toom8/SSA 交叉点
-#define SQR_SSA_THRESHOLD 1577
+#define SQR_SSA_THRESHOLD 1203
 // 低位乘法阈值：低于此规模使用朴素乘法
 #define MULLO_BASECASE_THRESHOLD 48
 // 低位平方阈值：低于此规模使用朴素平方
 #define SQRLO_BASECASE_THRESHOLD 85
 // 低位乘法阈值：低于此规模使用分治乘法
-#define MULLO_DC_THRESHOLD 5665
+#define MULLO_DC_THRESHOLD 6113
 // 低位平方阈值：低于此规模使用分治平方
-#define SQRLO_DC_THRESHOLD 5665
+#define SQRLO_DC_THRESHOLD 6113
 // 精确逆元阈值：高于此规模使用牛顿迭代法
 #define BNINV_NEWTON_THRESHOLD 20
 // 费马变换阈值：低于此规模使用直接乘法而不再进行递归
-#define SSA_MODF_THRESHOLD 411
+#define SSA_MODF_THRESHOLD 368
 // SSA 变换的每系数附加开销（limb）与叶子代价权重
-#define SSA_B 32
-#define SSA_LAMBDA 4.5
+#define SSA_B 16
+#define SSA_LAMBDA 2.75
 // 转字符串除法阈值：字符串转换时选择除法算法的临界值
 #define TO_STR_DIVIDE_THRESHOLD 20
 // 转字符串基数幂阈值：字符串转换时基数幂计算的策略选择临界值
@@ -93,18 +93,18 @@
 #define SQR_MERSENNE_DC_THRESHOLD 64
 // dc 递归内 mod B^n+1 半域积切换阈值：n 不低于此值且费马单域选参可行时走
 // lmmp_ssa_mul_fermat_，否则用普通乘法再对 B^n+1 取余
-#define MUL_MERSENNE_FERMAT_THRESHOLD 433
-#define SQR_MERSENNE_FERMAT_THRESHOLD 362
+#define MUL_MERSENNE_FERMAT_THRESHOLD 357
+#define SQR_MERSENNE_FERMAT_THRESHOLD 307
 // 梅森乘法分发阈值（lmmp_mul_mersenne_）：rn 低于此值走分治 dc，否则在单域可行时走 SSA
-#define MUL_MERSENNE_SSA_THRESHOLD 689
-#define SQR_MERSENNE_SSA_THRESHOLD 543
+#define MUL_MERSENNE_SSA_THRESHOLD 593
+#define SQR_MERSENNE_SSA_THRESHOLD 609
 // 变换缓存渐近端点阈值（R -> inf）
-#define MUL_MERSENNE_CACHE_INF_THRESHOLD 521
-#define MUL_N_CACHE_INF_THRESHOLD 1600
-#define MULLO_CACHE_INF_THRESHOLD 2000
+#define MUL_MERSENNE_CACHE_INF_THRESHOLD 449
+#define MUL_N_CACHE_INF_THRESHOLD 897
+#define MULLO_CACHE_INF_THRESHOLD 1025
 // 2:1 中段乘与带号窄带残差阈值
 #define MULMID_SPLIT_THRESHOLD 8
-#define MULMID_MODM_THRESHOLD 240
+#define MULMID_MODM_THRESHOLD 209
 // 某些计算中，一次性处理的64位数组的长度（此大小为64位数组的长度）
 #define PART_SIZE 256
 // 保守的 L3 缓存容量预算（以 64 位数组长度计，81920 limb 对应 640 KiB，

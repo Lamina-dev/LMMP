@@ -21,11 +21,11 @@
  */
 
 // 平方根计算中，无余数且极度不平衡（nf >= 此值*na）时切换牛顿逆平方路径的斜率阈值
-#define SQRT_INVNEWTON_K_THRESHOLD 20
-// 完全平方精确终验中，奇数输入长度低于此阈值时改用逐列 2-adic 开方（arm64 待 Mac 机实测）
-#define PERFSQR_SQRT_THRESHOLD 98
-// 完全平方精确终验中，奇数输入长度达到此阈值时改用双变量 2-adic 提升加梅森模平方验算（arm64 待 Mac 机实测）
-#define PERFSQR_BSQRT_THRESHOLD 4096
+#define SQRT_INVNEWTON_K_THRESHOLD 14
+// 完全平方精确终验中，奇数输入长度低于此阈值时改用逐列 2-adic 开方
+#define PERFSQR_SQRT_THRESHOLD 129
+// 完全平方精确终验中，奇数输入长度达到此阈值时改用双变量 2-adic 提升加梅森模平方验算
+#define PERFSQR_BSQRT_THRESHOLD 1214
 // 立方根计算中牛顿路径的分派阈值（double）：无余数且根长 limb 数 ns >= C*exp(na/A0) 时切换
 // 牛顿逆立方根路径，即 na/A0 + ln(C) <= ln(ns)；A0 是整数部 limb 数的增长尺度，
 // na 每增加 A0，分界根长放大 e 倍
@@ -55,23 +55,23 @@
 #define ELEM_MUL_BASECASE_THRESHOLD 32
 // binvert 分派斜率阈值（定点 1/256）：n/na >= 阈值/256 时走线性递推不平衡算法，
 // 否则高位补零走平衡牛顿
-#define BINVERT_UNBALANCE_SLOPE_THRESHOLD 320
+#define BINVERT_UNBALANCE_SLOPE_THRESHOLD 352
 // REDC 归约的 basecase 阈值
-#define REDC_BASECASE_THRESHOLD 41
+#define REDC_BASECASE_THRESHOLD 64
 // gcd 算法选择阈值：较大输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法
-#define GCD_HGCD_THRESHOLD 67
+#define GCD_HGCD_THRESHOLD 513
 // 扩展 gcd 按较短输入长度选择 hgcd 分治算法
-#define GCDEXT_HGCD_THRESHOLD 67
-// jacobi 算法选择阈值：较短输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法（arm64 待 Mac 机实测）
-#define JACOBI_HGCD_THRESHOLD 1793
+#define GCDEXT_HGCD_THRESHOLD 161
+// jacobi 算法选择阈值：较短输入长度达到此值时使用 hgcd 分治算法，否则使用 Lehmer 算法
+#define JACOBI_HGCD_THRESHOLD 321
 // hgcd 矩阵应用模乘的低档：朴素调整改走梅森乘法（分发入口，不缓存）
-#define HGCD_MODMUL_THRESHOLD 4353
+#define HGCD_MODMUL_THRESHOLD 15873
 // 单 limb 精确除法改用每次求 2 limb 商的被除数长度阈值
 #define DIVEXACT_RESIDUE_THRESHOLD 7
 // 精确除法中，除数小于此阈值时使用朴素法
-#define DIVEXACT_BASECASE_THRESHOLD 72
+#define DIVEXACT_BASECASE_THRESHOLD 64
 // 近平衡精确除法使用双向求商的除数长度上限
-#define DIVEXACT_BIDIRECTIONAL_THRESHOLD 1024
+#define DIVEXACT_BIDIRECTIONAL_THRESHOLD 1088
 
 #define ODD_FACTORIAL_SIZE 25
 #define NPR_SHORT_LIMIT (0xffff)
