@@ -21,6 +21,7 @@
  */
 
 #include "lmmp/lmmpn.h"
+#include "impl/mul_ssa.h"
 #include "mparam.h"
 #include "lmmp/numth.h"
 #include "cases.h"
@@ -315,7 +316,77 @@ TEST_CASE("asm/boundary", inv_and_mulmod_boundary) {
     }
 }
 
+TEST_CASE("asm/boundary", ssa_butterfly) {
+    u64 seed = 0x83d1f07ec954a62bull;
+    mp_limb_t x[17], b[18], a[18], c[18], sum[17], diff[17], t[18], out[4];
+    for (mp_size_t n = 1; n <= 17; ++n) {
+        for (mp_size_t w = 0; w < n; ++w) {
+            mp_size_t m = n - w;
+            /* 逆向整 limb 覆盖四种段间状态，分别让进位或借位贯穿低段。 */
+            for (mp_size_t k = 0; k < LIMB_BITS + 4; ++k) {
+                mp_size_t s = k < LIMB_BITS ? k : 0;
+                if (k < LIMB_BITS) {
+                    for (mp_size_t i = 0; i < n; ++i) {
+                        x[i] = xorshift64(&seed);
+                        b[i] = xorshift64(&seed);
+                    }
+                } else {
+                    mp_limb_t cy_in = (k - LIMB_BITS) >> 1;
+                    mp_limb_t bw_in = (k - LIMB_BITS) & 1;
+                    mp_limb_t high_a = cy_in ? LIMB_MAX - 1 : 0;
+                    mp_limb_t high_b = bw_in ? LIMB_MAX : 2 * cy_in;
+                    for (mp_size_t i = 0; i < n; ++i) {
+                        x[i] = i < m ? LIMB_MAX >> 1 : high_a;
+                        b[i] = i < w ? high_b : (LIMB_MAX >> 1) + !cy_in;
+                    }
+                }
+                b[n] = s & 1;
+                a[n] = c[n] = 0xa5a5a5a5a5a5a5a5ull;
+                memcpy(a, x, n * sizeof(*a));
+                mp_limb_t cy = lmmp_add_n_(sum, x, b, n);
+                mp_limb_t bw = lmmp_sub_n_(diff + w, x, b, m);
+                mp_limb_t last = w ? lmmp_sub_n_(diff, b + m, x + m, w) : 0;
+                if (s) {
+                    mp_limb_t hi = lmmp_shl_(diff + w, diff + w, m, s);
+                    mp_limb_t lo = w ? lmmp_shl_(diff, diff, w, s) : 0;
+                    lmmp_ssa_bfy_fused_(c, a, b, n, w, s, out);
+                    TEST_CHECK_EQ(out[0], bw ? 0 : hi);
+                    TEST_CHECK_EQ(out[1], bw ? (bw << s) - hi : 0);
+                    TEST_CHECK_EQ(out[2], lo);
+                    TEST_CHECK_EQ(out[3], 2 * cy + last);
+                } else {
+                    mp_limb_t packed = lmmp_ssa_bfy_aligned_(c, a, b, n, w);
+                    TEST_CHECK_EQ(packed, 4 * bw + 2 * cy + last);
+                }
+                TEST_CHECK_EQ(memcmp(a, sum, n * sizeof(*a)), 0);
+                TEST_CHECK_EQ(memcmp(c, diff, n * sizeof(*c)), 0);
+                TEST_CHECK_EQ(a[n], 0xa5a5a5a5a5a5a5a5ull);
+                TEST_CHECK_EQ(c[n], 0xa5a5a5a5a5a5a5a5ull);
+
+                /* 高段的借位进入低段加法，高段的进位进入低段减法。 */
+                memcpy(a, x, n * sizeof(*a));
+                if (s)
+                    lmmp_shr_(t, b, n + 1, s);
+                else
+                    memcpy(t, b, n * sizeof(*b));
+                cy = w ? lmmp_add_n_(diff + m, x + m, t, w) : 0;
+                bw = w ? lmmp_sub_n_(sum + m, x + m, t, w) : 0;
+                mp_limb_t ac = lmmp_add_nc_(sum, x, t + w, m, bw);
+                mp_limb_t bc = lmmp_sub_nc_(diff, x, t + w, m, cy);
+                mp_limb_t kc = s ? lmmp_ssa_ibfy_fused_(c, a, b, n, w, s)
+                                 : lmmp_ssa_ibfy_aligned_(c, a, b, n, w);
+                TEST_CHECK_EQ(kc, 2 * ac + bc);
+                TEST_CHECK_EQ(memcmp(a, sum, n * sizeof(*a)), 0);
+                TEST_CHECK_EQ(memcmp(c, diff, n * sizeof(*c)), 0);
+                TEST_CHECK_EQ(a[n], 0xa5a5a5a5a5a5a5a5ull);
+                TEST_CHECK_EQ(c[n], 0xa5a5a5a5a5a5a5a5ull);
+            }
+        }
+    }
+}
+
 void test_asm_boundary(void) {
+    TEST_RUN("asm/boundary", ssa_butterfly);
     TEST_RUN("asm/boundary", add_nc_sub_nc_all_ones);
     TEST_RUN("asm/boundary", mul_1_addmul_submul_extremes);
     TEST_RUN("asm/boundary", shl_shr_inplace);

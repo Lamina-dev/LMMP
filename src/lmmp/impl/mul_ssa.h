@@ -438,7 +438,7 @@ void lmmp_ssa_bfy_fused_(
  * @brief 逆向 SSA 蝶形数据面融合内核。
  * @param numc 输出差分支缓冲，长度 lenw
  * @param numa 输入输出和分支缓冲，长度 lenw
- * @param numb 第二输入缓冲，长度 lenw
+ * @param numb 第二输入缓冲，长度 lenw + 1，末次移位读取顶 limb
  * @param lenw 扩展系数 limb 长度
  * @param w limb 级右移偏移（0 <= w < lenw）
  * @param shr 比特级右移量（0 < shr < LIMB_BITS）
@@ -452,6 +452,28 @@ mp_limb_t lmmp_ssa_ibfy_fused_(
     mp_size_t    w,
     mp_size_t  shr
 );
+
+/**
+ * @brief 正向 SSA 整 limb 旋转，含零旋转。numa 存和，numc 存分段差。
+ * @param numc 差分支输出
+ * @param numa 第一输入及和分支输出
+ * @param numb 第二输入
+ * @param lenw 系数长度，三个缓冲区各有 lenw 个 limb，互不重叠
+ * @param w 左移 limb 数（0 <= w < lenw）
+ * @return (chn << 2) | (acyo << 1) | scyo，chn 为第一段借位，scyo 为第二段借位
+ */
+mp_limb_t lmmp_ssa_bfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t lenw, mp_size_t w);
+
+/**
+ * @brief 逆向 SSA 整 limb 旋转，含零旋转。第一段计算高 w 个 limb，第二段交换加减角色。
+ * @param numc 第一段存和，第二段存差
+ * @param numa 第一输入，第一段存差，第二段存和
+ * @param numb 第二输入
+ * @param lenw 系数长度，三个缓冲区各有 lenw 个 limb，互不重叠
+ * @param w 右移 limb 数（0 <= w < lenw）
+ * @return (acyo << 1) | bcyo，与 lmmp_ssa_ibfy_fused_ 相同
+ */
+mp_limb_t lmmp_ssa_ibfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t lenw, mp_size_t w);
 
 /**
  * @brief 对长度为 K = 2^k 的系数数组执行正向模 2^N + 1 SSA。

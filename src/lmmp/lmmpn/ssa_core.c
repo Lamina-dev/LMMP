@@ -135,7 +135,7 @@ void lmmp_ssa_bfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t 
     w /= LIMB_BITS;
     mp_size_t lenw = ctx->lenw;
 
-    mp_slimb_t acyo = 0, scyo = 0;
+    mp_slimb_t acyo, scyo;
     mp_limb_t shlcyo = 0, chp = 0, chn = 0;
     mp_limb_t out[4]; /* 融合内核返回 {chp, chn, shlcyo, (acyo << 1) | scyo} */
     if (shl) {
@@ -146,18 +146,10 @@ void lmmp_ssa_bfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t 
         acyo = (mp_slimb_t)(out[3] >> 1);
         scyo = (mp_slimb_t)(out[3] & 1);
     } else {
-        for (mp_size_t off = 0; off < lenw - w; off += PART_SIZE) {
-            mp_size_t cursize = LMMP_MIN(lenw - w - off, PART_SIZE);
-            scyo = lmmp_sub_nc_(numc + w + off, numa + off, numb + off, cursize, scyo);
-            acyo = lmmp_add_nc_(numa + off, numa + off, numb + off, cursize, acyo);
-        }
-        chn = (mp_limb_t)scyo;
-        scyo = 0;
-        for (mp_size_t off = lenw - w; off < lenw; off += PART_SIZE) {
-            mp_size_t cursize = LMMP_MIN(lenw - off, PART_SIZE);
-            scyo = lmmp_sub_nc_(numc + off - (lenw - w), numb + off, numa + off, cursize, scyo);
-            acyo = lmmp_add_nc_(numa + off, numa + off, numb + off, cursize, acyo);
-        }
+        mp_limb_t kc = lmmp_ssa_bfy_aligned_(numc, numa, numb, lenw, w);
+        chn = kc >> 2;
+        acyo = (mp_slimb_t)((kc >> 1) & 1);
+        scyo = (mp_slimb_t)(kc & 1);
     }
 
     numc[w] += shlcyo;
@@ -200,24 +192,11 @@ void lmmp_ssa_ibfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t
     w /= LIMB_BITS;
     mp_size_t lenw = ctx->lenw;
 
-    mp_slimb_t bcyo = 0, acyo = 0, ah;
     mp_limb_t shrcyo = shr ? numb[0] << (LIMB_BITS - shr) : 0;
-    if (shr) {
-        mp_limb_t kc = lmmp_ssa_ibfy_fused_(numc, numa, numb, lenw, w, shr);
-        acyo = (mp_slimb_t)(kc >> 1);
-        bcyo = (mp_slimb_t)(kc & 1);
-    } else {
-        for (mp_size_t off = lenw - w; off < lenw; off += PART_SIZE) {
-            mp_size_t cursize = LMMP_MIN(lenw - off, PART_SIZE);
-            bcyo = lmmp_add_nc_(numc + off, numa + off, numb + off - (lenw - w), cursize, bcyo);
-            acyo = lmmp_sub_nc_(numa + off, numa + off, numb + off - (lenw - w), cursize, acyo);
-        }
-        for (mp_size_t off = 0; off < lenw - w; off += PART_SIZE) {
-            mp_size_t cursize = LMMP_MIN(lenw - w - off, PART_SIZE);
-            bcyo = lmmp_sub_nc_(numc + off, numa + off, numb + w + off, cursize, bcyo);
-            acyo = lmmp_add_nc_(numa + off, numa + off, numb + w + off, cursize, acyo);
-        }
-    }
+    mp_limb_t kc = shr ? lmmp_ssa_ibfy_fused_(numc, numa, numb, lenw, w, shr)
+                       : lmmp_ssa_ibfy_aligned_(numc, numa, numb, lenw, w);
+    mp_slimb_t acyo = (mp_slimb_t)(kc >> 1);
+    mp_slimb_t bcyo = (mp_slimb_t)(kc & 1);
 
     acyo += numb[lenw] >> shr;
     bcyo = -bcyo - (numb[lenw] >> shr);
@@ -227,7 +206,7 @@ void lmmp_ssa_ibfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t
     numc[lenw - w - 1] += shrcyo;
     bcyo += numc[lenw - w - 1] < shrcyo;
 
-    ah = numa[lenw];
+    mp_slimb_t ah = numa[lenw];
 
     numa[lenw] += 1;
     if (w == 0) {

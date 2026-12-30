@@ -28,6 +28,7 @@
 
 #include "impl/mul_ssa.h"
 #include "impl/longlong.h"
+#include "add_n_sub_n.h"
 
 mp_limb_t lmmp_ssa_ibfy_fused_(
     mp_ptr    numc,
@@ -140,4 +141,19 @@ void lmmp_ssa_bfy_fused_(
 
     out[2] = prev >> rshl;
     out[3] = (ca << 1) | b;
+}
+
+mp_limb_t lmmp_ssa_bfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t lenw, mp_size_t w) {
+    mp_size_t m = lenw - w;
+    mp_limb_t first = add_n_sub_nc(numa, numc + w, numa, numb, m, 0, 0);
+    /* 第二段反向相减，只延续加法进位。 */
+    mp_limb_t last = add_n_sub_nc(numa + m, numc, numb + m, numa + m, w, first >> 1, 0);
+    return ((first & 1) << 2) | last;
+}
+
+mp_limb_t lmmp_ssa_ibfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t lenw, mp_size_t w) {
+    mp_size_t m = lenw - w;
+    mp_limb_t first = add_n_sub_nc(numc + m, numa + m, numa + m, numb, w, 0, 0);
+    /* 高段借位进入低段加法，高段进位进入低段减法。 */
+    return add_n_sub_nc(numa, numc, numa, numb + w, m, first & 1, first >> 1);
 }

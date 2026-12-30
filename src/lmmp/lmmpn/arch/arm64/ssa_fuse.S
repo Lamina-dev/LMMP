@@ -26,6 +26,10 @@
 //                          mp_size_t w, mp_size_t shl, mp_limb_t* out);
 
 //
+// mp_limb_t lmmp_ssa_bfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t l, mp_size_t w);
+// mp_limb_t lmmp_ssa_ibfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t l, mp_size_t w);
+//
+//   aligned: numc=x0, numa=x1, numb=x2, l=x3, w=x4
 //   ssa_inv: numc=x0, numa=x1, numb=x2, l=x3, w=x4, shr=x5
 //   ssa:  numc=x0, numa=x1, numb=x2, l=x3, w=x4, shl=x5, out=x6
 
@@ -463,4 +467,118 @@ Lssa_end:
     ldp     x23, x24, [sp], #16
     ldp     x21, x22, [sp], #16
     ldp     x19, x20, [sp], #16
+    ret
+
+// x3=count, x6=carry, x7=borrow. Both inputs precede the in-place store.
+// x0,x1 advance on stores, x2 on the explicit add.
+.macro SSA_ALIGNED_SCAN lhs, rhs, sum, diff
+    subs    x3, x3, #4
+    b.lo    2f
+.p2align 4
+1:
+    ldp     x8, x9, [\lhs]
+    ldp     x12, x13, [\rhs]
+    ldp     x10, x11, [\lhs, #16]
+    ldp     x14, x15, [\rhs, #16]
+    add     x2, x2, #32
+
+    cmp     x6, #1
+    adcs    x16, x8, x12
+    adcs    x17, x9, x13
+    stp     x16, x17, [\sum], #16
+    adcs    x16, x10, x14
+    adcs    x17, x11, x15
+    stp     x16, x17, [\sum], #16
+    cset    x6, cs
+
+    cmp     xzr, x7
+    sbcs    x8, x8, x12
+    sbcs    x9, x9, x13
+    stp     x8, x9, [\diff], #16
+    sbcs    x10, x10, x14
+    sbcs    x11, x11, x15
+    stp     x10, x11, [\diff], #16
+    cset    x7, cc
+    subs    x3, x3, #4
+    b.hs    1b
+2:                                  // low two bits = count mod 4
+    tbz     x3, #1, 3f
+    ldp     x8, x9, [\lhs]
+    ldp     x12, x13, [\rhs]
+    add     x2, x2, #16
+    cmp     x6, #1
+    adcs    x16, x8, x12
+    adcs    x17, x9, x13
+    cset    x6, cs
+    cmp     xzr, x7
+    sbcs    x8, x8, x12
+    sbcs    x9, x9, x13
+    cset    x7, cc
+    stp     x16, x17, [\sum], #16
+    stp     x8, x9, [\diff], #16
+3:
+    tbz     x3, #0, 4f
+    ldr     x8, [\lhs]
+    ldr     x12, [\rhs]
+    add     x2, x2, #8
+    cmp     x6, #1
+    adcs    x16, x8, x12
+    cset    x6, cs
+    cmp     xzr, x7
+    sbcs    x8, x8, x12
+    cset    x7, cc
+    str     x16, [\sum], #8
+    str     x8, [\diff], #8
+4:
+.endm
+
+// ======================================
+// lmmp_ssa_bfy_aligned_
+// ======================================
+ASM_FUNC(lmmp_ssa_bfy_aligned_)
+.p2align 4
+ASM_GSYM(lmmp_ssa_bfy_aligned_):
+    mov     x5, x0
+    add     x0, x0, x4, lsl #3
+    sub     x3, x3, x4
+    mov     x6, #0
+    mov     x7, #0
+    SSA_ALIGNED_SCAN x1, x2, x1, x0  // A+B, A-B
+
+    mov     x0, x5
+    mov     x3, x4
+    mov     x5, x7                   // chn
+    mov     x7, #0
+    cbz     x3, 5f
+    SSA_ALIGNED_SCAN x2, x1, x1, x0  // B+A+carry, B-A
+5:
+    orr     x0, x7, x6, lsl #1
+    orr     x0, x0, x5, lsl #2
+    ret
+
+// ======================================
+// lmmp_ssa_ibfy_aligned_
+// ======================================
+ASM_FUNC(lmmp_ssa_ibfy_aligned_)
+.p2align 4
+ASM_GSYM(lmmp_ssa_ibfy_aligned_):
+    mov     x6, #0
+    mov     x7, #0
+    cbz     x4, 5f
+    mov     x5, x3
+    sub     x8, x3, x4
+    add     x0, x0, x8, lsl #3
+    add     x1, x1, x8, lsl #3
+    mov     x3, x4
+    SSA_ALIGNED_SCAN x1, x2, x0, x1  // C=A+B, A=A-B
+
+    sub     x0, x0, x5, lsl #3
+    sub     x1, x1, x5, lsl #3
+    sub     x3, x5, x4
+    mov     x8, x6
+    mov     x6, x7                   // carry = first borrow
+    mov     x7, x8                   // borrow = first carry
+5:
+    SSA_ALIGNED_SCAN x1, x2, x1, x0  // A=A+B+carry, C=A-B-borrow
+    orr     x0, x7, x6, lsl #1
     ret
