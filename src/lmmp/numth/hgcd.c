@@ -21,13 +21,13 @@
  */
 
 #include "impl/lmmp_macro.h"
-#include "impl/longlong.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "numth/gcd.h"
 #include "numth/mat22_mul.h"
+
 
 LMMP_VECT_CONSERVATIVE
 

@@ -26,9 +26,10 @@
     差链补码化同 add_n_sub_n_: d = a + ~t + k, k0 = 1 - b, 借位 = 1 - k。
 */
 
-#include "impl/mul_ssa.h"
-#include "impl/longlong.h"
 #include "add_n_sub_n.h"
+#include "impl/longlong.h"
+#include "impl/mul_ssa.h"
+
 
 mp_limb_t lmmp_ssa_ibfy_fused_(
     mp_ptr    numc,

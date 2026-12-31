@@ -22,11 +22,11 @@
 
 #include <math.h>
 
-#include "impl/mul_ssa.h"
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
-#include "impl/longlong.h"
+#include "impl/mul_ssa.h"
 #include "mparam.h"
+
 
 /*
     SSA 选参模型（Model S）。K = 2^k，lenw 为扩展系数的 limb 数，

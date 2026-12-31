@@ -32,15 +32,16 @@
       属于 {floor, floor+1}（此前各档 na 最多 33，从未触达梅森分支）
 */
 
-#include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
+#include <string.h>
+
 #include "cases.h"
 #include "impl/mul_plan.h"
-#include "numth/bsqrt.h"
+#include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
 #include "mparam.h"
+#include "numth/bsqrt.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // u64 isqrt 简单参考（二分，64 位内）
 static u64 isqrt_u64(u64 x) {

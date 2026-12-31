@@ -20,13 +20,12 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
-#include "mparam.h"
-#include "lmmp/numth.h"
+#include <string.h>
+
 #include "cases.h"
+#include "lmmp/lmmpn.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 /*
     确定性输入回归：期望值取同函数分离缓冲调用（原地/边界形态专项，

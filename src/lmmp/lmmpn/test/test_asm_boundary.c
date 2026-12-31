@@ -20,14 +20,15 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
-#include "impl/mul_ssa.h"
-#include "mparam.h"
-#include "lmmp/numth.h"
+#include <string.h>
+
 #include "cases.h"
+#include "impl/mul_ssa.h"
+#include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
+#include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 TEST_CASE("asm/boundary", add_nc_sub_nc_all_ones) {
     const mp_size_t n = 8;

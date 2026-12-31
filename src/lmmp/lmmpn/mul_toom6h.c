@@ -22,8 +22,8 @@
 
 #include "impl/mul_hard.h"
 #include "impl/mul_plan.h"
-#include "mparam.h"
 #include "lmmpn/toom_interp.h"
+#include "mparam.h"
 
 
 /* MAYBE_*：编译期常量折叠裁剪递归阶梯 */

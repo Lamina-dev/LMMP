@@ -20,9 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <stdlib.h>
+
 #include "tune/runner.h"
 
-#include <stdlib.h>
 
 static void print_info_param_(const lmmp_tune_param_value* param) {
     printf("parameter=%s", param->name);

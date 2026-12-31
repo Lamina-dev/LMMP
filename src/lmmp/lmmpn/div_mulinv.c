@@ -20,7 +20,6 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/inlines.h"
 #include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"

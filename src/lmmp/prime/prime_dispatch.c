@@ -20,7 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "prime/is_prime.h"
+#include "lmmp/prime.h"
+
 
 int lmmp_prob_prime_(mp_srcptr np, mp_size_t nn) {
     lmmp_param_assert(np != NULL);

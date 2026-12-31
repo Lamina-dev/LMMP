@@ -20,10 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
+
 
 /*
     斐波那契验证（库内交叉 + 恒等式 + 写死常数）：

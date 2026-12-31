@@ -23,9 +23,9 @@
 #ifndef __LMMP_NUMTH_BSQRT_H__
 #define __LMMP_NUMTH_BSQRT_H__
 
-#include "impl/lmmp_macro.h"
 #include <stdbool.h>
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmp.h"
 
 /**

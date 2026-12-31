@@ -20,9 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "support/perf.h"
+
 
 /*
     奇模数模幂性能：Montgomery REDC + 滑动窗口。

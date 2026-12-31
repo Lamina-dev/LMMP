@@ -25,6 +25,7 @@
 #include "impl/mul_plan.h"
 #include "lmmp/lmmpn.h"
 
+
 /**
  * @brief 从 [np,2] 求 x^2 ≡ N (mod 2B)、x ≡ 1 (mod 4) 的根，返回其模 B 逆元
  * @warning np[0] mod 8 == 1, sep(x,np)

@@ -24,6 +24,7 @@
 #include "impl/prime_table.h"
 #include "numth/trialdiv_internal.h"
 
+
 TEST_CASE("numth/trialdiv", block_prefix) {
     const trialdiv_blk* blks;
     const trialdiv_gm64* gm;

@@ -20,14 +20,15 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
-#include "impl/mul_ssa.h"
-#include "impl/mul_plan.h"
-#include "mparam.h"
+#include <string.h>
+
 #include "cases.h"
+#include "impl/mul_plan.h"
+#include "impl/mul_ssa.h"
+#include "lmmp/lmmpn.h"
+#include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 /*
     梅森域乘法（B^rn - 1 卷绕）验证：oracle 为全积（lmmp_mul_）加梅森折叠与

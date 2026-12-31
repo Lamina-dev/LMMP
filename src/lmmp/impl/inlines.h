@@ -28,10 +28,10 @@
 */
 
 #include "impl/lmmp_macro.h"
-#include "lmmp/lmmpn.h"
-#include <mparam.h>
 #include "impl/mul_hard.h"
 #include "impl/mul_plan.h"
+#include "lmmp/lmmpn.h"
+#include <mparam.h>
 
 static inline int __lmmp_limb_bits_(mp_limb_t x) {
     int k = 0;

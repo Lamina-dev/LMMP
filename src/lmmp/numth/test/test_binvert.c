@@ -20,15 +20,16 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
+#include <string.h>
+
+#include "cases.h"
 #include "impl/mul_plan.h"
 #include "impl/trialdiv.h"
-#include "cases.h"
+#include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
 #include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 验证 [dst,n] * [num,na] ≡ 1 (mod B^n)：库乘法取低 n limbs 应为 1 后随全零
 static void verify_inverse(const mp_limb_t* num, mp_size_t na, const mp_limb_t* dst, mp_size_t n) {

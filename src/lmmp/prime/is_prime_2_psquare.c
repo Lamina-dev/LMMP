@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/lmmp_macro.h"
 #include "impl/prime_table.h"
 #include "prime/is_prime.h"
+
 
 /*
     加强版伪平方无条件确定性素性测试（无需 7919 试除，覆盖 [2^64, floor(10^(75/2))] ≈ 2^124.57）：

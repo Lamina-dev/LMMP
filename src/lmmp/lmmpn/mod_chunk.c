@@ -25,7 +25,6 @@
 #include "impl/longlong.h"
 #include "impl/mod_1.h"
 #include "impl/redc.h"
-#include "lmmp/lmmpn.h"
 
 
 LMMP_VECT_CONSERVATIVE

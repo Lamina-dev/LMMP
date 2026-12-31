@@ -21,7 +21,6 @@
  */
 
 #include "impl/divexact.h"
-#include "impl/inlines.h"
 #include "impl/longlong.h"
 #include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"

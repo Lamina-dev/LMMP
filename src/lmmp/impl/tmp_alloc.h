@@ -23,9 +23,10 @@
 #ifndef __LMMP_TMP_ALLOC_H__
 #define __LMMP_TMP_ALLOC_H__
 
+#include <stdbool.h>
+
 #include "impl/lmmp_macro.h"
 #include "lmmp/lmmp.h"
-#include <stdbool.h>
 
 LMMP_NORETURN LMMP_IMPL void lmmp_mem_oom(size_t bytes);
 

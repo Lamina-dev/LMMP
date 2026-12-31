@@ -24,6 +24,7 @@
 #include "impl/prime_table.h"
 #include "prime/is_prime.h"
 
+
 /*
     1.5-limb sloppy 算术（供 SW-MR 与 2^92 以内基底 2 MR 共用）：
     minv = floor(B^3 / n)，3-limb 中间积 x 的近似商

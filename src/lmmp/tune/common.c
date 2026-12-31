@@ -20,14 +20,14 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "tune/common.h"
-
 #include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "support/perf.h"
+#include "tune/common.h"
+
 
 static volatile mp_limb_t lmmp_tune_sink;
 

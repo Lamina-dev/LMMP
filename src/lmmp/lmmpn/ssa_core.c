@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/mul_ssa.h"
 #include "impl/lmmp_macro.h"
-#include "mparam.h"
+#include "impl/mul_ssa.h"
+
 
 LMMP_STATIC_ASSERT(sizeof(mp_ptr) == sizeof(mp_limb_t), "pointer and limb size must match");
 

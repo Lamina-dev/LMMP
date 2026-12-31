@@ -20,8 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "prime_pool.h"
 #include "prime/is_prime.h"
+#include "prime_pool.h"
+
 
 /* 顶位起始的随机奇数池（<=64bit），元素个数 POOL；kind 过滤同 pool_n：
    PRIME 素数（next_prime 构造，全基底执行）/ COPRIME 试除幸存者 */

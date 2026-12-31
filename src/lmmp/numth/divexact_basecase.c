@@ -20,10 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/inlines.h"
 #include "impl/longlong.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+
 
 void lmmp_divexact_basecase_(mp_ptr dst, mp_ptr np, mp_size_t nn, mp_srcptr restrict dp, mp_size_t dn) {
     lmmp_param_assert(dst != NULL && np != NULL && dp != NULL);

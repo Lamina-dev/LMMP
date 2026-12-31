@@ -20,22 +20,25 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "tune/report.h"
-
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-
 #if defined(LMMP_WINDOWS)
 #include <io.h>
-#define lmmp_tune_isatty_(fd) _isatty(fd)
 #else
 #include <unistd.h>
-#define lmmp_tune_isatty_(fd) isatty(fd)
 #endif
 
 #include "support/perf.h"
+#include "tune/report.h"
+
+
+#if defined(LMMP_WINDOWS)
+#define lmmp_tune_isatty_(fd) _isatty(fd)
+#else
+#define lmmp_tune_isatty_(fd) isatty(fd)
+#endif
 
 static const char* const separator =
     "--------------------------------------------------------------------------------";

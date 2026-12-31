@@ -20,10 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/mprand.h"
 #include "lmmp/numth.h"
+#include "support/perf.h"
+
 
 /*
     精确除法性能：lmmp_divexact_ 公共入口，尺寸全部落在 basecase 档

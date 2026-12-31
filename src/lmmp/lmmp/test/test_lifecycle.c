@@ -20,30 +20,29 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmp.h"
-#include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
-#include "lmmp/prime.h"
-#include "impl/vmem.h"
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#if defined(LMMP_WINDOWS)
+#include <process.h>
+#include <windows.h>
+#else
+#include <pthread.h>
+#include <sched.h>
+#endif
+
 #include "cases.h"
 #include "impl/prime_table.h"
 #include "impl/str_conv.h"
 #include "impl/tmp_alloc.h"
 #include "impl/trialdiv.h"
+#include "impl/vmem.h"
+#include "lmmp/lmmp.h"
+#include "lmmp/lmmpn.h"
+#include "lmmp/mprand.h"
+#include "lmmp/numth.h"
 #include "mparam.h"
 
-#include "lmmp/mprand.h"
-#include <stdatomic.h>
-#include <stdlib.h>
-#include <string.h>
-
-#if defined(LMMP_WINDOWS)
-#include <windows.h>
-#include <process.h>
-#else
-#include <pthread.h>
-#include <sched.h>
-#endif
 
 enum {
     BIG_N = TO_STR_BASEPOW_THRESHOLD > 64 ? TO_STR_BASEPOW_THRESHOLD : 64,

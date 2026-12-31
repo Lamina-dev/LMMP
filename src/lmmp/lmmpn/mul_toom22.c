@@ -21,9 +21,10 @@
  */
 
 #include "impl/mul_hard.h"
-#include "mparam.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
+
 
 #define MAYBE_mul_toom22 (MUL_TOOM33_THRESHOLD >= 2 * MUL_TOOM22_THRESHOLD)
 

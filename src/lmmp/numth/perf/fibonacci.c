@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "support/perf.h"
+
 
 static double bench_fib(mp_limb_t n, const bench_options *o) {
     mp_size_t rn = lmmp_fibonacci_size_(n);

@@ -20,11 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "mparam.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 #include "numth/tune/gcd_tune.h"
 #include "tune/runner.h"
+
 
 /*
 Tune target: JACOBI_HGCD_THRESHOLD。

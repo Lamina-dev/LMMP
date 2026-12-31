@@ -21,8 +21,9 @@
  */
 
 #include "impl/mul_hard.h"
-#include "mparam.h"
 #include "lmmpn/toom_interp.h"
+#include "mparam.h"
+
 
 #define lmmp_mul_n_(dst, numa, numb, n)                    \
     if ((n) < MUL_TOOM22_THRESHOLD)                        \

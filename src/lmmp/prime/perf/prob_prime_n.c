@@ -22,6 +22,7 @@
 
 #include "prime_pool.h"
 
+
 static double bench_prob_prime_n(mp_size_t n, lmmp_prime_effort_t effort, PrimePool kind, const bench_options *o) {
     int cnt = pool_cnt(n);
     mp_ptr a = pool_n(n, cnt, 0x51ce77ac01ull + (mp_limb_t)effort * 131 + n, kind);

@@ -21,8 +21,8 @@
  */
 
 #include "impl/inlines.h"
-#include "lmmp/numth.h"
 #include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
 
 
 mp_limb_t lmmp_gcd_11_(mp_limb_t u, mp_limb_t v) {

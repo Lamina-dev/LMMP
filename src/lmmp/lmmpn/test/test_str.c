@@ -34,13 +34,14 @@
       to_str+dec_to_chars / from_str 交叉），幂表生命周期（deinit/init）
 */
 
-#include "lmmp/lmmpn.h"
-#include "cases.h"
-#include "support/lmmp_test_utils.h"
-
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+
+#include "cases.h"
+#include "lmmp/lmmpn.h"
+#include "support/lmmp_test_utils.h"
+
 
 // 参考 digit 串：div_1 逐位取余（低位在前；独立于 to_str_ 的幂表路径）
 static mp_size_t ref_digits(mp_byte_t *out, mp_srcptr x, mp_size_t n, int base) {

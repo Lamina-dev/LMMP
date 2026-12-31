@@ -20,9 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
+#include "support/perf.h"
+
 
 static double bench_div_3_2(const bench_options *o) {
     mp_ptr np = alloc_limbs(3), npw = alloc_limbs(3), dp = alloc_limbs(2);

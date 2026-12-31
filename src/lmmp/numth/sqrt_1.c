@@ -24,8 +24,8 @@
 
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 
 
 mp_limb_t lmmp_sqrt_ulong_(mp_limb_t a) {

@@ -21,8 +21,8 @@
  */
 
 #include "impl/longlong.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+
 
 /* [rr,2] = hi128(a*b)，a、b 为 128 位（高/低 limb 传入）。
    只累加到 limb2、limb3，limb0、limb1 仅用于产生进位，不输出。 */

@@ -29,16 +29,13 @@
    3. REDC：值域界 + r*B^n ≡ t (mod m) 同余重建
 */
 
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-/* impl/powmod.h 为 C 头（restrict 限定符），C++ TU 以 __restrict 适配后包含 */
-#define restrict __restrict
-#include "impl/powmod.h"
-#undef restrict
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 64 位内任意模数参考模幂：mullh 全积 + mod_1 取余（独立于被测蒙域路径）
 static u64 powmod_ref_u64(u64 b, const u64* ep, mp_size_t en, u64 m) {

@@ -23,14 +23,15 @@
 #include <math.h>
 
 #include "bsqrt.h"
-#include "impl/mul_plan.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "impl/mod_1.h"
+#include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
+
 
 LMMP_STATIC_ASSERT(LIMB_BITS == 64, "perfsqr requires 64-bit limbs");
 

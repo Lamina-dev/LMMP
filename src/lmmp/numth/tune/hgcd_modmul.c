@@ -20,14 +20,13 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/inlines.h"
-#include "impl/mul_plan.h"
-#include "mparam.h"
 #include "lmmp/numth.h"
-#include "tune/params.h"
+#include "mparam.h"
 #include "numth/gcd.h"
 #include "numth/tune/gcd_tune.h"
+#include "tune/params.h"
 #include "tune/runner.h"
+
 
 /*
 Tune target: HGCD_MODMUL_THRESHOLD.

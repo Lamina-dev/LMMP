@@ -20,10 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "tune/simple.h"
-
 #include <math.h>
 #include <stdlib.h>
+
+#include "tune/simple.h"
+
 
 enum { COARSE_SPAN = 8, MIN_ADAPTIVE_POINTS = 24 };
 

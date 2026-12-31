@@ -24,9 +24,8 @@
 #define __LMMP_TRIALDIV_H__
 
 #include "impl/lmmp_macro.h"
-#include "lmmp/numth.h"
 #include "lmmp/lmmpn.h"
-
+#include "lmmp/numth.h"
 
 /**
  * @brief 区间试除法：判定 [np,nn] 是否存在 prime_short_table[start_pi ..] 中 <= N 档位的奇素数因子

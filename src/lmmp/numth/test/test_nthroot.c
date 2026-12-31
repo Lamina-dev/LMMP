@@ -32,12 +32,13 @@
       k=2/3 与 sqrt_ulong/cbrt_ulong 互比
 */
 
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 零垫对齐加法
 static mp_ptr pad_add_value(const mp_limb_t* a, mp_size_t la, const mp_limb_t* b, mp_size_t lb, mp_size_t mx,

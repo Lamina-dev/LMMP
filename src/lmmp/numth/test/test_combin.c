@@ -29,10 +29,11 @@
    4. remove 剥除恰 k 个因子（库构造）
 */
 
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
+
 
 TEST_CASE("numth/fac", factorial) {
     const size_t CAP = 4000;

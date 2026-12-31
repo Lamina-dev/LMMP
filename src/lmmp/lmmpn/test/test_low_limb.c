@@ -20,11 +20,12 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
+#include <string.h>
+
 #include "cases.h"
+#include "lmmp/lmmpn.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 const size_t MAX_N = 128;
 

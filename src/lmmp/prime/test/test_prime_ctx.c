@@ -20,16 +20,17 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "cases.h"
+#include "impl/prime_table.h"
+#include "impl/rand_state.h"
+#include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/mprand.h"
 #include "lmmp/numth.h"
 #include "lmmp/prime.h"
-#include "impl/prime_table.h"
-#include "impl/rand_state.h"
-#include "impl/trialdiv.h"
-#include "cases.h"
-#include "prime_ref.h"
 #include "prime/prime_ctx_n.h"
+#include "prime_ref.h"
+
 
 /* 使用库内 powmod_ 独立验证 SPRP 定义 */
 static bool ref_sprp_via_powmod(mp_srcptr np, mp_size_t nn, mp_srcptr bp, mp_size_t bn) {

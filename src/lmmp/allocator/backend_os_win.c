@@ -20,10 +20,14 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/vmem.h"
-
 #if defined(LMMP_WINDOWS)
 #include <windows.h>
+#endif
+
+#include "impl/vmem.h"
+
+
+#if defined(LMMP_WINDOWS)
 
 /**
  * @brief 查询 Windows 的硬件页大小。

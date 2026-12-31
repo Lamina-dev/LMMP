@@ -20,12 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include <mparam.h>
-
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
+#include <mparam.h>
 
 
 /* 归一化 9 位查表初值：round(0x80000 / (i + 1/2))，i = 256..511 */

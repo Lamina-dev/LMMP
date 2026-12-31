@@ -23,8 +23,8 @@
 #include "impl/lmmp_macro.h"
 #include "lmmpn/toom_interp.h"
 
-LMMP_VECT_CONSERVATIVE
 
+LMMP_VECT_CONSERVATIVE
 
 int lmmp_toom_eval_dgr3_pm1_(mp_ptr xp1, mp_ptr xm1, mp_srcptr xp, mp_size_t n, mp_size_t x3n, mp_ptr tp) {
     int neg;

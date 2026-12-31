@@ -23,6 +23,7 @@
 #include "limb_sizes.h"
 #include "mparam.h"
 
+
 static double bench_div_2(mp_size_t n, const bench_options *o) {
     mp_ptr a = alloc_limbs(n), q = alloc_limbs(n + 1), b = alloc_limbs(2), bw = alloc_limbs(2);
     fill_random(a, n, 0x2718281828459045ull + n);

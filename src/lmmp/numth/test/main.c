@@ -23,6 +23,7 @@
 #include "cases.h"
 #include "lmmp/lmmp.h"
 
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     lmmp_global_init();

@@ -20,8 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/mod_1.h"
 #include "impl/longlong.h"
+#include "impl/mod_1.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 

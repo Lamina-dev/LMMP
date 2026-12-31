@@ -23,9 +23,9 @@
 #ifndef __LMMP_PERFPOW_H__
 #define __LMMP_PERFPOW_H__
 
-#include "impl/lmmp_macro.h"
 #include <stdbool.h>
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/numth.h"
 
 #define LMMP_PERFPOW_TRIAL_NONE ((mp_hlimb_t)0)

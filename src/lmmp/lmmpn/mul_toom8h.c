@@ -22,8 +22,8 @@
 
 #include "impl/mul_hard.h"
 #include "impl/mul_plan.h"
-#include "mparam.h"
 #include "lmmpn/toom_interp.h"
+#include "mparam.h"
 
 
 #define MAYBE_mul_basecase (MUL_TOOM8H_THRESHOLD < 8 * MUL_TOOM22_THRESHOLD)

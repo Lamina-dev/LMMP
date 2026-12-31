@@ -23,10 +23,10 @@
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "numth/log2_exp2.h"
 #include "numth/perfpow_internal.h"
+
 
 LMMP_STATIC_ASSERT(LIMB_BITS == 64, "perfpow requires 64-bit limbs");
 

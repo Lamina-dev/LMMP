@@ -20,11 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/mprand.h"
-
 #include "impl/lmmp_macro.h"
 #include "impl/rand_state.h"
 #include "impl/tmp_alloc.h"
+#include "lmmp/mprand.h"
+
 
 LMMP_VECT_CONSERVATIVE
 

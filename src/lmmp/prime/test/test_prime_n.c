@@ -38,12 +38,12 @@
         - gcd(|D|,n) > 1：5|n 的乘积在首个 D=5 处 (5|n)=0 命中 j==0。
 */
 
+#include "cases.h"
 #include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
 #include "lmmp/prime.h"
 #include "prime/is_prime.h"
-#include "cases.h"
 #include "prime_ref.h"
+
 
 /* 已证明素数：错拒即失败（不能错判）。全档位轮数差异已由小尺寸覆盖，
    此处抽 {0,4,7}（MR-only / BPSW / 最重混合档）控制耗时 */

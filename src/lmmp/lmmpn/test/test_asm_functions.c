@@ -20,12 +20,13 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 /*
     全部用库内组合恒等式验证：add_nc == add_n 再补 c、div 系列用

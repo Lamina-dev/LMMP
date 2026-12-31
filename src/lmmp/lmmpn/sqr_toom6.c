@@ -21,8 +21,9 @@
  */
 
 #include "impl/mul_hard.h"
-#include "mparam.h"
 #include "lmmpn/toom_interp.h"
+#include "mparam.h"
+
 
 /* sqr_toom6 递归可达的最大子问题规模（sqr8 接管前） */
 #define SQR_TOOM6_MAX ((SQR_TOOM8_THRESHOLD + 6 * 2 - 1 + 5) / 6)

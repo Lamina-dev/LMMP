@@ -24,10 +24,9 @@
 #define __LMMP_ELE_MUL_H__
 
 #include "impl/lmmp_macro.h"
+#include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "impl/tmp_alloc.h"
-
 
 typedef struct {
     mp_srcptr np;

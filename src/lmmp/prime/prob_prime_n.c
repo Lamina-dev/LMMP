@@ -22,7 +22,6 @@
 
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
-#include "impl/longlong.h"
 #include "impl/powmod.h"
 #include "impl/rand_state.h"
 #include "impl/tmp_alloc.h"

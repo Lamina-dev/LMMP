@@ -21,9 +21,9 @@
  */
 
 #define LMMP_TUNE_PARAMS_SOURCE
+#include "mparam.h"
 #include "tune/params.h"
 
-#include "mparam.h"
 
 mp_size_t lmmp_tune_SSA_B = SSA_B;
 double lmmp_tune_SSA_LAMBDA = SSA_LAMBDA;

@@ -20,10 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "prime/prime_ctx_n.h"
 #include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
 #include "impl/trialdiv.h"
+#include "prime/prime_ctx_n.h"
+
 
 /* 清空当前整数的数学事实与结论，保留公共前提与配置 */
 static void prime_ctx_clear_current_info_(lmmp_prime_n_ctx_t* ctx) {

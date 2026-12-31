@@ -25,14 +25,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "impl/mul_ssa.h"
 #include "impl/lmmp_macro.h"
+#include "impl/mul_ssa.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
 #include "tune/params.h"
 #include "tune/runner.h"
 #include "tune/simple.h"
+
 
 /*
 Tune target: MUL_MERSENNE_FERMAT_THRESHOLD.

@@ -25,13 +25,13 @@
    （a^((n-1)/2) ≡ -1 经 lmmp_powmod_ 独立梯子，普罗斯定理：有证书 ⟺
    素数）+ 素数乘积（SW 界下确定性拒绝）+ 平方数（Lucas 防御路径）。 */
 
-#include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
-#include "lmmp/prime.h"
-#include "impl/trialdiv.h"
-#include "prime/is_prime.h"
 #include "cases.h"
+#include "impl/trialdiv.h"
+#include "lmmp/lmmpn.h"
+#include "lmmp/prime.h"
+#include "prime/is_prime.h"
 #include "prime_ref.h"
+
 
 static const struct prime_vector { u64 lo, hi; bool expect; } vec128[] = {
     // n = +-1 (mod 2^65) 的素数（高低 limb ctz 组合的回归向量）

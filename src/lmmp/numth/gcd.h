@@ -23,8 +23,8 @@
 #ifndef __LMMP_NUMTH_GCD_H__
 #define __LMMP_NUMTH_GCD_H__
 
-#include "impl/lmmp_macro.h"
 #include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"

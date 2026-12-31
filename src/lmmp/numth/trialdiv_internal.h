@@ -27,7 +27,6 @@
 #include "impl/mod_1.h"
 #include "impl/trialdiv.h"
 
-
 /* 进程共享：块内全部字段在建块时一次算齐，已开放的块永不改写。 */
 typedef struct trialdiv_blk {
     mp_limb_t t;                            // 素数块积，也即除数

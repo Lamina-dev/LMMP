@@ -25,12 +25,12 @@
    双向硬断言（不能错判）。128 位档见 test_numth_prime2.cpp，
    >128 位档见 test_numth_prime_n.cpp / test_numth_proth.cpp。 */
 
-#include "lmmp/lmmpn.h"
+#include "cases.h"
 #include "lmmp/numth.h"
 #include "lmmp/prime.h"
 #include "prime/is_prime.h"
-#include "cases.h"
 #include "prime_ref.h"
+
 
 /* 所有 16 位输入都覆盖短表的最后一个不大于 n 的位置。 */
 TEST_CASE("prime/prime", short_table_lookup) {

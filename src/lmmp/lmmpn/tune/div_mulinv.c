@@ -26,8 +26,9 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/runner.h"
 #include "tune/params.h"
+#include "tune/runner.h"
+
 
 /*
 Tune target: DIV_MULINV_L_THRESHOLD, DIV_MULINV_N_THRESHOLD。

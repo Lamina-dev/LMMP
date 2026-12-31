@@ -23,8 +23,9 @@
 #ifndef __LMMP_LOG2_EXP2_H__
 #define __LMMP_LOG2_EXP2_H__
 
-#include "impl/lmmp_macro.h"
 #include <stdint.h>
+
+#include "impl/lmmp_macro.h"
 
 /**
  * @brief 计算 floor(log2(1+x/B)*B), B=2^64

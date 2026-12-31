@@ -20,8 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "tune/runner.h"
 #include "mod_1_scan.h"
+#include "tune/runner.h"
+
 
 /*
 Tune target: MOD_1S_4P_THRESHOLD, MOD_1_SMALL_CHUNK_THRESHOLD,

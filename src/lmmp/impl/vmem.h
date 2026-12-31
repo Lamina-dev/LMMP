@@ -23,9 +23,10 @@
 #ifndef LMMP_VMEM_H
 #define LMMP_VMEM_H
 
+#include <stdbool.h>
+
 #include "impl/lmmp_macro.h"
 #include "lmmp/lmmp.h"
-#include <stdbool.h>
 
 typedef struct {
     mp_byte_t* data;

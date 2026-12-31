@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "prime/prime_ctx_1.h"
 #include "impl/prime_table.h"
-#include "impl/tmp_alloc.h"
+#include "prime/prime_ctx_1.h"
+
 
 lmmp_prime_1_ctx_t* lmmp_prime_1_ctx_init_(unsigned flags) {
     lmmp_param_assert(flags == LMMP_PRIME_CTX_DEFAULT);

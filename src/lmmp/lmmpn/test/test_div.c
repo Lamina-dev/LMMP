@@ -20,15 +20,16 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <string.h>
+
+#include "cases.h"
 #include "impl/mod_1.h"
 #include "impl/trialdiv.h"
-#include "lmmp/numth.h"
 #include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
 #include "mparam.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 恒等式重建：q*d + r == n 且 r < d（乘法/加法全用库内路径）
 static void verify_div_relation(const mp_limb_t* n, mp_size_t na, const mp_limb_t* d, mp_size_t nb,

@@ -22,6 +22,7 @@
 
 #include "limb_sizes.h"
 
+
 static double bench_not(mp_size_t n, const bench_options *o) {
     mp_ptr a = alloc_limbs(n), d = alloc_limbs(n);
     fill_random(a, n, 0xc1c2c3c4c5c6c7c8ull + n);

@@ -24,13 +24,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "impl/inlines.h"
 #include "impl/mul_plan.h"
 #include "impl/powmod.h"
 #include "mparam.h"
 #include "support/perf.h"
 #include "tune/runner.h"
 #include "tune/simple.h"
+
 
 /*
 Tune target: REDC_BASECASE_THRESHOLD.

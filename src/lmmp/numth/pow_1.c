@@ -21,11 +21,11 @@
  */
 
 #include "impl/inlines.h"
-#include "mparam.h"
 #include "impl/mul_hard.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 
 
 static mp_size_t lmmp_1pow_1_(mp_ptr restrict dst) {

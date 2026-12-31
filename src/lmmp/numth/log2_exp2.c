@@ -20,10 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "numth/log2_exp2.h"
-
 #include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
+#include "numth/log2_exp2.h"
+
 
 /*
     记 B = 2^64，x 为 [0,1) 上的小数（64bit 或 128bit 定点），本文件计算

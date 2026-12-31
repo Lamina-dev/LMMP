@@ -22,6 +22,7 @@
 
 #include "impl/divexact.h"
 
+
 /* 表项为 c*3^(-1) mod B^2，索引是未约减的进位加 4，范围为 0 到 6。 */
 static const struct {
     mp_limb_t lo, hi;

@@ -34,11 +34,11 @@
       - 构造合数：2^(64m)-1、代数因子 3、witness 出口等。
 */
 
-#include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
-#include "lmmp/prime.h"
 #include "cases.h"
+#include "lmmp/lmmpn.h"
+#include "lmmp/prime.h"
 #include "prime_ref.h"
+
 
 TEST_CASE("prime/proth", is_proth_prime_small) {
     u64 seed = 0x70726f7468313233ull; /* "proth123" */

@@ -71,11 +71,11 @@ limb 长度）决定了 lmmp_fibonacci_size_ 的取值。
 n <= FIB_TABLE_LIMIT 时仅写 1 个 limb。
 */
 
-#include "mparam.h"
 #include "impl/inlines.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+
 
 #define FIB_TABLE_LIMIT 93
 

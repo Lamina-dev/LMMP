@@ -23,10 +23,11 @@
 #ifndef __LMMP_PRIME_TABLE_H__
 #define __LMMP_PRIME_TABLE_H__
 
-#include "impl/lmmp_macro.h"
-#include "lmmp/numth.h"
-#include "impl/tmp_alloc.h"
 #include <math.h>
+
+#include "impl/lmmp_macro.h"
+#include "impl/tmp_alloc.h"
+#include "lmmp/numth.h"
 
 typedef uint64_t lmmp_bitset_t;
 typedef uint64_t* lmmp_bitset_p;

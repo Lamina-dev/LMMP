@@ -21,9 +21,9 @@
  */
 
 #include "impl/mul_hard.h"
-#include "mparam.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
 
 
 #define lmmp_mul_n_(dst, numa, numb, n)                    \

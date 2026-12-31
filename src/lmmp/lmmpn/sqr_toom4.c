@@ -21,8 +21,9 @@
  */
 
 #include "impl/mul_hard.h"
-#include "mparam.h"
 #include "lmmpn/toom_interp.h"
+#include "mparam.h"
+
 
 #define MAYBE_sqr_toom2 (SQR_TOOM44_THRESHOLD < 4 * SQR_TOOM33_THRESHOLD)
 #define MAYBE_sqr_toom4 (SQR_TOOM6_THRESHOLD >= 4 * SQR_TOOM44_THRESHOLD)

@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
 #include "impl/mul_ssa.h"
-#include "lmmp/lmmpn.h"
+#include "support/perf.h"
+
 
 static double bench_mul_mersenne_ssa(mp_size_t n, const bench_options *o) {
     mp_size_t rn = lmmp_ssa_next_mersenne_size_(n, 1);

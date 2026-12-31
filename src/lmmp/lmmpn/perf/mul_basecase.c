@@ -20,8 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
 #include "lmmp/lmmpn.h"
+#include "support/perf.h"
+
 
 static double bench_mul_basecase(mp_size_t a, mp_size_t b, const bench_options *o) {
     if (a < b) {

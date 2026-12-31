@@ -20,16 +20,16 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <stdlib.h>
+
 #include "cases.h"
-#include "impl/mul_ssa.h"
 #include "impl/inlines.h"
 #include "impl/mul_plan.h"
-#include "impl/tmp_alloc.h"
+#include "impl/mul_ssa.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
 
-#include <stdlib.h>
 
 #define MP_CANARY ((mp_limb_t)0xDEADBEEFCAFEBABEULL)
 

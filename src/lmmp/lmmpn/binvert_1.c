@@ -23,6 +23,7 @@
 #include "impl/inlines.h"
 #include "impl/trialdiv.h"
 
+
 /* from https://arxiv.org/abs/2204.04342 */
 
 const mp_byte_t lmmp_binv_tab_[128] = {

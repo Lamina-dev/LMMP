@@ -26,7 +26,6 @@
 #include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
 
-
 #define LMMP_MUL_HARD_MAX_N 19
 
 #define LMMP_DECL_MUL_HARD(n) \

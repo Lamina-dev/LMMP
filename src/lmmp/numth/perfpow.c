@@ -30,6 +30,7 @@
 #include "lmmp/numth.h"
 #include "numth/perfpow_internal.h"
 
+
 #define PERFPOW_MAX_FACTORS 256
 
 /* 记录原数中的幂次，最后统一除以最大幂次来重建底数。 */

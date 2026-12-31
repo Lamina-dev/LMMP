@@ -21,10 +21,9 @@
  */
 
 #include "impl/inlines.h"
-#include "impl/mul_plan.h"
 #include "impl/longlong.h"
+#include "impl/mul_plan.h"
 #include "impl/tmp_alloc.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 
 

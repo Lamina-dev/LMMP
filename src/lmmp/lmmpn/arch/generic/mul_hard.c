@@ -22,6 +22,7 @@
 
 #include "impl/mul_hard.h"
 
+
 /* 常量行程循环的完全展开提示: clang 用 #pragma unroll (行程数已知时
    无视代价模型强制全展开), gcc 用 #pragma GCC unroll 上界 (覆盖最大
    行程 37); 其余编译器退化为普通循环, 语义不变仅性能差异。 */

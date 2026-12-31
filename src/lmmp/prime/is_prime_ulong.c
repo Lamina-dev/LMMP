@@ -27,11 +27,11 @@
 #include "impl/prime_table.h"
 #include "impl/redc.h"
 #include "impl/trialdiv.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "prime/is_prime.h"
 #include "prime/prime_ctx_1.h"
+
 
 /*
     强伪素数第二阶段检查：v = b^d（蒙域）已算出。

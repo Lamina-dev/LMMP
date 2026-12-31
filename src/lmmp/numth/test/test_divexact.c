@@ -20,14 +20,15 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
-#include "lmmp/numth.h"
+#include <string.h>
+
 #include "cases.h"
 #include "impl/divexact.h"
+#include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
 #include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 /*
     精确除法验证：被除数经库乘法构造为 q*d（保证整除），各精确除法

@@ -34,13 +34,14 @@
         + 模幂参考
 */
 
-#include "mparam.h"
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
+#include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 32 位素数模幂参考
 static u64 modpow32(u64 base, u64 exp, u32 p) {

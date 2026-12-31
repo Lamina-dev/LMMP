@@ -24,8 +24,9 @@
    对比 lmmp_mul_toom93_unbalance_ 与 SSA。SSA 路径严格复现 mul_ 规则，
    na<6nb 用 lmmp_mul_ssa_，否则 lmmp_mul_ssa_unbalance_。 */
 
-#include "support/perf.h"
 #include "lmmp/lmmpn.h"
+#include "support/perf.h"
+
 
 typedef void (*mul_fn)(mp_ptr, mp_srcptr, mp_size_t, mp_srcptr, mp_size_t);
 

@@ -24,11 +24,11 @@
 #define __LMMP_POWMOD_H__
 
 #include "impl/lmmp_macro.h"
+#include "impl/longlong.h"
+#include "impl/mul_plan.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "impl/longlong.h"
 #include <mparam.h>
-#include "impl/mul_plan.h"
 
 /*
     记 R = B^n，m 为奇模数（n limb），ninv = -m^(-1) mod B^n。

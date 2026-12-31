@@ -24,7 +24,6 @@
 
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 
 

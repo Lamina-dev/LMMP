@@ -22,7 +22,7 @@
 
 #include "impl/longlong.h"
 #include "impl/mod_1.h"
-#include "lmmp/lmmpn.h"
+
 
 static inline mp_limb_t udiv_rnnd_preinv(mp_limb_t nh, mp_limb_t nl, mp_limb_t d, mp_limb_t bi) {
     mp_limb_t q, r;

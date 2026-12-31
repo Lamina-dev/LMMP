@@ -20,13 +20,22 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmp.h"
 #include <stdio.h>
 #include <stdlib.h>
-
 #if defined(LMMP_WINDOWS)
 #include <windows.h>
+#elif defined(LMMP_MACOS) || defined(LMMP_LINUX)
+#include <pthread.h>
+#elif defined(__STDC_NO_THREADS__)
+#error "Threads support is required for setting abort function"
+#else
+#include <threads.h>
+#endif
 
+#include "lmmp/lmmp.h"
+
+
+#if defined(LMMP_WINDOWS)
 static CRITICAL_SECTION abort_func_cs;
 static INIT_ONCE abort_cs_once = INIT_ONCE_STATIC_INIT;
 
@@ -48,8 +57,6 @@ static void abort_func_unlock(void) {
 }
 
 #elif defined(LMMP_MACOS) || defined(LMMP_LINUX)
-#include <pthread.h>
-
 static pthread_mutex_t abort_func_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 static void abort_func_lock(void) {
@@ -61,12 +68,6 @@ static void abort_func_unlock(void) {
 }
 
 #else
-#ifdef __STDC_NO_THREADS__
-#error "Threads support is required for setting abort function"
-#else
-#include <threads.h>
-#endif
-
 static mtx_t abort_func_mtx;
 static once_flag abort_func_init_flag = ONCE_FLAG_INIT;
 

@@ -22,8 +22,8 @@
 
 #include "impl/mul_hard.h"
 #include "impl/mul_plan.h"
-#include "mparam.h"
 #include "lmmpn/toom_interp.h"
+#include "mparam.h"
 
 
 /* sqr_toom8 递归可达的最大子问题规模（大数乘法引擎接管前） */
