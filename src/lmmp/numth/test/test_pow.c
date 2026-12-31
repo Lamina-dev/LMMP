@@ -29,12 +29,13 @@
       小指数乘法链重建（b^3==b*b*b）+ 位长区间
 */
 
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 32 位素数模幂参考（p < 2^32，u64 中间乘积不溢出）
 static u64 modpow32(u64 base, u64 exp, u32 p) {

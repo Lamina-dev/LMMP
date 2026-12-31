@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "support/perf.h"
+
 
 static double bench_powlo(mp_size_t n, const bench_options *o) {
     mp_ptr b = alloc_limbs(n), e = alloc_limbs(n), dst = alloc_limbs(n);

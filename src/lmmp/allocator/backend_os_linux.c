@@ -22,10 +22,10 @@
 
 #define _DEFAULT_SOURCE
 #include "impl/vmem.h"
-
 #if defined(LMMP_LINUX)
 #define LMMP_VMEM_RESERVE_FLAGS MAP_NORESERVE
 #include "backend_os_posix.h"
+
 
 /**
  * @brief 保留地址，撤销访问权限并丢弃原页内容。

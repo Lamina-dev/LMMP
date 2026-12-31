@@ -3,7 +3,7 @@
  *
  *  This file is part of LMMP.
  *
- *  This library is free software: you can redistribute it and/or modify it
+ *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
  *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
@@ -51,9 +51,10 @@ static bool gcd_tune_parse_rounds(void* opaque, const char* option, const char* 
 static void gcd_tune_noop(void* opaque) { (void)opaque; }
 
 /* 用同一对采样块的耗时比抵消频率漂移。0 表示该点缺少稳定读数。 */
-static bool gcd_tune_measure(mp_limb_t (*call)(void*), void* low_context, void* high_context,
-                            const lmmp_tune_options* options, gcd_tune_pair* pair, double* ratio) {
-    lmmp_tune_bench low = {.bind = gcd_tune_noop, .reset = gcd_tune_noop, .call = call, .context = low_context};
+static bool gcd_tune_measure_bound(void (*bind)(void*), mp_limb_t (*call)(void*),
+                                   void* low_context, void* high_context,
+                                   const lmmp_tune_options* options, gcd_tune_pair* pair, double* ratio) {
+    lmmp_tune_bench low = {.bind = bind, .reset = gcd_tune_noop, .call = call, .context = low_context};
     lmmp_tune_bench high = low;
     high.context = high_context;
     lmmp_tune_pair_trace trace;
@@ -71,6 +72,11 @@ static bool gcd_tune_measure(mp_limb_t (*call)(void*), void* low_context, void* 
     }
     *ratio = bench_aggregate(samples, options->samples, BENCH_MEDIAN);
     return isfinite(*ratio) && *ratio > 0;
+}
+
+static bool gcd_tune_measure(mp_limb_t (*call)(void*), void* low_context, void* high_context,
+                            const lmmp_tune_options* options, gcd_tune_pair* pair, double* ratio) {
+    return gcd_tune_measure_bound(gcd_tune_noop, call, low_context, high_context, options, pair, ratio);
 }
 
 static double gcd_tune_median(const double* ratios, unsigned rounds) {

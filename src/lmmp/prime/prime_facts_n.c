@@ -20,9 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <string.h>
+
 #include "impl/lmmp_macro.h"
 #include "prime/prime_ctx_n.h"
-#include <string.h>
+
 
 typedef prime_ctx_sprp1_entry_t fact_t;
 typedef prime_ctx_info_t info_t;

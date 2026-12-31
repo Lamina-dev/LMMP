@@ -22,6 +22,7 @@
 
 #include "lmmp/secret.h"
 
+
 static inline uint64_t rotl64(uint64_t x, int b) {
     b &= 63;
     return (x << b) | (x >> (64 - b));

@@ -23,6 +23,7 @@
 #ifndef __LMMP_IMPL_MAT22_MUL_H__
 #define __LMMP_IMPL_MAT22_MUL_H__
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
 
 /*
@@ -55,7 +56,7 @@ typedef struct {
  * @warning dst!=NULL, a!=NULL, b!=NULL, tp!=NULL, sep(dst,b), eqsep(dst,a),
  *          dst 各元素缓冲容量至少为 mx(a)+mx(b)+4
  */
-void lmmp_mat22_mul_(lmmp_mat22_t* dst, const lmmp_mat22_t* a, const lmmp_mat22_t* b, mp_ptr tp);
+LMMP_IMPL void lmmp_mat22_mul_(lmmp_mat22_t* dst, const lmmp_mat22_t* a, const lmmp_mat22_t* b, mp_ptr tp);
 
 /**
  * @brief 计算 D <- A*A（2x2 非负矩阵平方）
@@ -65,6 +66,6 @@ void lmmp_mat22_mul_(lmmp_mat22_t* dst, const lmmp_mat22_t* a, const lmmp_mat22_
  * @warning dst!=NULL, a!=NULL, tp!=NULL, eqsep(dst,a),
  *          dst 元素缓冲容量 >= 2*mx(a)+4
  */
-void lmmp_mat22_sqr_(lmmp_mat22_t* dst, const lmmp_mat22_t* a, mp_ptr tp);
+LMMP_IMPL void lmmp_mat22_sqr_(lmmp_mat22_t* dst, const lmmp_mat22_t* a, mp_ptr tp);
 
 #endif // __LMMP_IMPL_MAT22_MUL_H__

@@ -20,8 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "numth/ele_mul.h"
 #include "mparam.h"
+#include "numth/ele_mul.h"
+
 
 #define INSERTION_SORT_THRESHOLD 16
 

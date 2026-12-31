@@ -27,9 +27,6 @@
 #include "lmmp/numth.h"
 #include "mparam.h"
 
-#if defined(LMMP_TUNE)
-#include "tune/kernels.h"
-#endif
 
 #define BINVERT_SELF_CHECK(d, lo, hi) \
     LMMP_STATIC_ASSERT((u128)(d) * (((u128)(hi) << 64) | (u128)(lo)) == 1, #d ": inverse must satisfy d*inv == 1 mod B^2")
@@ -50,9 +47,7 @@ void lmmp_divexact_1_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_limb_t d, mp_li
     lmmp_param_assert(nn > 0);
     lmmp_debug_assert(dst != NULL && np != NULL);
     const bool use_residue = nn >= DIVEXACT_RESIDUE_THRESHOLD;
-#if defined(LMMP_TUNE)
-    lmmp_tune_divexact_1_used_residue = use_residue;
-#endif
+    LMMP_TUNE_RECORD(divexact_1_used_residue, use_residue);
     if (use_residue) {
         /* 将 d*dinv = 1 + hi*B 提升为 d*[dinv_hi|dinv] = 1 (mod B^2)。 */
         const mp_limb_t dinv_hi = -_umul64to64hi_(d, dinv) * dinv;
@@ -60,22 +55,6 @@ void lmmp_divexact_1_(mp_ptr dst, mp_srcptr np, mp_size_t nn, mp_limb_t d, mp_li
         return;
     }
 
-    mp_limb_t c = 0;
-    mp_limb_t l, s, lo, hi, q;
-    mp_size_t i;
-    for (i = 0; i < nn - 1; i++) {
-        s = np[i];
-        l = s - c;
-        c = l > s;
-        q = l * dinv;
-        dst[i] = q;
-        _umul64to128_(q, d, &lo, &hi);
-        c += hi;
-    }
-    s = np[i];
-    l = s - c;
-    c = l > s;
-    q = l * dinv;
-    dst[i] = q;
-    lmmp_debug_assert(c == 0);
+    mp_limb_t borrow = divexact_odd_1_basecase(dst, np, nn, d, dinv);
+    lmmp_debug_assert(borrow == 0);
 }

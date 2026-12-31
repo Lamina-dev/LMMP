@@ -20,27 +20,29 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#ifndef LMMP_VMEM_H
-#define LMMP_VMEM_H
+#ifndef __LMMP_VMEM_H__
+#define __LMMP_VMEM_H__
 
-#include "lmmp/lmmp.h"
 #include <stdbool.h>
+
+#include "impl/lmmp_macro.h"
+#include "lmmp/lmmp.h"
 
 typedef struct {
     mp_byte_t* data;
     size_t reserved;
 } lmmp_vmem_t;
 
-extern size_t lmmp_vmem_page_size;
+LMMP_IMPL extern size_t lmmp_vmem_page_size;
 
-LMMP_NORETURN void lmmp_mem_oom(size_t bytes);
-size_t lmmp_vmem_page_span(size_t bytes);
-size_t lmmp_vmem_os_init(void);
+LMMP_NORETURN LMMP_IMPL void lmmp_mem_oom(size_t bytes);
+LMMP_IMPL size_t lmmp_vmem_page_span(size_t bytes);
+LMMP_IMPL size_t lmmp_vmem_os_init(void);
 
 // 范围操作以硬件页为单位。提交前先保留地址。
-bool lmmp_vmem_map(lmmp_vmem_t* map, size_t bytes, bool committed);
-bool lmmp_vmem_commit(void* data, size_t bytes);
-bool lmmp_vmem_decommit(void* data, size_t bytes);
-void lmmp_vmem_release(lmmp_vmem_t map);
+LMMP_IMPL bool lmmp_vmem_map(lmmp_vmem_t* map, size_t bytes, bool committed);
+LMMP_IMPL bool lmmp_vmem_commit(void* data, size_t bytes);
+LMMP_IMPL bool lmmp_vmem_decommit(void* data, size_t bytes);
+LMMP_IMPL void lmmp_vmem_release(lmmp_vmem_t map);
 
 #endif

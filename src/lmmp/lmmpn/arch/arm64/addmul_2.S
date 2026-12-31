@@ -4,7 +4,7 @@
 //
 //  LMMP is free software: you can redistribute it and/or modify it
 //  under the terms of the GNU Lesser General Public License as
-//  published by the Free Software Foundation, either version 3 of
+//  published by the Free Software Foundation; either version 3 of
 //  the License, or (at your option) any later version.
 //
 //  This library is distributed in the hope that it will be useful,
@@ -13,7 +13,7 @@
 //  GNU Lesser General Public License for more details.
 //
 //  You should have received a copy of the GNU Lesser General Public
-//  License along with this library; if not, see
+//  License along with this library.  If not, see
 //  <https://www.gnu.org/licenses/>.
 //
 //  SPDX-License-Identifier: LGPL-3.0-or-later
@@ -32,7 +32,7 @@
 // ======================================
 // x4=v0, x5=v1, x12=cy0, x13=cy1, x6/x7/x16/x17=u window,
 // x8/x9/x10/x11=lo0/hi0/lo1/hi1 (+ x14 second-pair hi1), x14/x15=rp
-ASM_FUNC(lmmp_addmul_2_)
+ASM_API_FUNC(lmmp_addmul_2_)
 .p2align 2
 ASM_GSYM(lmmp_addmul_2_):
     ldp     x4, x5, [x3]                // v0, v1

@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -23,12 +23,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "lmmp/lmmpn.h"
+#include "impl/lmmp_macro.h"
 #include "impl/str_conv.h"
+#include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/runner.h"
 #include "tune/params.h"
+#include "tune/runner.h"
+
 
 /*
 Tune target: TO_STR_DIVIDE_THRESHOLD。
@@ -54,6 +56,7 @@ enum {
     MIN_N = 4, MAX_N = 256, STEP_N = 4, CANDIDATE_MIN = 3, CANDIDATE_MAX = MAX_N, CANDIDATE_STEP = 4,
     CANDIDATE_LAST = CANDIDATE_MIN + (CANDIDATE_MAX - CANDIDATE_MIN) / CANDIDATE_STEP * CANDIDATE_STEP
 };
+LMMP_STATIC_ASSERT(MAX_N <= TO_STR_BASEPOW_TUNE_STACK_MAX, "grid must fit the basecase stack buffer");
 
 typedef struct {
     mp_byte_t* dst;         /* 输出数字缓冲 */

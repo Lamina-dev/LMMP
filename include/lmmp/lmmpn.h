@@ -574,166 +574,35 @@ LMMP_API void lmmp_mul_toom62_unbalance_(mp_ptr dst, mp_srcptr numa, mp_size_t n
 LMMP_API void lmmp_mul_toom93_unbalance_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
 
 /**
- * @brief 计算满足 >=n 的最小费马/梅森乘法可行尺寸
- * @param n 输入的目标尺寸
- * @return 满足条件的SSA乘法最小尺寸
- */
-LMMP_API mp_size_t lmmp_fft_next_size_(mp_size_t n);
-
-/**
- * @brief 计算满足 >=n 的最小分治梅森乘法可行尺寸
- * @param n 输入的目标尺寸
- * @return 满足条件的分治梅森乘法最小尺寸
- * @note 梅森缓存和fft算法应该改用 lmmp_fft_next_size_
- */
-LMMP_API mp_size_t lmmp_mersenne_next_size_(mp_size_t n);
-
-/**
- * @brief 费马数模乘法 [dst,rn+1]=[numa,na]*[numb,nb] mod B^rn+1
- * @param dst 输出结果缓冲区，长度至少为 rn+1
- * @param rn 模运算的阶数参数，须为 FFT 可行尺寸（lmmp_fft_next_size_(rn)==rn）；
- *           rn = lmmp_fft_next_size_((na + nb + 1) >> 1) 为可容纳乘积的推荐最小值
- * @param numa 第一个输入操作数，长度为 na
+ * @brief SSA 乘法运算 [dst,na+nb] = [numa,na] * [numb,nb]
+ * @param dst 输出结果缓冲区，长度至少为 na + nb
+ * @param numa 第一个操作数指针，长度为 na
  * @param na 第一个操作数的 limb 长度
- * @param numb 第二个输入操作数，长度为 nb
+ * @param numb 第二个操作数指针，长度为 nb
  * @param nb 第二个操作数的 limb 长度
- * @warning eqsep(dst,[numa|numb]), 0<=[numa,na]<2*B^rn, 0<=[numb,nb]<2*B^rn, lmmp_fft_next_size_(rn)==rn,
- *          dst!=NULL, numa!=NULL, numb!=NULL
- * @note 如果[numa,na]==[numb,nb]，请使用lmmp_sqr_fermat_函数，此函数不会检查操作数是否一致并跳转到lmmp_sqr_fermat_函数
- * @return 无返回值，结果存储在dst中
+ * @warning 0 < nb <= na, sep(dst,[numa|numb]), dst!=NULL, numa!=NULL, numb!=NULL
  */
-LMMP_API void lmmp_mul_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
+LMMP_API void lmmp_mul_ssa_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
 
 /**
- * @brief FFT 梅森数模乘法 [dst,rn] = [numa,na]*[numb,nb] mod B^rn-1
- * @param dst 输出结果缓冲区，长度至少为 rn
- * @param rn 模运算的阶数参数，须为 FFT 可行尺寸（lmmp_fft_next_size_(rn)==rn）；
- *           rn = lmmp_fft_next_size_((na + nb + 1) >> 1) 为可容纳乘积的推荐最小值
- * @param numa 第一个输入操作数，长度为 na
- * @param na 第一个操作数的 limb 长度
- * @param numb 第二个输入操作数，长度为 nb
- * @param nb 第二个操作数的 limb 长度
- * @warning eqsep(dst,[numa|numb]), 0<=[numa,na]<B^rn, 0<=[numb,nb]<B^rn, lmmp_fft_next_size_(rn)==rn,
- *          dst!=NULL, numa!=NULL, numb!=NULL
- * @note 如果[numa,na]==[numb,nb]，请使用lmmp_sqr_mersenne_fft_函数，此函数不会检查操作数是否一致并跳转到lmmp_sqr_mersenne_fft_函数
- * @return 无返回值，结果存储在dst中
- */
-LMMP_API void lmmp_mul_mersenne_fft_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
-
-/**
- * @brief 分治梅森数模乘法 [dst,rn] = [numa,na]*[numb,nb] mod B^rn-1
- * @param dst 输出结果缓冲区，长度至少为 rn
- * @param rn 模运算的阶数参数
- * @param numa 第一个输入操作数，长度为 na
- * @param na 第一个操作数的 limb 长度
- * @param numb 第二个输入操作数，长度为 nb
- * @param nb 第二个操作数的 limb 长度
- * @warning sep(dst,[numa|numb]), 0<=[numa,na]<B^rn, 0<=[numb,nb]<B^rn, na+nb>rn/2, dst!=NULL, numa!=NULL, numb!=NULL
- * @note 如果[numa,na]==[numb,nb]，请使用lmmp_sqr_mersenne_dc_函数，此函数不会检查操作数是否一致并跳转到lmmp_sqr_mersenne_dc_函数
- * @return 无返回值，结果存储在dst中
- */
-LMMP_API void lmmp_mul_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
-
-/**
- * @brief 梅森数模乘法 [dst,rn] = [numa,na]*[numb,nb] mod B^rn-1
- * @param dst 输出结果缓冲区，长度至少为 rn
- * @param rn 模运算的阶数参数，任意正尺寸均可（未对齐 fft 可行尺寸时回落 dc）；
- *           rn = lmmp_fft_next_size_((na + nb + 1) >> 1) 为进入 fft 档的推荐最小值
- * @param numa 第一个输入操作数，长度为 na
- * @param na 第一个操作数的 limb 长度
- * @param numb 第二个输入操作数，长度为 nb
- * @param nb 第二个操作数的 limb 长度
- * @warning sep(dst,[numa|numb]), 0<=[numa,na]<B^rn, 0<=[numb,nb]<B^rn, dst!=NULL, numa!=NULL, numb!=NULL
- * @note na/nb 大小序不限（内部按交换律规范化为 nb<=na）；rn 对齐粒度不限
- *      （未达 fft 可行尺寸时即使超过阈值也回落 dc）；小操作数（na+nb<=rn/2）直接
- *      普通乘法+补零返回，不进入 fft/dc 档；
- *       如果[numa,na]==[numb,nb]，请使用lmmp_sqr_mersenne_函数，此函数不会检查操作数是否一致并跳转到lmmp_sqr_mersenne_函数；
- * @return 无返回值，结果存储在dst中
- */
-LMMP_API void lmmp_mul_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
-
-/**
- * @brief SSA FFT 版费马数模平方 [dst,rn+1]=[numa,na]^2 mod B^rn+1
- * @param dst 输出结果缓冲区，长度至少为 rn+1
- * @param rn 模运算的阶数参数，须为 FFT 可行尺寸（lmmp_fft_next_size_(rn)==rn）；
- *           rn = lmmp_fft_next_size_((2*na + 1) >> 1) 为可容纳乘积的推荐最小值
- * @param numa 操作数，长度为 na
- * @param na 操作数的 limb 长度
- * @warning eqsep(dst,numa), 0<=[numa,na]<2*B^rn, lmmp_fft_next_size_(rn)==rn, dst!=NULL, numa!=NULL
- * @return 无返回值，结果存储在dst中
- */
-LMMP_API void lmmp_sqr_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
-
-/**
- * @brief FFT 梅森数模平方 [dst,rn] = [numa,na]^2 mod B^rn-1
- * @param dst 输出结果缓冲区，长度至少为 rn
- * @param rn 模运算的阶数参数，须为 FFT 可行尺寸（lmmp_fft_next_size_(rn)==rn）；
- *           rn = lmmp_fft_next_size_((2*na + 1) >> 1) 为可容纳乘积的推荐最小值
- * @param numa 输入操作数，长度为 na
- * @param na 输入操作数的 limb 长度
- * @warning eqsep(dst,numa), 0<=[numa,na]<B^rn, lmmp_fft_next_size_(rn)==rn, dst!=NULL, numa!=NULL
- * @return 无返回值，结果存储在dst中
- */
-LMMP_API void lmmp_sqr_mersenne_fft_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
-
-/**
- * @brief 分治梅森数模平方 [dst,rn] = [numa,na]^2 mod B^rn-1
- * @param dst 输出结果缓冲区，长度至少为 rn
- * @param rn 模运算的阶数参数
- * @param numa 输入操作数，长度为 na
- * @param na 输入操作数的 limb 长度
- * @warning sep(dst,numa), 0<=[numa,na]<B^rn, 4*na>rn, dst!=NULL, numa!=NULL
- * @return 无返回值，结果存储在dst中
- */
-LMMP_API void lmmp_sqr_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
-
-/**
- * @brief 梅森数模平方 [dst,rn] = [numa,na]^2 mod B^rn-1
- * @param dst 输出结果缓冲区，长度至少为 rn
- * @param rn 模运算的阶数参数，任意正尺寸均可（未对齐 fft 可行尺寸时回落 dc）；
- *        rn = lmmp_fft_next_size_((2*na + 1) >> 1) 为进入 fft 档的推荐最小值
- * @param numa 输入操作数，长度为 na
- * @param na 输入操作数的 limb 长度
- * @warning sep(dst,numa), 0<=[numa,na]<B^rn, dst!=NULL, numa!=NULL
- * @note 小操作数（4*na<=rn）直接普通平方+补零返回，不进入 fft/dc 档
- * @return 无返回值，结果存储在dst中
- */
-LMMP_API void lmmp_sqr_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
-
-/**
- * @brief FFT乘法运算 [dst,na+nb] = [numa,na] * [numb,nb]
- * @param dst 输出结果缓冲区，长度至少为 na+nb
- * @param numa 第一个输入操作数，长度为 na
- * @param na 第一个操作数的 limb 长度
- * @param numb 第二个输入操作数，长度为 nb
- * @param nb 第二个操作数的 limb 长度
- * @warning ???<=nb<=na, sep(dst,[numa|numb]), dst!=NULL, numa!=NULL, numb!=NULL
- * @return 无返回值，结果存储在dst中
- */
-LMMP_API void lmmp_mul_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
-
-/**
- * @brief FFT平方运算 [dst,2*na] = [numa,na]^2
- * @param dst 输出结果缓冲区，长度至少为 2*na
+ * @brief SSA 平方运算 [dst,2*na] = [numa,na]^2
+ * @param dst 输出结果缓冲区，长度至少为 2 * na
  * @param numa 输入操作数指针，长度为 na
  * @param na 输入操作数的 limb 长度
- * @warning ???<=na, sep(dst,numa), dst!=NULL, numa!=NULL
- * @return 无返回值，结果存储在dst中
+ * @warning na > 0, sep(dst,numa), dst!=NULL, numa!=NULL
  */
-LMMP_API void lmmp_sqr_fft_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
+LMMP_API void lmmp_sqr_ssa_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
 
 /**
- * @brief FFT不平衡乘法运算 [dst,na+nb] = [numa,na] * [numb,nb]
- * @param dst 输出结果缓冲区，长度至少为 na+nb
- * @param hn FFT模域参数
- * @param numa 第一个输入操作数，长度为 na
+ * @brief SSA 不平衡乘法运算 [dst,na+nb] = [numa,na] * [numb,nb]
+ * @param dst 输出结果缓冲区，长度至少为 na + nb
+ * @param numa 第一个操作数指针，长度为 na
  * @param na 第一个操作数的 limb 长度
- * @param numb 第二个输入操作数，长度为 nb
+ * @param numb 第二个操作数指针，长度为 nb
  * @param nb 第二个操作数的 limb 长度
- * @warning ???<=nb<=na, na>=3*nb, sep(dst,[numa|numb]), dst!=NULL, numa!=NULL, numb!=NULL
- * @return 无返回值，结果存储在dst中
+ * @warning 0 < nb, na >= 3*nb, sep(dst,[numa|numb]), dst!=NULL, numa!=NULL, numb!=NULL
  */
-LMMP_API void lmmp_mul_fft_unbalance_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
+LMMP_API void lmmp_mul_ssa_unbalance_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
 
 /**
  * @brief 平方操作 [dst,2*na] = [numa,na]^2
@@ -826,16 +695,14 @@ LMMP_API void lmmp_mullo_dc_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_ptr 
 LMMP_API void lmmp_sqrlo_dc_(mp_ptr dst, mp_srcptr numa, mp_ptr tp, mp_size_t n);
 
 /**
- * @brief 低位FFT乘法 [dst,n] = [numa,n] * [numb,n] mod B^n
+ * @brief 低位 SSA 乘法 [dst,n] = [numa,n] * [numb,n] mod B^n
  * @param dst 输出结果缓冲区，长度至少为 n
- * @param numa 第一个输入操作数，长度为 n
- * @param numb 第二个输入操作数，长度为 n
- * @param scratch 临时缓冲区，长度至少为 2*n
- * @param n 缓冲区 limb 长度
- * @warning ???<n, sep(scratch,[numa|numb]), eqsep(dst,scratch)
- * @return 无返回值，结果存储在dst中，[dst,n]=[numa,n] * [numb,n] mod B^n
+ * @param numa 第一个操作数指针，长度为 n
+ * @param numb 第二个操作数指针，长度为 n
+ * @param n 操作数与截断长度（limb）
+ * @warning n > 0, eqsep(dst,[numa|numb]), dst!=NULL, numa!=NULL, numb!=NULL
  */
-LMMP_API void lmmp_mullo_fft_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n, mp_ptr scratch);
+LMMP_API void lmmp_mullo_ssa_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n);
 
 /**
  * @brief 1阶逆元计算 (inv1)

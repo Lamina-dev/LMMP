@@ -215,37 +215,37 @@ struct lmmp_prime_n_ctx_t {
 /**
  * @brief 进入 nn>=3 检验入口：绑定时校验指针与长度，非绑定时按方案 B 重置当前状态
  */
-void prime_ctx_enter_n_(lmmp_prime_n_ctx_t* ctx, mp_srcptr np, mp_size_t nn);
+LMMP_IMPL void prime_ctx_enter_n_(lmmp_prime_n_ctx_t* ctx, mp_srcptr np, mp_size_t nn);
 
 /**
  * @brief 记录合数结论（保留已有单项数学性质）
  */
-void prime_ctx_record_composite_(lmmp_prime_n_ctx_t* ctx);
+LMMP_IMPL void prime_ctx_record_composite_(lmmp_prime_n_ctx_t* ctx);
 
 /**
  * @brief 记录概率性素数结论和本次追加的短基底、全域随机 MR 轮数
  */
-void prime_ctx_record_probable_(lmmp_prime_n_ctx_t* ctx, int r1, int rn);
+LMMP_IMPL void prime_ctx_record_probable_(lmmp_prime_n_ctx_t* ctx, int r1, int rn);
 
 /**
  * @brief 记录从 prime_short_table[start_pi] 开始至 bound 的试除结果
  */
-void prime_ctx_record_sieved_(lmmp_prime_n_ctx_t* ctx, mp_qlimb_t start_pi, mp_qlimb_t bound);
+LMMP_IMPL void prime_ctx_record_sieved_(lmmp_prime_n_ctx_t* ctx, mp_qlimb_t start_pi, mp_qlimb_t bound);
 
 /**
  * @brief 对已进入上下文的多 limb 奇数试除，发现因子时记录合数并返回 true
  */
-bool prime_ctx_trial_n_(lmmp_prime_n_ctx_t* ctx, mp_srcptr np, mp_size_t nn);
+LMMP_IMPL bool prime_ctx_trial_n_(lmmp_prime_n_ctx_t* ctx, mp_srcptr np, mp_size_t nn);
 
 /**
  * @brief 记录当前整数是否为完全平方数
  */
-void prime_ctx_record_square_(lmmp_prime_n_ctx_t* ctx, bool is_sq);
+LMMP_IMPL void prime_ctx_record_square_(lmmp_prime_n_ctx_t* ctx, bool is_sq);
 
 /**
  * @brief 记录 v2(n-1)
  */
-void prime_ctx_record_v2_nm1_(lmmp_prime_n_ctx_t* ctx, mp_bitcnt_t v2);
+LMMP_IMPL void prime_ctx_record_v2_nm1_(lmmp_prime_n_ctx_t* ctx, mp_bitcnt_t v2);
 
 /* 仅供已进入绑定多 limb 上下文的检验路径使用。 */
 typedef struct {
@@ -253,22 +253,22 @@ typedef struct {
     const prime_ctx_sprp1_entry_t* other;
 } prime_ctx_refine_t;
 
-prime_ctx_sprp1_entry_t prime_ctx_infer_(const prime_ctx_info_t* cur, mp_limb_t base,
+LMMP_IMPL prime_ctx_sprp1_entry_t prime_ctx_infer_(const prime_ctx_info_t* cur, mp_limb_t base,
                                          prime_ctx_refine_t* pending);
-void prime_ctx_refine_(lmmp_prime_n_ctx_t* ctx, const prime_ctx_refine_t* pending,
+LMMP_IMPL void prime_ctx_refine_(lmmp_prime_n_ctx_t* ctx, const prime_ctx_refine_t* pending,
                        const prime_ctx_sprp1_entry_t* product);
-bool prime_ctx_merge_(lmmp_prime_n_ctx_t* ctx, prime_ctx_sprp1_entry_t e);
-unsigned prime_ctx_jacobi_(const prime_ctx_info_t* cur, mp_limb_t base);
+LMMP_IMPL bool prime_ctx_merge_(lmmp_prime_n_ctx_t* ctx, prime_ctx_sprp1_entry_t e);
+LMMP_IMPL unsigned prime_ctx_jacobi_(const prime_ctx_info_t* cur, mp_limb_t base);
 
 /**
  * @brief 记录单 limb 基底强测试结果（失败时同步记为合数，不覆盖其余性质）
  */
-void prime_ctx_record_sprp_1_(lmmp_prime_n_ctx_t* ctx, mp_limb_t base, bool pass);
+LMMP_IMPL void prime_ctx_record_sprp_1_(lmmp_prime_n_ctx_t* ctx, mp_limb_t base, bool pass);
 
 /**
  * @brief 记录强 Lucas 标准版与 BFW 加强版结果（传 -1 表示该项本次未确定）
  */
-void prime_ctx_record_lucas_(lmmp_prime_n_ctx_t* ctx, int std_ok, int bfw_ok);
+LMMP_IMPL void prime_ctx_record_lucas_(lmmp_prime_n_ctx_t* ctx, int std_ok, int bfw_ok);
 
 /**
  * @brief 计算可以跳过的试除上界，仅用于分派，可能包含未经验证的提示
@@ -291,16 +291,16 @@ static inline bool prime_ctx_want_bfw_(const lmmp_prime_n_ctx_t* ctx) {
 /**
  * @brief 准备 nn>=3 上下文的蒙域、短除与 n-1 分解缓存
  */
-void prime_ctx_prepare_n_(lmmp_prime_n_ctx_t* ctx, mp_srcptr np, mp_size_t nn);
+LMMP_IMPL void prime_ctx_prepare_n_(lmmp_prime_n_ctx_t* ctx, mp_srcptr np, mp_size_t nn);
 
 /**
  * @brief 确保全域滑窗奇次幂表缓存至少可容纳 ppn 个 limb
  */
-mp_ptr prime_ctx_ensure_pp_(lmmp_prime_n_ctx_t* ctx, mp_size_t ppn);
+LMMP_IMPL mp_ptr prime_ctx_ensure_pp_(lmmp_prime_n_ctx_t* ctx, mp_size_t ppn);
 
 /**
  * @brief 已完成 prime_ctx_enter_n_ 的 1 limb 基底强测试内部入口（供 prove_prime_n_ 复用）
  */
-bool lmmp_ipn_sprp_1_entered_(mp_srcptr np, mp_size_t nn, mp_limb_t base, lmmp_prime_n_ctx_t* ctx);
+LMMP_IMPL bool lmmp_ipn_sprp_1_entered_(mp_srcptr np, mp_size_t nn, mp_limb_t base, lmmp_prime_n_ctx_t* ctx);
 
 #endif /* __LMMP_PRIME_CTX_N_H__ */

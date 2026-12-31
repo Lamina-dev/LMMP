@@ -13,7 +13,7 @@
 //  GNU Lesser General Public License for more details.
 //
 //  You should have received a copy of the GNU Lesser General Public
-//  License along with this library; if not, see
+//  License along with this library.  If not, see
 //  <https://www.gnu.org/licenses/>.
 //
 //  SPDX-License-Identifier: LGPL-3.0-or-later
@@ -52,7 +52,7 @@
 // ======================================
 // lmmp_mod_1s_2p_
 // ======================================
-ASM_FUNC(lmmp_mod_1s_2p_)
+ASM_IMPL_FUNC(lmmp_mod_1s_2p_)
 .p2align 4
 ASM_GSYM(lmmp_mod_1s_2p_):
     push    rbp

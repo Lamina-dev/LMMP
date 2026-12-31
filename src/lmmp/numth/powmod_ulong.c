@@ -20,10 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/inlines.h"
 #include "impl/longlong.h"
 #include "impl/redc.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
 

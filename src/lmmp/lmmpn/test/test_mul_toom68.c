@@ -26,12 +26,13 @@
    3) 新阈值边界（MUL_TOOM6H/8H、SQR_TOOM6/8 的 ±1 经完整分派）
    4) 极端输入（全 1 / 全 FF） */
 
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 static void fill_pattern(mp_ptr p, size_t n, mp_limb_t pat) {
     for (size_t i = 0; i < n; ++i) p[i] = pat;

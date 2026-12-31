@@ -22,11 +22,11 @@
 
 #include <math.h>
 
-#include "numth/ele_mul.h"
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "impl/prime_table.h"
+#include "mparam.h"
+#include "numth/ele_mul.h"
 
 
 static inline mp_size_t fac_size_lower(mp_hlimb_t n) {

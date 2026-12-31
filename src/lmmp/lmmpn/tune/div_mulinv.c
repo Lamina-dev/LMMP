@@ -26,8 +26,9 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
-#include "tune/runner.h"
 #include "tune/params.h"
+#include "tune/runner.h"
+
 
 /*
 Tune target: DIV_MULINV_L_THRESHOLD, DIV_MULINV_N_THRESHOLD。
@@ -43,7 +44,7 @@ Oracle: 两种商与余数和完整入口相符。
    L 扫描固定 N=1（na<2 恒假）隔离 nb 条件；N 扫描固定 L=6（nb>=64 恒假）隔离 na 条件，
    形状保 na>=2nb（divide 契约）。两路直调内核：low=divide_（DIV_DIVIDE 默认），
    high=inv_prediv_+div_mulinv_（prediv 计入，与部署同形）。mulinv 内部
-   MODM/CACHE/MUL_FFT 均不绑定、沿默认梯子，无同阈值递归，sub_n=0。
+   MODM/CACHE/MUL_SSA 均不绑定、沿默认梯子，无同阈值递归，sub_n=0。
    末尾对 (L_rec,N_rec) 与现值做联合复核。截断分支（lmmp_div_ 内只比较 nq 与 DIV_MULINV_N_THRESHOLD，
    不看 DIV_MULINV_L_THRESHOLD）不在本程序测量域，输出注记。 */
 enum {
@@ -334,7 +335,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
     tune_state* state = opaque;
     lmmp_tune_verbosef(options, "# low=divide_ direct (DIV_DIVIDE default=%llu); high=inv_prediv_+div_mulinv_ (prediv timed)\n",
                        (unsigned long long)lmmp_tune_DIV_DIVIDE_THRESHOLD);
-    lmmp_tune_verbosef(options, "# MODM/CACHE/MUL_FFT unbound (default ladder); truncated branch of lmmp_div_ not covered here\n");
+    lmmp_tune_verbosef(options, "# MODM/CACHE/MUL_SSA unbound (default ladder); truncated branch of lmmp_div_ not covered here\n");
     if (scan_l_axis(state, options, progress) != EXIT_SUCCESS ||
         scan_n_axis(state, options, progress) != EXIT_SUCCESS)
         return EXIT_FAILURE;

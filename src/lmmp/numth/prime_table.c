@@ -20,8 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/prime_table.h"
 #include "impl/lmmp_macro.h"
+#include "impl/prime_table.h"
 
 
 /*

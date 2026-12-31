@@ -23,9 +23,9 @@
 #ifndef __LMMP_NUMTH_TRIALDIV_INTERNAL_H__
 #define __LMMP_NUMTH_TRIALDIV_INTERNAL_H__
 
+#include "impl/lmmp_macro.h"
 #include "impl/mod_1.h"
 #include "impl/trialdiv.h"
-
 
 /* 进程共享：块内全部字段在建块时一次算齐，已开放的块永不改写。 */
 typedef struct trialdiv_blk {
@@ -44,7 +44,7 @@ typedef struct trialdiv_blk {
  * @warning cnt > 1, cnt <= PRIME_SHORT_TABLE_SIZE, blks_out != NULL, gm_out != NULL
  * @return 覆盖 [1, cnt) 所需的前缀块数 un（un >= 1）
  */
-mp_qlimb_t lmmp_trialdiv_prepare_blocks_(
+LMMP_IMPL mp_qlimb_t lmmp_trialdiv_prepare_blocks_(
     mp_qlimb_t cnt, const trialdiv_blk** blks_out, const trialdiv_gm64** gm_out
 );
 

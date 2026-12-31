@@ -23,10 +23,12 @@
 #ifndef __LMMP_TMP_ALLOC_H__
 #define __LMMP_TMP_ALLOC_H__
 
-#include "lmmp/lmmp.h"
 #include <stdbool.h>
 
-LMMP_NORETURN void lmmp_mem_oom(size_t bytes);
+#include "impl/lmmp_macro.h"
+#include "lmmp/lmmp.h"
+
+LMMP_NORETURN LMMP_IMPL void lmmp_mem_oom(size_t bytes);
 
 static inline size_t lmmp_alloc_bytes(size_t count, size_t width) {
     if (width == 0 || count > SIZE_MAX / width)
@@ -47,22 +49,22 @@ typedef struct {
  *          （素数位图、试除表、十进制幂表）的申请、扩容和释放由各自的表锁串行化。
  * @return 返回缓冲区起点。扩容保留起点和已有数据，新提供的空间初始为零。
  */
-void* lmmp_grow_hardware_buffer(lmmp_hardware_buffer_t* buffer, size_t bytes, size_t capacity);
+LMMP_IMPL void* lmmp_grow_hardware_buffer(lmmp_hardware_buffer_t* buffer, size_t bytes, size_t capacity);
 
 /**
  * @brief 释放整个定容缓冲区并清空状态。允许释放零初始化的缓冲区。
  */
-void lmmp_free_hardware_buffer(lmmp_hardware_buffer_t* buffer);
+LMMP_IMPL void lmmp_free_hardware_buffer(lmmp_hardware_buffer_t* buffer);
 
 /**
  * @brief 直接从操作系统取得初始为零的内存。
  */
-void* lmmp_alloc_hardware(size_t bytes);
+LMMP_IMPL void* lmmp_alloc_hardware(size_t bytes);
 
 /**
  * @brief 归还 OS 直配的内存，bytes 为申请时的字节数。
  */
-void lmmp_free_hardware(void* data, size_t bytes);
+LMMP_IMPL void lmmp_free_hardware(void* data, size_t bytes);
 
 struct lmmp_temp_block;
 
@@ -73,17 +75,17 @@ typedef struct lmmp_temp_marker {
     bool active;
 } lmmp_temp_marker_t;
 
-void lmmp_temp_init(void);
-void lmmp_temp_deinit(void);
-void* lmmp_temp_alloc(lmmp_temp_marker_t* marker, size_t bytes);
-void lmmp_temp_release(lmmp_temp_marker_t* marker);
+LMMP_IMPL void lmmp_temp_init(void);
+LMMP_IMPL void lmmp_temp_deinit(void);
+LMMP_IMPL void* lmmp_temp_alloc(lmmp_temp_marker_t* marker, size_t bytes);
+LMMP_IMPL void lmmp_temp_release(lmmp_temp_marker_t* marker);
 
 /**
  * @brief 申请需要独立于 TEMP 作用域归还的工作区。
  * @note 工作区须由申请的线程归还。
  */
-void* lmmp_temp_alloc_independent(size_t bytes);
-void lmmp_temp_free_independent(void* ptr);
+LMMP_IMPL void* lmmp_temp_alloc_independent(size_t bytes);
+LMMP_IMPL void lmmp_temp_free_independent(void* ptr);
 
 #define TEMP_INDEPENDENT_TYPE(n, type) ((type*)lmmp_temp_alloc_independent(lmmp_alloc_bytes((n), sizeof(type))))
 

@@ -21,8 +21,8 @@
  */
 
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
 
 
 mp_limb_t lmmp_div_basecase_(

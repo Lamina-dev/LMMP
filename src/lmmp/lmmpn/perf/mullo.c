@@ -20,8 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
 #include "lmmp/lmmpn.h"
+#include "support/perf.h"
+
 
 static double bench_mullo_basecase(mp_size_t n, const bench_options *o) {
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n), d = alloc_limbs(n);
@@ -60,16 +61,15 @@ static double bench_mullo_dc(mp_size_t n, const bench_options *o) {
     return us;
 }
 
-static double bench_mullo_fft(mp_size_t n, const bench_options *o) {
-    mp_ptr a = alloc_limbs(n), b = alloc_limbs(n), d = alloc_limbs(n), tp = alloc_limbs(2 * n);
+static double bench_mullo_ssa(mp_size_t n, const bench_options *o) {
+    mp_ptr a = alloc_limbs(n), b = alloc_limbs(n), d = alloc_limbs(n);
     fill_random(a, n, 0x120e3489bc9ull + n);
     fill_random(b, n, 0x92cab5432219ull + n * 3);
     double us;
-    BENCH_MEASURE(us, o, lmmp_mullo_fft_(d, a, b, n, tp););
+    BENCH_MEASURE(us, o, lmmp_mullo_ssa_(d, a, b, n););
     lmmp_free(a);
     lmmp_free(b);
     lmmp_free(d);
-    lmmp_free(tp);
     return us;
 }
 
@@ -90,7 +90,7 @@ static void run_mullo(void) {
     }
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
         mp_size_t n = SZ[i];
-        report_n("mullo_fft", n, bench_mullo_fft(n, &bench_default), n * n * 8.0);
+        report_n("mullo_ssa", n, bench_mullo_ssa(n, &bench_default), n * n * 8.0);
     }
 }
 

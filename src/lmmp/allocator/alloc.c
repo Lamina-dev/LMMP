@@ -20,8 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/tmp_alloc.h"
 #include <stdlib.h>
+
+#include "impl/tmp_alloc.h"
+
 
 void* lmmp_alloc(size_t size) {
     lmmp_param_assert(size > 0);

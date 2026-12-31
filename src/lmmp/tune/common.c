@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -20,14 +20,14 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "tune/common.h"
-
 #include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "support/perf.h"
+#include "tune/common.h"
+
 
 static volatile mp_limb_t lmmp_tune_sink;
 

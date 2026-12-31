@@ -1,3 +1,0 @@
-LIBRARY lmmp
-EXPORTS
-    lmmp_divexact_2_

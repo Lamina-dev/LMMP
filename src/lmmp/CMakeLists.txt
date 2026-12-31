@@ -37,7 +37,6 @@ set(tune_mparam "#ifndef LMMP_MPARAM_H\n#define LMMP_MPARAM_H\n")
 set(param_names)
 set(asm_sources)
 set(library_sources)
-set(public_exports)
 set(tune_param_includes)
 foreach(module IN LISTS LMMP_MODULES)
     file(GLOB ${module}_sources CONFIGURE_DEPENDS "${module}/*.c")
@@ -47,9 +46,6 @@ foreach(module IN LISTS LMMP_MODULES)
     file(GLOB module_asm CONFIGURE_DEPENDS "${module}/arch/${LMMP_BACKEND}/*.S")
     if(module_asm)
         list(APPEND asm_sources ${module_asm})
-        if(LMMP_TARGET_SYSTEM STREQUAL "WIN" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${module}/arch/extern.def")
-            list(APPEND public_exports "${module}/arch/extern.def")
-        endif()
     else()
         file(GLOB module_generic CONFIGURE_DEPENDS "${module}/arch/generic/*.c")
         list(APPEND library_sources ${module_generic})
@@ -85,11 +81,25 @@ file(GENERATE OUTPUT "${LMMP_GENERATED_DIR}/mparam.h" CONTENT "${mparam}")
 file(GENERATE OUTPUT "${LMMP_TUNE_GENERATED_DIR}/mparam.h" CONTENT "${tune_mparam}")
 
 function(lmmp_shared_library target output_name)
-    add_library(${target} SHARED ${library_sources} ${ARGN})
-    set_target_properties(${target} PROPERTIES OUTPUT_NAME "${output_name}")
+    cmake_parse_arguments(LIB "INTERNAL;TUNE" "" "" ${ARGN})
+    add_library(${target} SHARED ${library_sources})
+    set_target_properties(${target} PROPERTIES
+        OUTPUT_NAME "${output_name}"
+        C_VISIBILITY_PRESET hidden)
+    if(LIB_INTERNAL OR LIB_TUNE)
+        set_target_properties(${target} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+        target_compile_definitions(${target} PRIVATE LMMP_INTERNAL_BUILD INTERFACE LMMP_INTERNAL_USE)
+    endif()
+    if(LIB_TUNE)
+        target_sources(${target} PRIVATE tune/params.c tune/kernels.c)
+        target_compile_definitions(${target} PRIVATE LMMP_TUNE)
+        set(params_dir "${LMMP_TUNE_GENERATED_DIR}")
+    else()
+        set(params_dir "${LMMP_GENERATED_DIR}")
+    endif()
     target_include_directories(${target}
         PUBLIC "${PROJECT_SOURCE_DIR}/include"
-        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${LMMP_GENERATED_DIR}")
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${params_dir}")
     target_compile_definitions(${target} PRIVATE
         LMMP_VERSION_STR="${LIBLMMP_VERSION}")
     if(LMMP_TARGET_SYSTEM STREQUAL "WIN")
@@ -103,10 +113,9 @@ function(lmmp_shared_library target output_name)
     target_compile_definitions(${target} PRIVATE LMMP_BUILD_TYPE_STR="${_lmmp_profile}")
 endfunction()
 
-lmmp_shared_library(liblmmp lmmp ${public_exports})
+lmmp_shared_library(liblmmp lmmp)
 add_library(lmmp ALIAS liblmmp)
 set_target_properties(liblmmp PROPERTIES
-    C_VISIBILITY_PRESET hidden
     VERSION ${LIBLMMP_VERSION}
     SOVERSION 1)
 get_target_property(_lmmp_catalog_profile liblmmp LMMP_BUILD_TYPE)
@@ -121,52 +130,12 @@ if(LMMP_OUTPUT_DIR)
         VERBATIM)
 endif()
 
-lmmp_shared_library(liblmmp_internal lmmp_internal)
-set_target_properties(liblmmp_internal PROPERTIES
-    C_VISIBILITY_PRESET default
-    EXCLUDE_FROM_ALL TRUE)
-target_compile_definitions(liblmmp_internal PRIVATE LMMP_INTERNAL_BUILD)
-target_compile_definitions(liblmmp_internal INTERFACE LMMP_INTERNAL_USE)
-get_target_property(_lmmp_catalog_profile liblmmp_internal LMMP_BUILD_TYPE)
-lmmp_catalog_target(liblmmp_internal library core "${_lmmp_catalog_profile}" "${_lmmp_catalog_source}" excluded)
-if(LMMP_TARGET_SYSTEM STREQUAL "WIN")
-    if(CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
-        set_target_properties(liblmmp_internal PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-    else()
-        target_link_options(liblmmp_internal PRIVATE -Wl,--export-all-symbols)
-    endif()
-endif()
-
-add_library(liblmmp_tune_internal SHARED ${library_sources} tune/params.c tune/kernels.c)
-set_target_properties(liblmmp_tune_internal PROPERTIES
-    OUTPUT_NAME "lmmp_tune_internal"
-    C_VISIBILITY_PRESET default
-    EXCLUDE_FROM_ALL TRUE)
-target_include_directories(liblmmp_tune_internal
-    PUBLIC "${PROJECT_SOURCE_DIR}/include"
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${LMMP_TUNE_GENERATED_DIR}")
-target_compile_definitions(liblmmp_tune_internal PRIVATE
-    LMMP_VERSION_STR="${LIBLMMP_VERSION}"
-    LMMP_INTERNAL_BUILD
-    LMMP_TUNE)
-if(LMMP_TARGET_SYSTEM STREQUAL "WIN")
-    target_compile_definitions(liblmmp_tune_internal PRIVATE LIBLMMP_EXPORTS)
-    set_target_properties(liblmmp_tune_internal PROPERTIES PREFIX "")
-elseif(LMMP_TARGET_SYSTEM STREQUAL "LIN")
-    target_link_libraries(liblmmp_tune_internal PRIVATE m)
-endif()
-lmmp_target_setup(liblmmp_tune_internal library)
-get_target_property(_lmmp_tune_profile liblmmp_tune_internal LMMP_BUILD_TYPE)
-target_compile_definitions(liblmmp_tune_internal PRIVATE LMMP_BUILD_TYPE_STR="${_lmmp_tune_profile}")
-if(LMMP_TARGET_SYSTEM STREQUAL "WIN")
-    if(CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
-        set_target_properties(liblmmp_tune_internal PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-    else()
-        target_link_options(liblmmp_tune_internal PRIVATE -Wl,--export-all-symbols)
-    endif()
-endif()
-get_target_property(_lmmp_catalog_profile liblmmp_tune_internal LMMP_BUILD_TYPE)
-lmmp_catalog_target(liblmmp_tune_internal library core "${_lmmp_catalog_profile}" "${_lmmp_catalog_source}" excluded)
+lmmp_shared_library(liblmmp_internal lmmp_internal INTERNAL)
+lmmp_shared_library(liblmmp_tune_internal lmmp_tune_internal TUNE)
+foreach(target IN ITEMS liblmmp_internal liblmmp_tune_internal)
+    get_target_property(_lmmp_catalog_profile ${target} LMMP_BUILD_TYPE)
+    lmmp_catalog_target(${target} library core "${_lmmp_catalog_profile}" "${_lmmp_catalog_source}" excluded)
+endforeach()
 
 function(lmmp_add_program target group)
     add_executable(${target} ${ARGN})

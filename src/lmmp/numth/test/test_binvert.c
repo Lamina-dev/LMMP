@@ -20,14 +20,16 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <string.h>
+
+#include "cases.h"
+#include "impl/mul_plan.h"
+#include "impl/trialdiv.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "impl/trialdiv.h"
-#include "cases.h"
 #include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 验证 [dst,n] * [num,na] ≡ 1 (mod B^n)：库乘法取低 n limbs 应为 1 后随全零
 static void verify_inverse(const mp_limb_t* num, mp_size_t na, const mp_limb_t* dst, mp_size_t n) {
@@ -111,8 +113,8 @@ TEST_CASE("numth/binvert", binvert_2_3_4) {
 
 TEST_CASE("numth/binvert", binvert_n_dc) {
     u64 seed = 0x0f1e2d3c4b5a6978ull;
-    const mp_size_t split = BINVERT_N_DC_SPLIT_THRESHOLD;
-    const mp_size_t modm = BINVERT_N_DC_MODM_THRESHOLD;
+    const mp_size_t split = MULMID_SPLIT_THRESHOLD;
+    const mp_size_t modm = MULMID_MODM_THRESHOLD;
     const mp_size_t n_values[] = {1, 2, 3, 4, 5, 10, 20, 40, 80, 120,
                                   split - 1, split, split + 1, modm - 1, modm, modm + 1,
                                   512, 768, 1024, 2048, 4095, 4096, 4097, 8192};
@@ -151,8 +153,8 @@ TEST_CASE("numth/binvert", binvert_n_dc_oob) {
         lmmp_free(a); lmmp_free(inv); lmmp_free(tp);
     }
     // 全 1 输入覆盖 m==n 的零余数，以及 m>n 时直接取中段的路径。
-    const mp_size_t modm = BINVERT_N_DC_MODM_THRESHOLD;
-    const mp_size_t ones_values[] = {modm, lmmp_mersenne_next_size_(modm), 4096, 8192};
+    const mp_size_t modm = MULMID_MODM_THRESHOLD;
+    const mp_size_t ones_values[] = {modm, lmmp_mersenne_size_(modm, 1), 4096, 8192};
     for (size_t i = 0; i < ARRAY_SIZE(ones_values); ++i) {
         mp_size_t n = ones_values[i];
         mp_ptr a = alloc_limbs(n), inv = alloc_limbs(n + 1), tp = alloc_limbs((5 * n + 5) / 2 + 1);
@@ -281,7 +283,7 @@ TEST_CASE("numth/binvert", binvert_unbalanced_variants) {
         lmmp_free(a); lmmp_free(inv); lmmp_free(inv2); lmmp_free(tp);
     }
 
-    // 大 na 段：覆盖 mulhi 的半宽梅森折叠（na >= MULHI_MERSENNE_THRESHOLD）与主循环块
+    // 大 na 段：覆盖 mulhi 的半宽梅森折叠（na >= MUL_MERSENNE_DC_THRESHOLD）与主循环块
     const mp_size_t pair_na[] = {1200, 1200, 1500};
     const mp_size_t pair_n[] = {1500, 2600, 2000};
     for (size_t pair_index = 0; pair_index < ARRAY_SIZE(pair_na); ++pair_index) {

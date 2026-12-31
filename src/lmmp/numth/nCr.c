@@ -22,16 +22,13 @@
 
 #include <math.h>
 
-#include "numth/ele_mul.h"
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "impl/prime_table.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
+#include "numth/ele_mul.h"
 
-#if defined(LMMP_TUNE)
-#include "tune/kernels.h"
-#endif
 
 mp_size_t lmmp_nCr_size_(mp_hlimb_t n, mp_hlimb_t r, mp_bitcnt_t* restrict bits) {
     lmmp_param_assert(r <= n / 2);
@@ -189,9 +186,7 @@ mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, mp_qlimb_t n, 
         div_1(dst, rn, t);
         return rn;
     } else if (rn < BINOMIAL_RN_BASECASE_THRESHOLD) {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_BASECASE];
-#endif
+        LMMP_TUNE_HIT(NCR_BASECASE);
         if (r <= 4 || n > 0xfff) {
             dst[0] = 1;
             rn = 1;
@@ -232,9 +227,7 @@ mp_size_t lmmp_odd_nCr_ushort_(mp_ptr restrict dst, mp_size_t rn, mp_qlimb_t n, 
             return rn;
         }
     } else {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_FACTOR];
-#endif
+        LMMP_TUNE_HIT(NCR_FACTOR);
         TEMP_DECL;
         mp_qlimb_t primen = lmmp_prime_cnt16_(n);
         mp_qlimb_t nfactors = factor_size_short(rn);
@@ -253,9 +246,7 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp
     lmmp_param_assert(r <= (n / 2));
     lmmp_param_assert(rn > 0 && dst != NULL);
     if (r <= 3 || (n > 0xfffffff && rn < BINOMIAL_RN_BASECASE_THRESHOLD)) {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_BASECASE];
-#endif
+        LMMP_TUNE_HIT(NCR_BASECASE);
         dst[0] = 1;
         rn = 1;
         mp_limb_t t, v;
@@ -269,9 +260,7 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp
         }
         return rn;
     } else if (rn < BINOMIAL_RN_BASECASE_THRESHOLD) {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_BASECASE];
-#endif
+        LMMP_TUNE_HIT(NCR_BASECASE);
         dst[0] = 1;
         rn = 1;
         mp_limb_t i = 1;
@@ -298,16 +287,12 @@ mp_size_t lmmp_odd_nCr_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp
         ctx.nPr_n = lmmp_nPr_size_(n, r, &ctx.nPr_bits);
         ctx.fac_n = lmmp_factorial_size_(r, &ctx.fac_bits);
         if (BINOMIAL_DIV_K_THRESHOLD * ctx.nPr_n > 128 * ctx.fac_n) {
-#if defined(LMMP_TUNE)
-            ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_DIV];
-#endif
+            LMMP_TUNE_HIT(NCR_DIV);
             ctx.n = n;
             ctx.r = r;
             return lmmp_odd_nCr_div_(dst, rn, &ctx);
         } else {
-#if defined(LMMP_TUNE)
-            ++lmmp_tune_combin_hits[LMMP_TUNE_NCR_FACTOR];
-#endif
+            LMMP_TUNE_HIT(NCR_FACTOR);
             TEMP_DECL;
             fac_ptr restrict fac = TALLOC_TYPE(factor_size_int(rn, n), fac_t);
             mp_hlimb_t nfactors = lmmp_factors_ratio_(fac, n, n - r, r);

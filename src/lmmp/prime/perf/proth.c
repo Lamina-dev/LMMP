@@ -20,8 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "prime_pool.h"
 #include "impl/trialdiv.h"
+#include "lmmp/prime.h"
+#include "support/perf.h"
+
 
 /* ---- Proth 形状：N = k*2^t + 1（k<=2^32） ---- */
 

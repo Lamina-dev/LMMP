@@ -22,6 +22,7 @@
 
 #include "prime_pool.h"
 
+
 /* [lo,hi] 对池（65..128bit），hi 顶位起始；按 kind 过滤 */
 static mp_ptr pool_2(mp_hlimb_t bits, mp_limb_t seed, PrimePool kind) {
     if (bits < 65) bits = 65;

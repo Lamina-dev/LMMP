@@ -22,10 +22,10 @@
 
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "numth/log2_exp2.h"
 #include "impl/mul_hard.h"
-#include "lmmp/numth.h"
 #include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
+#include "numth/log2_exp2.h"
 
 
 #define CBRT_DIVIDE_MIN (0x6000000000000000ull)

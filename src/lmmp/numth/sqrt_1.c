@@ -24,18 +24,18 @@
 
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 
 
 mp_limb_t lmmp_sqrt_ulong_(mp_limb_t a) {
-    mp_limb_t is;
-
-    is = (mp_limb_t)sqrt((double)a);
-
+    /* h = (a>>1)|(a&1) < 2^63，避免无符号 64 bit 转 double 的分支；
+       2h 与 a 仅在 a ≡ 3 (mod 4) 时差 -1，故实数 floor(sqrt(2h)) == floor(sqrt(a)) 恒成立。 */
+    mp_limb_t h = (a >> 1) | (a & 1);
+    double d = (double)(mp_slimb_t)h;
+    mp_limb_t is = (mp_limb_t)(mp_slimb_t)sqrt(d + d);
+    is -= (is >> 32);
     is -= (is * is > a);
-    if (is == (1ULL << 32))
-        is--;
     return is;
 }
 

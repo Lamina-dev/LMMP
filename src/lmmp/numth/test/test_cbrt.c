@@ -33,14 +33,15 @@
       根长很小、dstr != NULL
 */
 
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "numth/cbrt_dispatch.h"
-#include "cases.h"
 #include "mparam.h"
+#include "numth/cbrt_dispatch.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // u64 isqrt 简单参考（二分，64 位内；root=2 交叉用）
 static u64 isqrt_u64(u64 x) {

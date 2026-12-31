@@ -28,12 +28,12 @@
    3) 契约下界减 1 的形状与带外形状只走 lmmp_mul_ 完整分派验证路由正确，不直调违约形状；
    4) 大尺寸比例带内部直调 + 洞区经分派。 */
 
-#include "lmmp/lmmpn.h"
-#include "mparam.h"
+#include <string.h>
+
 #include "cases.h"
+#include "lmmp/lmmpn.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 typedef void (*toom_fn)(mp_ptr, mp_srcptr, mp_size_t, mp_srcptr, mp_size_t);
 

@@ -22,7 +22,6 @@
 
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
-#include "impl/longlong.h"
 #include "impl/powmod.h"
 #include "impl/rand_state.h"
 #include "impl/tmp_alloc.h"
@@ -376,7 +375,7 @@ static void ipn_lucas_i_(
         Dabs += 2;
         Dneg ^= 1;
         if (Dabs == 17) {
-            is_sq = lmmp_perfsqr_(np, nn) ? 1 : 0;
+            is_sq = lmmp_perfsqr_root_(NULL, np, nn) ? 1 : 0;
             if (is_sq) {
                 *std_ok_out = 0;
                 *bfw_ok_out = 0;

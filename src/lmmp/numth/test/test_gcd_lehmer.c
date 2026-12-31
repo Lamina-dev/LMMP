@@ -20,14 +20,15 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "numth/gcd.h"
 #include "mparam.h"
-#include "cases.h"
+#include "numth/gcd.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 /*
     Lehmer / hgcd / 分发入口验证（铁律：无自建算法 oracle，库除法欧几里得
@@ -281,14 +282,12 @@ TEST_CASE("numth/gcd", hgcd_apply_mod_borrow) {
     mp_limb_t dap[4], dbp[4], scratch[6 * 5];
     lmmp_hgcd_scratch_t sc = {.base = scratch, .cap = ARRAY_SIZE(scratch)};
     for (int detsign = 1; detsign >= -1; detsign -= 2) {
-        for (int use_cache = 0; use_cache <= 1; ++use_cache) {
-            mp_size_t blen;
-            mp_size_t rn = lmmp_hgcd_apply_mod_(&M, detsign, dap, dbp, &blen, a, b, ARRAY_SIZE(a), use_cache, sc);
-            TEST_CHECK(rn == 2);
-            TEST_CHECK(blen == (detsign > 0 ? 1 : 2));
-            TEST_CHECK(rn == 2 && lmmp_cmp_(dap, detsign > 0 ? x : y, rn) == 0);
-            TEST_CHECK(rn == 2 && lmmp_cmp_(dbp, detsign > 0 ? y : x, rn) == 0);
-        }
+        mp_size_t blen;
+        mp_size_t rn = lmmp_hgcd_apply_mod_(&M, detsign, dap, dbp, &blen, a, b, ARRAY_SIZE(a), sc);
+        TEST_CHECK(rn == 2);
+        TEST_CHECK(blen == (detsign > 0 ? 1 : 2));
+        TEST_CHECK(rn == 2 && lmmp_cmp_(dap, detsign > 0 ? x : y, rn) == 0);
+        TEST_CHECK(rn == 2 && lmmp_cmp_(dbp, detsign > 0 ? y : x, rn) == 0);
         lmmp_gcd_matrix_swap_cols_(&M);
     }
 }

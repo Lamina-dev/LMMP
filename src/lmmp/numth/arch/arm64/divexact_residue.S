@@ -13,7 +13,7 @@
 //  GNU Lesser General Public License for more details.
 //
 //  You should have received a copy of the GNU Lesser General Public
-//  License along with this library; if not, see
+//  License along with this library.  If not, see
 //  <https://www.gnu.org/licenses/>.
 //
 //  SPDX-License-Identifier: LGPL-3.0-or-later
@@ -47,7 +47,7 @@
 // ======================================
 // lmmp_divexact_residue_odd_1_
 // ======================================
-ASM_FUNC(lmmp_divexact_residue_odd_1_)
+ASM_IMPL_FUNC(lmmp_divexact_residue_odd_1_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_residue_odd_1_):
     mov     x7, xzr
@@ -96,7 +96,7 @@ Lodd_done:
 // ======================================
 // lmmp_divexact_residue_1_
 // ======================================
-ASM_FUNC(lmmp_divexact_residue_1_)
+ASM_IMPL_FUNC(lmmp_divexact_residue_1_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_residue_1_):
     neg     w14, w6

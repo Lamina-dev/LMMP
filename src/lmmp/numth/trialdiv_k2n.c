@@ -23,7 +23,6 @@
 #include "impl/inlines.h"
 #include "impl/prime_table.h"
 #include "impl/redc.h"
-#include "lmmp/numth.h"
 #include "numth/trialdiv_internal.h"
 
 

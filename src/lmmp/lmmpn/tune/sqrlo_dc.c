@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -30,16 +30,19 @@
 #include "tune/runner.h"
 #include "tune/simple.h"
 
+
 /*
 Tune target: SQRLO_DC_THRESHOLD.
-Dispatch: low-half square uses sqrlo_dc below the threshold and the FFT path at
+Dispatch: low-half square uses sqrlo_dc below the threshold and the SSA path at
 or above it. The threshold is read only at the root dispatch.
-Forced paths: low calls lmmp_sqrlo_dc_; high calls lmmp_mullo_fft_ with equal
+Forced paths: low calls lmmp_sqrlo_dc_; high calls lmmp_mullo_ssa_ with equal
 operands, matching the deployed square caller.
-Equivalence: dc recursion uses MULLO thresholds and FFT internals use
-MUL_FFT_MODF_THRESHOLD, so all candidates share the same subpaths.
+Equivalence: dc recursion uses MULLO thresholds and SSA internals use
+SSA_MODF_THRESHOLD. Shortened SSA compensation has t <= 2*n/7 <
+MULLO_DC_THRESHOLD throughout 1024..6144, so all candidates share the same
+subpaths.
 Scoring: mean selected-path time over stable balanced inputs.
-Oracle: dc and FFT low halves must match, dc must equal mullo(a,a), and dc must
+Oracle: dc and SSA low halves must match, dc must equal mullo(a,a), and dc must
 match the low half of the full square.
 */
 enum {
@@ -84,9 +87,9 @@ static mp_limb_t call_dc(void* opaque) {
     return context->dst[0] + context->dst[context->n - 1];
 }
 
-static mp_limb_t call_fft(void* opaque) {
+static mp_limb_t call_ssa(void* opaque) {
     path_context* context = opaque;
-    lmmp_mullo_fft_(context->dst, context->numa, context->numa, context->n, context->tp);
+    lmmp_mullo_ssa_(context->dst, context->numa, context->numa, context->n);
     return context->dst[0] + context->dst[context->n - 1];
 }
 
@@ -146,7 +149,7 @@ static int measure_point(void* opaque,
     path_context high_context = {
         .dst = state->high, .numa = state->numa, .tp = state->tp, .n = n, .threshold = saved_threshold};
     lmmp_sqrlo_dc_(state->low, state->numa, state->tp, n);
-    lmmp_mullo_fft_(state->high, state->numa, state->numa, n, state->tp);
+    lmmp_mullo_ssa_(state->high, state->numa, state->numa, n);
     if (lmmp_cmp_(state->low, state->high, n) != 0) {
         fprintf(stderr, "sqrlo result mismatch at n=%llu\n", (unsigned long long)n);
         return EXIT_FAILURE;
@@ -165,7 +168,7 @@ static int measure_point(void* opaque,
     const lmmp_tune_bench low_bench = {
         .bind = bind_path, .reset = reset_output, .call = call_dc, .context = &low_context};
     const lmmp_tune_bench high_bench = {
-        .bind = bind_path, .reset = reset_output, .call = call_fft, .context = &high_context};
+        .bind = bind_path, .reset = reset_output, .call = call_ssa, .context = &high_context};
     double low_mad, high_mad;
     unsigned retries;
     if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, low_us, &low_mad, high_us, &high_mad, &retries,
@@ -204,8 +207,8 @@ int main(int argc, char** argv) {
         .adaptive = true,
     };
     static const char* const extra_info[] = {
-        "forced_root_equivalence=all; dc and FFT subproblems use independent thresholds",
-        "oracle=dc/FFT match, mullo identity, and full-square low half",
+        "forced_root_equivalence=all; dc and SSA subproblems use independent thresholds",
+        "oracle=dc/SSA match, mullo identity, and full-square low half",
     };
     const lmmp_tune_app app = {
         .spec = &spec,

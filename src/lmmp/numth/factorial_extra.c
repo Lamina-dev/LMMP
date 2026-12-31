@@ -22,13 +22,13 @@
 
 #include <math.h>
 
-#include "numth/ele_mul.h"
 #include "impl/inlines.h"
-#include "mparam.h"
 #include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
+#include "numth/ele_mul.h"
 
 
 #define MUL(dst, ap, an, bp, bn)        \

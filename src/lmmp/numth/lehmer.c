@@ -23,6 +23,7 @@
 #include "impl/lmmp_macro.h"
 #include "numth/gcd.h"
 
+
 LMMP_VECT_CONSERVATIVE
 
 /**

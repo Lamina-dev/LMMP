@@ -22,10 +22,10 @@
 
 #define _DARWIN_C_SOURCE
 #include "impl/vmem.h"
-
 #if defined(LMMP_MACOS)
 #define LMMP_VMEM_RESERVE_FLAGS 0
 #include "backend_os_posix.h"
+
 
 /**
  * @brief 用不可访问的新匿名映射替换已经保留的范围。

@@ -30,7 +30,6 @@
 #include "lmmp/lmmpn.h"
 #include "prime/is_prime.h"
 
-
 /* 1、2 limb 只缓存直接检验结果。基底 2 单列，其余 32 项各占一个结果位。 */
 typedef struct {
     mp_limb_t bases[32];

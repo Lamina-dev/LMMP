@@ -22,12 +22,12 @@
 
 #include <math.h>
 
-#include "numth/ele_mul.h"
-#include "mparam.h"
-#include "impl/tmp_alloc.h"
 #include "impl/longlong.h"
+#include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
+#include "numth/ele_mul.h"
 
 
 mp_size_t lmmp_arith_seqprod_size_(mp_hlimb_t x, mp_hlimb_t n, mp_hlimb_t m) {

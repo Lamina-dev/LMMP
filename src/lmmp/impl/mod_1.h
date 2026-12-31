@@ -23,6 +23,7 @@
 #ifndef __LMMP_MOD_1_H__
 #define __LMMP_MOD_1_H__
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
 
 /**
@@ -47,7 +48,7 @@
  * @param x 除数（单个 limb）
  * @warning cps!=NULL, x>0
  */
-void lmmp_mod_1_1p_cps_(mp_ptr cps, mp_limb_t x);
+LMMP_IMPL void lmmp_mod_1_1p_cps_(mp_ptr cps, mp_limb_t x);
 
 /**
  * @brief 预计算 2 路并行取余所需的预计算表，存入 [cps, LMMP_MOD_1S_2P_CPS_SIZE]
@@ -56,7 +57,7 @@ void lmmp_mod_1_1p_cps_(mp_ptr cps, mp_limb_t x);
  * @param x 除数（单个 limb）
  * @warning cps!=NULL, 0<x<B/2
  */
-void lmmp_mod_1s_2p_cps_(mp_ptr cps, mp_limb_t x);
+LMMP_IMPL void lmmp_mod_1s_2p_cps_(mp_ptr cps, mp_limb_t x);
 
 /**
  * @brief 预计算受限 4 路并行取余所需的预计算表，存入 [cps, LMMP_MOD_1S_4P_CPS_SIZE]
@@ -65,7 +66,7 @@ void lmmp_mod_1s_2p_cps_(mp_ptr cps, mp_limb_t x);
  * @param x 除数（单个 limb）
  * @warning cps!=NULL, 0<x<B/4
  */
-void lmmp_mod_1s_4p_cps_(mp_ptr cps, mp_limb_t x);
+LMMP_IMPL void lmmp_mod_1s_4p_cps_(mp_ptr cps, mp_limb_t x);
 
 /**
  * @brief 预计算全范围 4 路并行取余所需的预计算表，存入 [cps, LMMP_MOD_1_4P_CPS_SIZE]
@@ -74,7 +75,7 @@ void lmmp_mod_1s_4p_cps_(mp_ptr cps, mp_limb_t x);
  * @param x 除数（单个 limb）
  * @warning cps!=NULL, x>0
  */
-void lmmp_mod_1_4p_cps_(mp_ptr cps, mp_limb_t x);
+LMMP_IMPL void lmmp_mod_1_4p_cps_(mp_ptr cps, mp_limb_t x);
 
 /**
  * @brief 预计算受限 8 路并行取余所需的预计算表，存入 [cps, LMMP_MOD_1S_8P_CPS_SIZE]
@@ -83,7 +84,7 @@ void lmmp_mod_1_4p_cps_(mp_ptr cps, mp_limb_t x);
  * @param x 除数（单个 limb）
  * @warning cps!=NULL, 0<x<B/8
  */
-void lmmp_mod_1s_8p_cps_(mp_ptr cps, mp_limb_t x);
+LMMP_IMPL void lmmp_mod_1s_8p_cps_(mp_ptr cps, mp_limb_t x);
 
 /**
  * @brief 使用预计算表按单路 B^2 步进计算单 limb 取余 [numa,na] mod x
@@ -95,7 +96,7 @@ void lmmp_mod_1s_8p_cps_(mp_ptr cps, mp_limb_t x);
  * @warning numa!=NULL, na>=2, x>0, cps!=NULL
  * @return [numa,na] mod x
  */
-mp_limb_t lmmp_mod_1_1p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
+LMMP_IMPL mp_limb_t lmmp_mod_1_1p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
 
 /**
  * @brief 使用预计算表按 2 路并行步进计算单 limb 取余 [numa,na] mod x
@@ -107,7 +108,7 @@ mp_limb_t lmmp_mod_1_1p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cp
  * @warning numa!=NULL, na>0, 0<x<B/2, cps!=NULL
  * @return [numa,na] mod x
  */
-mp_limb_t lmmp_mod_1s_2p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
+LMMP_IMPL mp_limb_t lmmp_mod_1s_2p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
 
 /**
  * @brief 使用预计算表按受限 4 路并行步进计算单 limb 取余 [numa,na] mod x
@@ -119,7 +120,7 @@ mp_limb_t lmmp_mod_1s_2p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr c
  * @warning numa!=NULL, na>0, 0<x<B/4, cps!=NULL
  * @return [numa,na] mod x
  */
-mp_limb_t lmmp_mod_1s_4p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
+LMMP_IMPL mp_limb_t lmmp_mod_1s_4p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
 
 /**
  * @brief 使用预计算表按全范围 4 路并行步进计算单 limb 取余 [numa,na] mod x，支持 MSB(x)=1 的全 64 位除数
@@ -130,7 +131,7 @@ mp_limb_t lmmp_mod_1s_4p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr c
  * @warning numa!=NULL, na>0, x>0, cps!=NULL
  * @return [numa,na] mod x
  */
-mp_limb_t lmmp_mod_1_4p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
+LMMP_IMPL mp_limb_t lmmp_mod_1_4p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
 
 /**
  * @brief 使用预计算表按受限 8 路并行步进计算单 limb 取余 [numa,na] mod x
@@ -141,7 +142,7 @@ mp_limb_t lmmp_mod_1_4p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cp
  * @warning numa!=NULL, na>0, 0<x<B/8, cps!=NULL
  * @return [numa,na] mod x
  */
-mp_limb_t lmmp_mod_1s_8p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
+LMMP_IMPL mp_limb_t lmmp_mod_1s_8p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps);
 
 /**
  * @brief 8 条链并行的取模：r = [numa,na] mod d。[numa,na] 去掉最低 na mod 8 个 limb 后
@@ -155,7 +156,7 @@ mp_limb_t lmmp_mod_1s_8p_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr c
  * @warning na>0, numa!=NULL, d%2==1, d*dinv==1 mod 2^64, r2=B^2 mod d, base=B mod d
  * @return [numa,na] mod d
  */
-mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv,
+LMMP_IMPL mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_t dinv,
                              mp_limb_t r2, mp_limb_t base);
 
 /**
@@ -166,7 +167,7 @@ mp_limb_t lmmp_mod_8chunk_1_(mp_srcptr numa, mp_size_t na, mp_limb_t d, mp_limb_
  * @warning numa!=NULL, na>0, x>0
  * @return [numa,na] mod x
  */
-mp_limb_t lmmp_mod_1_chunk_(mp_srcptr numa, mp_size_t na, mp_limb_t x);
+LMMP_IMPL mp_limb_t lmmp_mod_1_chunk_(mp_srcptr numa, mp_size_t na, mp_limb_t x);
 
 /**
  * @brief 面向块试除预计算表的单 limb 取余分派入口，计算 [numa,na] mod x
@@ -180,6 +181,6 @@ mp_limb_t lmmp_mod_1_chunk_(mp_srcptr numa, mp_size_t na, mp_limb_t x);
  *       lmmp_mod_1_1p_ 或 lmmp_mod_8chunk_1_，无需额外存储全范围 4 路所需的 B^6 mod x
  * @return [numa,na] mod x
  */
-mp_limb_t lmmp_mod_1_pre_4p_blk_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps, mp_limb_t dinv);
+LMMP_IMPL mp_limb_t lmmp_mod_1_pre_4p_blk_(mp_srcptr numa, mp_size_t na, mp_limb_t x, mp_srcptr cps, mp_limb_t dinv);
 
 #endif /* __LMMP_MOD_1_H__ */

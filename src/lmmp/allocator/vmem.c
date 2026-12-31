@@ -23,8 +23,8 @@
 
 #include <stdio.h>
 
-#include "impl/vmem.h"
 #include "impl/tmp_alloc.h"
+#include "impl/vmem.h"
 
 
 size_t lmmp_vmem_page_size;

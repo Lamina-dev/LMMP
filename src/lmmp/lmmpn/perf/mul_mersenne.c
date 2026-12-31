@@ -20,16 +20,17 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/mul_ssa.h"
 #include "support/perf.h"
-#include "lmmp/lmmpn.h"
 
-static double bench_mul_mersenne_fft(mp_size_t n, const bench_options *o) {
-    mp_size_t rn = lmmp_fft_next_size_(n);
+
+static double bench_mul_mersenne_ssa(mp_size_t n, const bench_options *o) {
+    mp_size_t rn = lmmp_ssa_next_mersenne_size_(n, 1);
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n), d = alloc_limbs(rn + 2);
     fill_random(a, n, 0x120e3489bc5ull + n);
     fill_random(b, n, 0x92cab5432215ull + n * 3);
     double us;
-    BENCH_MEASURE(us, o, lmmp_mul_mersenne_fft_(d, rn, a, n, b, n););
+    BENCH_MEASURE(us, o, lmmp_mul_mersenne_ssa_(d, rn, a, n, b, n););
     lmmp_free(a);
     lmmp_free(b);
     lmmp_free(d);
@@ -37,7 +38,7 @@ static double bench_mul_mersenne_fft(mp_size_t n, const bench_options *o) {
 }
 
 static double bench_mul_mersenne_dc(mp_size_t n, const bench_options *o) {
-    mp_size_t rn = lmmp_mersenne_next_size_(n);
+    mp_size_t rn = lmmp_mersenne_size_(n, 1);
     mp_ptr a = alloc_limbs(n), b = alloc_limbs(n), d = alloc_limbs(rn + 2);
     fill_random(a, n, 0x120e3489bc6ull + n);
     fill_random(b, n, 0x92cab5432216ull + n * 3);
@@ -53,7 +54,7 @@ static void run_mersenne(void) {
     const mp_size_t SZ[] = {100, 500, 2000};
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
         mp_size_t n = SZ[i];
-        report_n("mul_mersenne_fft", n, bench_mul_mersenne_fft(n, &bench_default), n * n * 8.0);
+        report_n("mul_mersenne_ssa", n, bench_mul_mersenne_ssa(n, &bench_default), n * n * 8.0);
     }
     for (size_t i = 0; i < ARRAY_SIZE(SZ); ++i) {
         mp_size_t n = SZ[i];

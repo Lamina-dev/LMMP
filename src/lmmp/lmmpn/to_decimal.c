@@ -46,7 +46,7 @@ mp_size_t lmmp_to_decimal_len_(mp_srcptr numa, mp_size_t na) {
 
 typedef struct {
     mp_basepow_t pow[LIMB_BITS];   // 元数据，仅锁内写；读者以 acquire top 为界读
-    lmmp_hardware_buffer_t small;  // 仅锁内写
+    lmmp_hardware_buffer_t small_buffer;  // 仅锁内写
     size_t small_used;             // 仅锁内写
     int small_layers;              // 仅锁内写
     _Atomic int top;               // 已构建并发布最高层下标，-1 表示未初始化
@@ -68,7 +68,7 @@ static mp_ptr dec_pow_alloc_layer_(int k, size_t bytes) {
         return lmmp_alloc_hardware(bytes);
 
     ctx->small_used = offset + bytes;
-    mp_byte_t* base = lmmp_grow_hardware_buffer(&ctx->small, ctx->small_used, capacity);
+    mp_byte_t* base = lmmp_grow_hardware_buffer(&ctx->small_buffer, ctx->small_used, capacity);
     ++ctx->small_layers;
     return (mp_ptr)(base + offset);
 }
@@ -169,7 +169,7 @@ void lmmp_dec_pow_table_free_(void) {
             mp_basepow_t* pow = &dec_pow_ctx_g.pow[i];
             lmmp_free_hardware(pow->p, lmmp_alloc_bytes(pow->np + pow->ni, sizeof(mp_limb_t)));
         }
-        lmmp_free_hardware_buffer(&dec_pow_ctx_g.small);
+        lmmp_free_hardware_buffer(&dec_pow_ctx_g.small_buffer);
         dec_pow_ctx_g.small_used = 0;
         dec_pow_ctx_g.small_layers = 0;
         lmmp_store_release(&dec_pow_ctx_g.top, -1);

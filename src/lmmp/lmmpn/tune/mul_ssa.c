@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -30,19 +30,20 @@
 #include "tune/runner.h"
 #include "tune/simple.h"
 
+
 /*
-Tune target: SQR_FFT_THRESHOLD.
-Dispatch: balanced square uses toom8 below the threshold and FFT at or above it.
-Forced paths: low binds the threshold to n+1 and calls lmmp_sqr_toom8_; high calls
-lmmp_sqr_fft_.
-Equivalence: FFT recursion is keyed by MUL_FFT_MODF_THRESHOLD and the toom8
-internal gates remain on their own thresholds, so all candidates share subpaths.
+Tune target: MUL_SSA_THRESHOLD.
+Dispatch: balanced multiplication uses toom8h below the threshold and SSA at or
+above it. The threshold is read only at the root of the deployed ladder.
+Forced paths: low calls the toom8h kernel; high calls the SSA kernel.
+Equivalence: SSA recursion is keyed by SSA_MODF_THRESHOLD and toom8h recursion
+uses its own thresholds, so all candidates share the same measured subpaths.
 Scoring: mean selected-path time over stable balanced inputs at or above
-SQR_TOOM8_THRESHOLD.
-Oracle: toom8 and FFT squares must match limb for limb.
+MUL_TOOM8H_THRESHOLD.
+Oracle: toom8h and SSA products must match limb for limb.
 */
 enum {
-    MIN_N = SQR_TOOM8_THRESHOLD,
+    MIN_N = MUL_TOOM8H_THRESHOLD,
     MAX_N = 5400,
     STEP_N = 8,
     CANDIDATE_MIN = MIN_N,
@@ -55,21 +56,23 @@ enum {
 typedef struct {
     mp_ptr dst;
     mp_srcptr numa;
+    mp_srcptr numb;
     mp_size_t n;
     mp_size_t threshold;
 } path_context;
 
 typedef struct {
     mp_ptr storage;
-    mp_ptr numa, low, high;
+    mp_ptr numa, numb, low, high;
     double scores[CANDIDATE_MAX + 1];
     unsigned long counts[CANDIDATE_MAX + 1];
+    mp_size_t saved_threshold;
     lmmp_tune_simple_1d simple;
 } tune_state;
 
 static void bind_path(void* opaque) {
     path_context* context = opaque;
-    lmmp_tune_SQR_FFT_THRESHOLD = context->threshold;
+    lmmp_tune_MUL_SSA_THRESHOLD = context->threshold;
 }
 
 static void reset_output(void* opaque) {
@@ -77,15 +80,15 @@ static void reset_output(void* opaque) {
     lmmp_zero(context->dst, 2 * context->n);
 }
 
-static mp_limb_t call_toom8(void* opaque) {
+static mp_limb_t call_toom8h(void* opaque) {
     path_context* context = opaque;
-    lmmp_sqr_toom8_(context->dst, context->numa, context->n);
+    lmmp_mul_toom8h_(context->dst, context->numa, context->n, context->numb, context->n);
     return context->dst[0] + context->dst[2 * context->n - 1];
 }
 
-static mp_limb_t call_fft(void* opaque) {
+static mp_limb_t call_ssa(void* opaque) {
     path_context* context = opaque;
-    lmmp_sqr_fft_(context->dst, context->numa, context->n);
+    lmmp_mul_ssa_(context->dst, context->numa, context->n, context->numb, context->n);
     return context->dst[0] + context->dst[2 * context->n - 1];
 }
 
@@ -100,23 +103,25 @@ static int prepare_tuning(void* opaque) {
     tune_state* state = opaque;
     const mp_size_t input_stride = MAX_N + 4;
     const mp_size_t output_stride = 2 * input_stride + 4;
-    state->storage = alloc_limbs(input_stride + 2 * output_stride);
+    state->storage = alloc_limbs(2 * input_stride + 2 * output_stride);
     if (state->storage == NULL) {
         fputs("cannot allocate tune buffers\n", stderr);
         return EXIT_FAILURE;
     }
     state->numa = state->storage;
-    state->low = state->numa + input_stride;
+    state->numb = state->numa + input_stride;
+    state->low = state->numb + input_stride;
     state->high = state->low + output_stride;
+    state->saved_threshold = lmmp_tune_MUL_SSA_THRESHOLD;
     state->simple = (lmmp_tune_simple_1d){
-        .parameter = "SQR_FFT_THRESHOLD",
+        .parameter = "MUL_SSA_THRESHOLD",
         .min_n = MIN_N,
         .max_n = LAST_N,
         .step_n = STEP_N,
         .candidate_min = CANDIDATE_MIN,
         .candidate_max = CANDIDATE_MAX,
         .candidate_step = CANDIDATE_STEP,
-        .current = (int)lmmp_tune_SQR_FFT_THRESHOLD,
+        .current = (int)state->saved_threshold,
         .measure_point = measure_point,
     };
     return EXIT_SUCCESS;
@@ -124,6 +129,7 @@ static int prepare_tuning(void* opaque) {
 
 static void cleanup_tuning(void* opaque) {
     tune_state* state = opaque;
+    if (state->saved_threshold != 0) lmmp_tune_MUL_SSA_THRESHOLD = state->saved_threshold;
     if (state->storage != NULL) lmmp_free(state->storage);
 }
 
@@ -135,22 +141,23 @@ static int measure_point(void* opaque,
                          bool* stable) {
     tune_state* state = opaque;
     fill_random(state->numa, n, (mp_limb_t)(options->seed + 4 * n));
-    const mp_size_t saved_threshold = lmmp_tune_SQR_FFT_THRESHOLD;
-    path_context low_context = {.dst = state->low, .numa = state->numa, .n = n, .threshold = n + 1};
-    path_context high_context = {.dst = state->high, .numa = state->numa, .n = n, .threshold = saved_threshold};
-    lmmp_tune_SQR_FFT_THRESHOLD = n + 1;
-    lmmp_sqr_toom8_(state->low, state->numa, n);
-    lmmp_tune_SQR_FFT_THRESHOLD = saved_threshold;
-    lmmp_sqr_fft_(state->high, state->numa, n);
+    fill_random(state->numb, n, (mp_limb_t)(options->seed + 4 * n + 1));
+
+    path_context low_context = {
+        .dst = state->low, .numa = state->numa, .numb = state->numb, .n = n, .threshold = state->saved_threshold};
+    path_context high_context = {
+        .dst = state->high, .numa = state->numa, .numb = state->numb, .n = n, .threshold = state->saved_threshold};
+    lmmp_mul_toom8h_(state->low, state->numa, n, state->numb, n);
+    lmmp_mul_ssa_(state->high, state->numa, n, state->numb, n);
     if (lmmp_cmp_(state->low, state->high, 2 * n) != 0) {
-        fprintf(stderr, "sqr result mismatch at n=%llu\n", (unsigned long long)n);
+        fprintf(stderr, "mul result mismatch at n=%llu\n", (unsigned long long)n);
         return EXIT_FAILURE;
     }
 
     const lmmp_tune_bench low_bench = {
-        .bind = bind_path, .reset = reset_output, .call = call_toom8, .context = &low_context};
+        .bind = bind_path, .reset = reset_output, .call = call_toom8h, .context = &low_context};
     const lmmp_tune_bench high_bench = {
-        .bind = bind_path, .reset = reset_output, .call = call_fft, .context = &high_context};
+        .bind = bind_path, .reset = reset_output, .call = call_ssa, .context = &high_context};
     double low_mad, high_mad;
     unsigned retries;
     if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, low_us, &low_mad, high_us, &high_mad, &retries,
@@ -175,15 +182,15 @@ int main(int argc, char** argv) {
     snprintf(candidates, sizeof(candidates), "%d..%d step %d", CANDIDATE_MIN, CANDIDATE_MAX, CANDIDATE_STEP);
     snprintf(inputs, sizeof(inputs), "balanced n=%d..%d step %d", MIN_N, LAST_N, STEP_N);
     const lmmp_tune_param_value parameter = {
-        .name = "SQR_FFT_THRESHOLD",
-        .default_value = (double)SQR_FFT_THRESHOLD,
-        .current_value = (double)lmmp_tune_SQR_FFT_THRESHOLD,
+        .name = "MUL_SSA_THRESHOLD",
+        .default_value = (double)MUL_SSA_THRESHOLD,
+        .current_value = (double)lmmp_tune_MUL_SSA_THRESHOLD,
         .is_double = false,
     };
     const lmmp_tune_run_spec spec = {
-        .program = "tune_lmmpn_sqr_fft",
+        .program = "tune_lmmpn_mul_ssa",
         .binding_mode = "runtime-branch",
-        .consumer = "balanced square root dispatch; toom8 versus FFT",
+        .consumer = "balanced multiplication root dispatch; toom8h versus SSA",
         .params = &parameter,
         .param_count = 1,
         .candidates = candidates,
@@ -192,9 +199,8 @@ int main(int argc, char** argv) {
         .adaptive = true,
     };
     static const char* const extra_info[] = {
-        "forced_root_equivalence=all; FFT and toom8 recursion use independent thresholds",
-        "low path binds the threshold to n+1",
-        "oracle=toom8 and FFT squares must match",
+        "forced_root_equivalence=all; SSA and toom8h recursion use independent thresholds",
+        "oracle=toom8h and SSA products must match",
     };
     const lmmp_tune_app app = {
         .spec = &spec,

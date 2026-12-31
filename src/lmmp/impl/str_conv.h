@@ -23,8 +23,18 @@
 #ifndef __LMMP_STR_CONV_H__
 #define __LMMP_STR_CONV_H__
 
-#include "lmmp/lmmpn.h"
 #include "impl/inlines.h"
+#include "impl/lmmp_macro.h"
+#include "lmmp/lmmpn.h"
+#include <mparam.h>
+
+// divide 在 na < TO_STR_DIVIDE_THRESHOLD 时回落到 basecase。
+#ifndef TO_STR_BASEPOW_STACK_MAX
+    #define TO_STR_BASEPOW_STACK_MAX TO_STR_BASEPOW_THRESHOLD
+    #define LMMP_TO_STR_CHECK_STACK(na)                                             \
+        LMMP_STATIC_ASSERT(TO_STR_DIVIDE_THRESHOLD <= TO_STR_BASEPOW_STACK_MAX + 1, \
+                           "divide-path basecase fallback must fit the stack buffer")
+#endif
 
 // 十进制特化转换的基数
 #define DEC_BASE 10
@@ -66,7 +76,7 @@ typedef struct mp_basepow_t {
     int base;
 } mp_basepow_t;
 
-extern const mp_base_t lmmp_bases_table[255];
+LMMP_IMPL extern const mp_base_t lmmp_bases_table[255];
 
 /**
  * @brief basecase 字节串转 limb 数组引擎
@@ -78,7 +88,7 @@ extern const mp_base_t lmmp_bases_table[255];
  * @warning len>0, src[len-1]!=off, dst!=NULL, src!=NULL
  * @return 转换后的结果的 limb 长度
  */
-mp_size_t lmmp_from_str_basecase_(mp_ptr dst, const mp_byte_t* src, mp_size_t len, int base, mp_byte_t off);
+LMMP_IMPL mp_size_t lmmp_from_str_basecase_(mp_ptr dst, const mp_byte_t* src, mp_size_t len, int base, mp_byte_t off);
 
 /**
  * @brief 分治字节串转 limb 数组引擎
@@ -94,7 +104,9 @@ mp_size_t lmmp_from_str_basecase_(mp_ptr dst, const mp_byte_t* src, mp_size_t le
  *       limbs为返回值，N = pow->np + pow->zeros
  * @return 转换后的 limb 数量
  */
-mp_size_t lmmp_from_str_divide_(mp_ptr dst, const mp_byte_t* src, mp_size_t len, mp_basepow_t* pow, mp_ptr tp, mp_byte_t off);
+LMMP_IMPL mp_size_t lmmp_from_str_divide_(
+    mp_ptr dst, const mp_byte_t* src, mp_size_t len, mp_basepow_t* pow, mp_ptr tp, mp_byte_t off
+);
 
 /**
  * @brief basecase limb 数组转字节串引擎
@@ -106,7 +118,7 @@ mp_size_t lmmp_from_str_divide_(mp_ptr dst, const mp_byte_t* src, mp_size_t len,
  * @warning numa[na-1]!=0, dst!=NULL, numa!=NULL
  * @return 转换后的字节串长度
  */
-mp_size_t lmmp_to_str_basecase_(mp_byte_t* dst, mp_srcptr numa, mp_size_t na, int base, mp_byte_t off);
+LMMP_IMPL mp_size_t lmmp_to_str_basecase_(mp_byte_t* dst, mp_srcptr numa, mp_size_t na, int base, mp_byte_t off);
 
 /**
  * @brief 分治 limb 数组转字节串引擎
@@ -119,7 +131,7 @@ mp_size_t lmmp_to_str_basecase_(mp_byte_t* dst, mp_srcptr numa, mp_size_t na, in
  * @warning numa[na-1]!=0, sep(dst,tpq), dst!=NULL, numa!=NULL, tpq!=NULL, pow!=NULL
  * @return 转换后的字节串长度
  */
-mp_size_t lmmp_to_str_divide_(mp_byte_t* dst, mp_ptr numa, mp_size_t na, mp_basepow_t* pow, mp_ptr tpq, mp_byte_t off);
+LMMP_IMPL mp_size_t lmmp_to_str_divide_(mp_byte_t* dst, mp_ptr numa, mp_size_t na, mp_basepow_t* pow, mp_ptr tpq, mp_byte_t off);
 
 /**
  * @brief 获取全局十进制幂表（首次使用时构建，按需扩展）
@@ -130,11 +142,11 @@ mp_size_t lmmp_to_str_divide_(mp_byte_t* dst, mp_ptr numa, mp_size_t na, mp_base
  * @note 幂值已归一化并按需预计算逆元；*ctop = floor(log2(grps))；
  *       表按需增长（仅新增层，已有层不变），lmmp_global_deinit 时释放
  */
-mp_basepow_t* lmmp_dec_pow_table_(mp_size_t grps, int* ctop);
+LMMP_IMPL mp_basepow_t* lmmp_dec_pow_table_(mp_size_t grps, int* ctop);
 
 /**
  * @brief 释放全局十进制幂表（可重入）
  */
-void lmmp_dec_pow_table_free_(void);
+LMMP_IMPL void lmmp_dec_pow_table_free_(void);
 
 #endif // __LMMP_STR_CONV_H__

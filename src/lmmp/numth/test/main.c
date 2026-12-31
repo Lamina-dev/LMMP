@@ -23,6 +23,7 @@
 #include "cases.h"
 #include "lmmp/lmmp.h"
 
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     lmmp_global_init();
@@ -39,6 +40,7 @@ int main(void) {
     test_jacobi();
     test_modinv();
     test_nthroot();
+    test_perfpow();
     test_pow();
     test_powmod();
     test_sqrt();

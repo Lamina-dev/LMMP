@@ -96,7 +96,7 @@ static inline int expect2(u64 lo, u64 hi, bool prime) {
 /* 已证 Mersenne 素数指数（GIMPS）与 Mersenne 合数指数（素数 p 且
    p ∈ (127,521)——该区间无 Mersenne 素数 ⟹ M_p 全为合数） */
 static const int MP_EXP[] = {521, 607, 1279, 4423};
-static const int MP_FOLD_EXP = 19937; /* 312 limb >= REDC_MERSENNE_THRESHOLD */
+static const int MP_FOLD_EXP = 19937; /* 312 limb 梅森折叠档 */
 static const int MC_EXP[] = {131, 137, 149, 163}; /* 全部合数；M131 最小因子 263 */
 
 /* 2^p - 1 写入 dst（p 为奇素数，p%64 != 0），返回 limb 数 */

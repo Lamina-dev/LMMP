@@ -22,6 +22,7 @@
 
 #include "prime_pool.h"
 
+
 static double bench_strong_lucas_test(mp_size_t n, PrimePool kind, const bench_options *o) {
     int cnt = pool_cnt(n);
     mp_ptr a = pool_n(n, cnt, 0x51ce77ac02ull + n, kind);

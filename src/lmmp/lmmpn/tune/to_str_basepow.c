@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -31,6 +31,7 @@
 #include "tune/params.h"
 #include "tune/runner.h"
 
+
 /*
 Tune target: TO_STR_BASEPOW_THRESHOLD.
 Dispatch: the decimal output entry uses the basecase below the threshold and the
@@ -55,7 +56,7 @@ enum {
     TOTAL_POINTS = 2 * POINT_COUNT
 };
 
-LMMP_STATIC_ASSERT(MAX_N <= 1024, "grid must stay within TO_STR_BASEPOW_TUNE_STACK_MAX");
+LMMP_STATIC_ASSERT(MAX_N <= TO_STR_BASEPOW_TUNE_STACK_MAX, "grid must fit the basecase stack buffer");
 
 enum { SHAPE_CACHED = 0, SHAPE_UNCACHED = 1, SHAPE_COUNT = 2 };
 

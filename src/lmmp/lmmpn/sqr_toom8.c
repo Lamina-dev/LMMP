@@ -21,12 +21,13 @@
  */
 
 #include "impl/mul_hard.h"
-#include "mparam.h"
+#include "impl/mul_plan.h"
 #include "lmmpn/toom_interp.h"
+#include "mparam.h"
 
 
-/* sqr_toom8 递归可达的最大子问题规模（FFT 接管前） */
-#define SQR_TOOM8_MAX ((SQR_FFT_THRESHOLD + 8 * 2 - 1 + 7) / 8)
+/* sqr_toom8 递归可达的最大子问题规模（大数乘法引擎接管前） */
+#define SQR_TOOM8_MAX ((LMMP_SQR_LARGE_THRESHOLD + 8 * 2 - 1 + 7) / 8)
 #define MAYBE_sqr_basecase (SQR_TOOM8_THRESHOLD < 8 * SQR_TOOM22_THRESHOLD)
 #define MAYBE_sqr_above_basecase (SQR_TOOM8_MAX >= SQR_TOOM22_THRESHOLD)
 #define MAYBE_sqr_toom2 (SQR_TOOM8_THRESHOLD < 8 * SQR_TOOM33_THRESHOLD)

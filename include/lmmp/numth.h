@@ -121,6 +121,16 @@ LMMP_API void lmmp_binvert_unbalance_(mp_ptr dst, mp_srcptr numa, mp_size_t na, 
 LMMP_API void lmmp_binvert_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_size_t n);
 
 /**
+ * @brief 计算 2-adic 逆 k 次根 [dst,n] = [y,n]^(-1/k) mod B^n，满足 [y,n]*[dst,n]^k == 1 (mod B^n)
+ * @param dst 结果指针（长度为 n 个 limb）
+ * @param y 输入整数指针（长度为 n 个 limb）
+ * @param n 精度（limb 长度）
+ * @param k 根指数（单 limb 奇数）
+ * @warning dst!=NULL, y!=NULL, n>0, y[0]%2==1, k>=3, k%2==1, sep(dst,y)
+ */
+LMMP_API void lmmp_brootinv_(mp_ptr dst, mp_srcptr y, mp_size_t n, mp_limb_t k);
+
+/**
  * @brief 精确除法（[dst,nn]=[np,nn]/d，且余数必须为0）
  * @param dst 结果指针（长度为 nn 个limb）
  * @param np 被除数指针（长度为 nn 个limb）
@@ -1075,15 +1085,25 @@ LMMP_API mp_size_t lmmp_arith_seqprod_size_(mp_hlimb_t x, mp_hlimb_t n, mp_hlimb
 LMMP_API mp_size_t lmmp_arith_seqprod_(mp_ptr dst, mp_size_t rn, mp_hlimb_t x, mp_hlimb_t n, mp_hlimb_t m);
 
 /**
- * @brief 除去 [np,nn] 中的 [dp,dn] 的因子
- * @param np 被除数指针，将会被修改为除去因子后的数
- * @param nn 被除数指针的 limb 长度，将会被修改除去因子后的长度
- * @param dp 除数指针
- * @param dn 除数指针的 limb 长度
- * @warning np!=NULL, nn>0, dp!=NULL, dn>0, [dp,dn]!=1
- * @note 如果[np,nn]能被[dp,dn]整除，则[np,nn]将被修改为除去因子后的数，nn将被修改为除去因子后的长度。
- *       如果不能被整除，则[np,nn]保持不变，并返回0。
- * @return [np,nn]中被[dp,dn]除去的因子的个数，如果不能被整除，则返回0
+ * @brief 就地除尽 [np,*nn] 中的单 limb 因子 d
+ * @param np 被除数，成功时写入商
+ * @param nn 输入 limb 长度，成功时写入商的实际长度
+ * @param d 要剥离的因子
+ * @warning np!=NULL, nn!=NULL, *nn>0, d>1
+ * @note 被除数为零或不能整除时，np 和 *nn 保持不变。
+ * @return 剥离的因子个数
+ */
+LMMP_API mp_size_t lmmp_remove_1_(mp_ptr np, mp_size_t* nn, mp_limb_t d);
+
+/**
+ * @brief 就地除尽 [np,*nn] 中的因子 [dp,dn]
+ * @param np 被除数，成功时写入商
+ * @param nn 输入 limb 长度，成功时写入商的实际长度
+ * @param dp 要剥离的因子
+ * @param dn 因子的 limb 长度
+ * @warning np!=NULL, nn!=NULL, *nn>0, dp!=NULL, dn>0, [dp,dn]>1
+ * @note 被除数为零或不能整除时，np 和 *nn 保持不变。
+ * @return 剥离的因子个数
  */
 LMMP_API mp_size_t lmmp_remove_(mp_ptr np, mp_size_t* nn, mp_srcptr dp, mp_size_t dn);
 
@@ -1353,41 +1373,61 @@ LMMP_API mp_size_t lmmp_nthroot_size_(mp_size_t na, mp_limb_t root);
 LMMP_API void lmmp_nthroot_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_limb_t root, mp_ptr tp);
 
 /**
- * @brief 计算 [p,n] % 2^48-1
- * @param p 被除数指针
- * @param n 被除数的 limb 长度
- * @warning p!=NULL, n>0
- * @return [numa,na] % 2^48-1
- */
-LMMP_API mp_limb_t lmmp_mod_2p48sub1_(mp_srcptr p, mp_size_t n);
-
-/**
- * @brief 非完全平方数过滤器
- * @param p 输入数
- * @warning p>0
- * @return false 意味着必定为非完全平方数，所有完全平方数和部分非完全平方数会返回 true
- * @note 此过滤器主要针对随机输入情况，对于大概率是完全平方数的输入，可以无需此函数。
- */
-LMMP_API bool lmmp_perfsqr_filter_1_(mp_limb_t p);
-
-/**
- * @brief 非完全平方数过滤器
- * @param p 输入指针
- * @param n 输入的 limb 长度
- * @warning p!=NULL, n>0, p[n-1]>0
- * @return false 意味着必定为非完全平方数，所有完全平方数和部分非完全平方数会返回 true
- * @note 此过滤器主要针对随机输入情况，对于大概率是完全平方数的输入，可以无需此函数。
- */
-LMMP_API bool lmmp_perfsqr_filter_(mp_srcptr p, mp_size_t n);
-
-/**
- * @brief 判断[p,n]是否为完全平方数
- * @param p 输入指针
- * @param n 输入的 limb 长度
- * @warning p!=NULL, n>0, p[n-1]>0
+ * @brief 判断单个 64 位无符号整数是否为完全平方数
+ * @param x 输入整数（允许 x==0）
  * @return 为完全平方数返回 true，否则返回 false
  */
-LMMP_API bool lmmp_perfsqr_(mp_srcptr p, mp_size_t n);
+LMMP_API bool lmmp_perfsqr_ulong_(mp_limb_t x);
+
+/**
+ * @brief 判断 2 limb 整数 lo + hi*B 是否为完全平方数
+ * @param lo 低位 limb
+ * @param hi 高位 limb
+ * @warning hi>0
+ * @return 为完全平方数返回 true，否则返回 false
+ */
+LMMP_API bool lmmp_perfsqr_2_(mp_limb_t lo, mp_limb_t hi);
+
+/**
+ * @brief 判断 [p,n] 是否为完全平方数，可同时返回平方根
+ * @param root 根的输出缓冲区，长度为 n/2+1 个 limb，仅判定时可为 NULL
+ * @param p 输入指针
+ * @param n 输入的 limb 长度
+ * @warning p!=NULL, n>0, p[n-1]>0, if(root!=NULL) sep(root,p)
+ * @note 返回 true 时根的高位补零。返回 false 时 root 的内容未指定。
+ * @return 为完全平方数返回 true，否则返回 false
+ */
+LMMP_API bool lmmp_perfsqr_root_(mp_ptr root, mp_srcptr p, mp_size_t n);
+
+/**
+ * @brief 判断单个 64 位无符号整数是否为完美幂
+ * @param x 输入整数
+ * @warning x>1
+ * @return 为完美幂返回 true，否则返回 false
+ */
+LMMP_API bool lmmp_perfpow_ulong_(mp_limb_t x);
+
+/**
+ * @brief 判断 2 limb 整数 lo + hi*B 是否为完美幂
+ * @param lo 低位 limb
+ * @param hi 高位 limb
+ * @warning hi>0
+ * @return 为完美幂返回 true，否则返回 false
+ */
+LMMP_API bool lmmp_perfpow_2_(mp_limb_t lo, mp_limb_t hi);
+
+/**
+ * @brief 判断 [p,n] 是否为完美幂，可选求最大幂次及对应底数 [dst,*dn]
+ * @param dst 底数输出指针（容量至少 (n+1)/2 个 limb；可为 NULL，仅当 find_max 为 true 且返回值 > 0 时写入）
+ * @param dn 底数实际 limb 长度输出指针（dst != NULL 时不得为 NULL；返回值为 0 时不修改）
+ * @param p 输入指针
+ * @param n 输入的 limb 长度
+ * @param find_max true 表示求最大幂次（及可选底数）；false 表示命中任意幂次即短路返回
+ * @warning p!=NULL, n>0, p[n-1]>0, [p,n]>1, (dst==NULL || (find_max && dn!=NULL)), eqsep(dst,p)
+ * @note find_max 为 false 时，返回非 0 仅保证 [p,n] 是该幂次的整数幂，不保证幂次最大。
+ * @return 若为完美幂返回幂次 k>=2（find_max 为 true 时保证最大），否则返回 0 且不修改 dst 与 *dn
+ */
+LMMP_API mp_limb_t lmmp_perfpow_root_(mp_ptr dst, mp_size_t* dn, mp_srcptr p, mp_size_t n, bool find_max);
 
 #ifdef __cplusplus
 }

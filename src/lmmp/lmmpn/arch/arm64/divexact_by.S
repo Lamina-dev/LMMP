@@ -13,7 +13,7 @@
 //  GNU Lesser General Public License for more details.
 //
 //  You should have received a copy of the GNU Lesser General Public
-//  License along with this library; if not, see
+//  License along with this library.  If not, see
 //  <https://www.gnu.org/licenses/>.
 //
 //  SPDX-License-Identifier: LGPL-3.0-or-later
@@ -32,7 +32,7 @@
 // ======================================
 // lmmp_divexact_by3_
 // ======================================
-ASM_FUNC(lmmp_divexact_by3_)
+ASM_IMPL_FUNC(lmmp_divexact_by3_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_by3_):
     mov     x3, #0xAAAAAAAAAAAAAAAA
@@ -94,7 +94,7 @@ Lby3_done:
 // ======================================
 // lmmp_divexact_by9_
 // ======================================
-ASM_FUNC(lmmp_divexact_by9_)
+ASM_IMPL_FUNC(lmmp_divexact_by9_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_by9_):
     movz    x3, #0x38E3, lsl #48
@@ -194,7 +194,7 @@ Lby9_two:
 // ======================================
 // lmmp_divexact_by15_
 // ======================================
-ASM_FUNC(lmmp_divexact_by15_)
+ASM_IMPL_FUNC(lmmp_divexact_by15_)
 .p2align 2
 ASM_GSYM(lmmp_divexact_by15_):
     mov     x3, #0xEEEEEEEEEEEEEEEE

@@ -5,13 +5,13 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
  *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- *  Lesser General Public License for more details.
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU Lesser General Public License for more details.
  *
  *  You should have received a copy of the GNU Lesser General Public
  *  License along with this library.  If not, see
@@ -30,9 +30,10 @@
 #include "mparam.h"
 #include "numth/cbrt_dispatch.h"
 #include "support/perf.h"
-#include "tune/runner.h"
 #include "tune/kernels.h"
 #include "tune/params.h"
+#include "tune/runner.h"
+
 
 /*
 Tune target: CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT。
@@ -49,10 +50,10 @@ Oracle: 验证取整契约与两路结果。
    分派只读一次、两条分支内部都不再读这两个阈值 ⟹ 部署路径恒等于两条分支之一，强制绑定干净。
 
    测量：网格 na 列 x ns 档位行，每点两条分支各经完整入口 lmmp_cbrt_ 强制测一遍（恒走 newton：
-   A0 极大且 C 极小；恒走 divide：C 极大），逐点配对。两路的 FFT 取整相位随 ns 不同，单点比值
+   A0 极大且 C 极小；恒走 divide：C 极大），逐点配对。两路的 SSA 取整相位随 ns 不同，单点比值
    带确定的锯齿；每点的 ns 在档位上叠加种子派生的抖动（幅度不超过档位的 1/16），不同种子的
    轮次落到不同相位，跨轮合并即得平滑趋势。强制是否生效由 tune 库的分支计数
-   lmmp_tune_cbrt_newton_hits 核对：强制 newton 的一次调用计数须恰增 1、强制 divide 须不增，
+   lmmp_tune_hits[LMMP_TUNE_CBRT_NEWTON] 核对：强制 newton 的一次调用计数须恰增 1、强制 divide 须不增，
    计时期间累计计数须等于 high 路的调用次数（low 路每次调用都须走 divide）。
    oracle：low 过 floor 恒等式 s^3 <= numa*B^(3nf) < (s+1)^3，high 属于 {s, s+1}。
    不满足 lmmp_cbrt_newton_ 契约（nf >= 2 且 3*nf >= 2*na2+3，na2 = 3*ceil(na/3) 为归一化长度）
@@ -63,7 +64,7 @@ Oracle: 验证取整契约与两路结果。
    相对超出后取平均，二维 argmin 为推荐值，另报平坦带。对照口径：逐列比值（newton/divide）
    保序回归后插值的实测交叉点，及其对 ln(ns) = ln(C) + na/A0 的最小二乘拟合。
    候选须对一切 na >= 1 给出分界根长 >= na+4（lmmp_cbrt_newton_ 契约的充分条件），否则拒绝。
-   CBRT_NEWTON_MODM_THRESHOLD 与梅森乘法内部的各阈值保持默认。 */
+   MULMID_MODM_THRESHOLD 与梅森乘法内部的各阈值保持默认。 */
 enum {
     NA_COUNT = 24,
     NS_LEVELS = 24,      /* ns 档位表取 1500*2^(k/4) 的整数值 */
@@ -381,16 +382,16 @@ static int measure_point(buffers* b, const lmmp_tune_options* options, int col, 
         b->numa[na - 1] = 1;
 
     /* 强制路径核对 + oracle：每路各经入口调一次，分支计数须与强制意图一致 */
-    lmmp_tune_cbrt_newton_hits = 0;
+    lmmp_tune_hits[LMMP_TUNE_CBRT_NEWTON] = 0;
     bind_divide(NULL);
     lmmp_zero(b->dst_low, nR);
     lmmp_cbrt_(b->dst_low, NULL, b->numa, na, nf);
-    const mp_limb_t divide_hits = lmmp_tune_cbrt_newton_hits;
-    lmmp_tune_cbrt_newton_hits = 0;
+    const mp_limb_t divide_hits = lmmp_tune_hits[LMMP_TUNE_CBRT_NEWTON];
+    lmmp_tune_hits[LMMP_TUNE_CBRT_NEWTON] = 0;
     bind_newton(NULL);
     lmmp_zero(b->dst_high, nR);
     lmmp_cbrt_(b->dst_high, NULL, b->numa, na, nf);
-    const mp_limb_t newton_hits = lmmp_tune_cbrt_newton_hits;
+    const mp_limb_t newton_hits = lmmp_tune_hits[LMMP_TUNE_CBRT_NEWTON];
     const bool forced_ok = divide_hits == 0 && newton_hits == 1;
     const bool oracle_ok = forced_ok && check_floor(b, b->dst_low, nR, b->numa, na, nf) &&
                            check_rounded(b, b->dst_high, b->dst_low, nR);
@@ -413,7 +414,7 @@ static int measure_point(buffers* b, const lmmp_tune_options* options, int col, 
         .bind = bind_newton, .reset = reset_output, .call = call_entry, .context = &high_ctx};
     double low_mad, high_mad;
     unsigned retries;
-    lmmp_tune_cbrt_newton_hits = 0;
+    lmmp_tune_hits[LMMP_TUNE_CBRT_NEWTON] = 0;
     if (!lmmp_tune_measure_pair(&low_bench, &high_bench, options, low_us, &low_mad, high_us, &high_mad,
                                 &retries, stable)) {
         fprintf(stderr, "measurement failed at na=%llu nf=%llu\n", (unsigned long long)na,
@@ -421,13 +422,13 @@ static int measure_point(buffers* b, const lmmp_tune_options* options, int col, 
         return EXIT_FAILURE;
     }
     /* 计时期间：high 路每次调用计数增 1，low 路每次调用不增 */
-    const bool path_ok = lmmp_tune_cbrt_newton_hits == high_ctx.calls;
+    const bool path_ok = lmmp_tune_hits[LMMP_TUNE_CBRT_NEWTON] == high_ctx.calls;
     lmmp_tune_CBRT_INVNEWTON_EXP_SCALE = saved_scale;
     lmmp_tune_CBRT_INVNEWTON_MIN_ROOT = saved_root;
     if (!path_ok) {
         fprintf(stderr, "timed path mismatch at na=%llu nf=%llu: newton hits %llu, high calls %llu\n",
                 (unsigned long long)na, (unsigned long long)nf,
-                (unsigned long long)lmmp_tune_cbrt_newton_hits, (unsigned long long)high_ctx.calls);
+                (unsigned long long)lmmp_tune_hits[LMMP_TUNE_CBRT_NEWTON], (unsigned long long)high_ctx.calls);
         return EXIT_FAILURE;
     }
 

@@ -3,7 +3,7 @@
  *
  *  This file is part of LMMP.
  *
- *  This library is free software: you can redistribute it and/or modify it
+ *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
  *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
@@ -20,11 +20,11 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "mparam.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 #include "numth/tune/gcd_tune.h"
 #include "tune/runner.h"
+
 
 /*
 Tune target: JACOBI_HGCD_THRESHOLD。

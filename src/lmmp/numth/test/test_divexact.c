@@ -20,13 +20,15 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <string.h>
+
+#include "cases.h"
+#include "impl/divexact.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
 #include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 /*
     精确除法验证：被除数经库乘法构造为 q*d（保证整除），各精确除法
@@ -95,6 +97,22 @@ TEST_CASE("numth/divexact", divexact_1) {
     }
 }
 
+TEST_CASE("numth/divexact", divexact_odd_1_basecase_borrow) {
+    /* 1/3 的模商在 1 limb 时没有末次借位，在 2 limb 时最高 limb 要减去 2。 */
+    const mp_limb_t np[2] = {1, 0};
+    mp_limb_t dst[2] = {0, LIMB_MAX};
+    mp_limb_t borrow = divexact_odd_1_basecase(dst, np, 1, 3, BINVERT_3);
+    TEST_CHECK_EQ(borrow, 0u);
+    TEST_CHECK_EQ(dst[0], BINVERT_3);
+    TEST_CHECK_EQ(dst[1], LIMB_MAX);
+
+    lmmp_copy(dst, np, 2);
+    borrow = divexact_odd_1_basecase(dst, dst, 2, 3, BINVERT_3);
+    TEST_CHECK_EQ(borrow, 1u);
+    TEST_CHECK_EQ(dst[0], BINVERT_3);
+    TEST_CHECK_EQ(dst[1], BINVERT_3_HI);
+}
+
 TEST_CASE("numth/divexact", divexact_2) {
     u64 seed = 0x5555666677778888ull;
     for (mp_size_t n = 3; n <= 80; ++n) {  // n=3 覆盖 3 limb 被除数最小路径
@@ -121,7 +139,7 @@ TEST_CASE("numth/divexact", divexact_2) {
 }
 
 TEST_CASE("numth/divexact", divexact_divide_mersenne) {
-    const mp_size_t threshold = LMMP_MAX(3, DIVEXACT_DIVIDE_MODM_THRESHOLD);
+    const mp_size_t threshold = LMMP_MAX(3, MULMID_MODM_THRESHOLD);
     const mp_size_t sizes[] = {threshold - 1, threshold, threshold + 1, 4096, 4097};
     const mp_limb_t canary = UINT64_C(0x5a5af00dcafebeef);
     for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i) {
@@ -320,6 +338,7 @@ TEST_CASE("numth/divexact", divexact_unbalanced_mersenne_wrap) {
 
 void test_divexact(void) {
     TEST_RUN("numth/divexact", divexact_1);
+    TEST_RUN("numth/divexact", divexact_odd_1_basecase_borrow);
     TEST_RUN("numth/divexact", divexact_2);
     TEST_RUN("numth/divexact", divexact_divide_mersenne);
     TEST_RUN("numth/divexact", divexact_basecase_divide_cross);

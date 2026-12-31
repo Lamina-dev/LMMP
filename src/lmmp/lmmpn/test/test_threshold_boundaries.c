@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -34,13 +34,14 @@
         + 模幂参考
 */
 
-#include "mparam.h"
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
+#include "mparam.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 32 位素数模幂参考
 static u64 modpow32(u64 base, u64 exp, u32 p) {
@@ -158,10 +159,10 @@ TEST_CASE("threshold/divexact", divexact_basecase_boundaries) {
        mu 分块乘积的 plain/截断梅森/截断梅森缓存三路 */
     const mp_size_t dns[] = {DIVEXACT_BASECASE_THRESHOLD > 1 ? DIVEXACT_BASECASE_THRESHOLD - 1 : 1,
                              DIVEXACT_BASECASE_THRESHOLD, DIVEXACT_BASECASE_THRESHOLD + 1,
-                             DIVEXACT_MERSENNE_THRESHOLD > 3 ? DIVEXACT_MERSENNE_THRESHOLD - 1 : 8,
-                             DIVEXACT_MERSENNE_THRESHOLD + 1,
-                             DIVEXACT_MERSENNE_CACHE_THRESHOLD > 3 ? DIVEXACT_MERSENNE_CACHE_THRESHOLD - 1 : 8,
-                             DIVEXACT_MERSENNE_CACHE_THRESHOLD + 1};
+                             MUL_MERSENNE_DC_THRESHOLD > 3 ? MUL_MERSENNE_DC_THRESHOLD - 1 : 8,
+                             MUL_MERSENNE_DC_THRESHOLD + 1,
+                             MUL_MERSENNE_CACHE_INF_THRESHOLD > 3 ? MUL_MERSENNE_CACHE_INF_THRESHOLD - 1 : 8,
+                             MUL_MERSENNE_CACHE_INF_THRESHOLD + 1};
     Case cases[21];
     size_t count = 0;
     for (size_t d_index = 0; d_index < ARRAY_SIZE(dns); ++d_index) {

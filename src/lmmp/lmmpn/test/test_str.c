@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -34,13 +34,14 @@
       to_str+dec_to_chars / from_str 交叉），幂表生命周期（deinit/init）
 */
 
-#include "lmmp/lmmpn.h"
-#include "cases.h"
-#include "support/lmmp_test_utils.h"
-
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+
+#include "cases.h"
+#include "lmmp/lmmpn.h"
+#include "support/lmmp_test_utils.h"
+
 
 // 参考 digit 串：div_1 逐位取余（低位在前；独立于 to_str_ 的幂表路径）
 static mp_size_t ref_digits(mp_byte_t *out, mp_srcptr x, mp_size_t n, int base) {

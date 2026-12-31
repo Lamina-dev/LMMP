@@ -20,15 +20,16 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <string.h>
+
+#include "cases.h"
 #include "impl/mod_1.h"
 #include "impl/trialdiv.h"
-#include "lmmp/numth.h"
 #include "lmmp/lmmpn.h"
+#include "lmmp/numth.h"
 #include "mparam.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 恒等式重建：q*d + r == n 且 r < d（乘法/加法全用库内路径）
 static void verify_div_relation(const mp_limb_t* n, mp_size_t na, const mp_limb_t* d, mp_size_t nb,
@@ -372,11 +373,11 @@ TEST_CASE("div/mulinv", div_mulinv_paths) {
         mp_size_t nb, nq, ni_override;
     } MulinvCase;
     const MulinvCase cases[] = {
-        /* 普通乘法档（nb < DIV_MULINV_MODM_THRESHOLD）与阈值两侧 */
+        /* 普通乘法档（nb < MUL_MERSENNE_DC_THRESHOLD）与阈值两侧 */
         {40, 80, 0},
-        {DIV_MULINV_MODM_THRESHOLD > 1 ? DIV_MULINV_MODM_THRESHOLD - 1 : 1, 1200, 0},
-        {DIV_MULINV_MODM_THRESHOLD, 1200, 0},
-        /* mn == nb（梅森分发与 FFT 缓存档）及奇数商/单块/1 limb 尾块 */
+        {MUL_MERSENNE_DC_THRESHOLD > 1 ? MUL_MERSENNE_DC_THRESHOLD - 1 : 1, 1200, 0},
+        {MUL_MERSENNE_DC_THRESHOLD, 1200, 0},
+        /* mn == nb（梅森分发与 SSA 缓存档）及奇数商/单块/1 limb 尾块 */
         {64, 64, 64},
         {128, 256, 0},
         {384, 767, 0},
@@ -387,15 +388,14 @@ TEST_CASE("div/mulinv", div_mulinv_paths) {
         {1024, 2048, 0},
         {1024, 4103, 0},
         /* mn > nb（非对齐尺寸） */
-        {DIV_MULINV_MODM_CACHE_THRESHOLD > 1 ? DIV_MULINV_MODM_CACHE_THRESHOLD - 1 : 1, 2280, 0},
-        {DIV_MULINV_MODM_CACHE_THRESHOLD, 2284, 0},
+        {MUL_N_CACHE_INF_THRESHOLD > 1 ? MUL_N_CACHE_INF_THRESHOLD - 1 : 1, 2280, 0},
+        {MUL_N_CACHE_INF_THRESHOLD, 2284, 0},
         {571, 2284, 0},
 #ifdef NDEBUG
-        /* Release 下覆盖大块长（含 DIV_MULINV_MUL_CACHE_THRESHOLD 及其两侧，以及 mn > nb） */
+        /* Release 下覆盖大块长（含 MUL_SSA_THRESHOLD 及其两侧，以及 mn > nb） */
         {1728, 5184, 0},
-        {DIV_MULINV_MUL_CACHE_THRESHOLD, 2 * DIV_MULINV_MUL_CACHE_THRESHOLD, DIV_MULINV_MUL_CACHE_THRESHOLD},
-        {DIV_MULINV_MUL_CACHE_THRESHOLD + 64, 2 * (DIV_MULINV_MUL_CACHE_THRESHOLD + 64),
-         DIV_MULINV_MUL_CACHE_THRESHOLD + 64},
+        {MUL_SSA_THRESHOLD, 2 * MUL_SSA_THRESHOLD, MUL_SSA_THRESHOLD},
+        {MUL_SSA_THRESHOLD + 64, 2 * (MUL_SSA_THRESHOLD + 64), MUL_SSA_THRESHOLD + 64},
 #endif
     };
 

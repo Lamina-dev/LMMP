@@ -4,7 +4,7 @@
 //
 //  LMMP is free software: you can redistribute it and/or modify it
 //  under the terms of the GNU Lesser General Public License as
-//  published by the Free Software Foundation, either version 3 of
+//  published by the Free Software Foundation; either version 3 of
 //  the License, or (at your option) any later version.
 //
 //  This library is distributed in the hope that it will be useful,
@@ -30,7 +30,7 @@
 // ======================================
 // lmmp_submul_1_
 // ======================================
-ASM_FUNC(lmmp_submul_1_)
+ASM_API_FUNC(lmmp_submul_1_)
 .p2align 2
 ASM_GSYM(lmmp_submul_1_):
     cmp     x2, #28

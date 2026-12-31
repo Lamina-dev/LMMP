@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -23,11 +23,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "impl/mul_plan.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 #include "support/perf.h"
 #include "tune/params.h"
 #include "tune/runner.h"
+
 
 /*
 Tune target: SQR_MERSENNE_DC_THRESHOLD.

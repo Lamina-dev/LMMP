@@ -20,14 +20,15 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <limits.h>
+
 #include "cases.h"
-#include "numth/gcd.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
+#include "numth/gcd.h"
 #include "support/lmmp_test_utils.h"
 
-#include <limits.h>
 
 /*
     Jacobi 符号验证（无自建 Jacobi 算法 oracle）：

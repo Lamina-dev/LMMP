@@ -29,10 +29,11 @@
    4. remove 剥除恰 k 个因子（库构造）
 */
 
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
+
 
 TEST_CASE("numth/fac", factorial) {
     const size_t CAP = 4000;
@@ -275,8 +276,75 @@ TEST_CASE("numth/remove", remove_factors) {
     }
 }
 
+TEST_CASE("numth/remove", remove_powers_and_boundaries) {
+    /* 跨单 limb 幂块与倍增回扫边界，包含合数、偶数以及满宽因子。 */
+    const mp_limb_t factors[] = {2, 8, 1ULL << 63, 3, 5, 6, 9, 12, 65521, (1ULL << 48) + 3, LIMB_MAX};
+    const unsigned exps[] = {1, 2, 3, 4, 7, 15, 16, 20, 39, 40, 41, 79, 80, 81, 119, 120, 121, 319, 320, 321};
+    for (size_t i = 0; i < ARRAY_SIZE(factors); ++i) {
+        mp_limb_t d = factors[i];
+        for (size_t j = 0; j < ARRAY_SIZE(exps); ++j) {
+            unsigned k = exps[j];
+            mp_size_t cap = lmmp_pow_1_size_(d, k) + 3;
+            mp_ptr np = alloc_limbs(cap);
+            mp_size_t n = lmmp_pow_1_(np, cap, d, k);
+            n = chain_mul_small(np, n, 11, cap);
+            TEST_CHECK_EQ(lmmp_remove_1_(np, &n, d), k);
+            TEST_CHECK_EQ(n, 1u);
+            TEST_CHECK_EQ(np[0], 11u);
+            lmmp_free(np);
+        }
+    }
+    /* 6 的剩余因子 2 不得一并剥离。 */
+    mp_limb_t a[] = {432, 0, 0};
+    mp_size_t n = 3;
+    TEST_CHECK_EQ(lmmp_remove_1_(a, &n, 6), 3u);
+    TEST_CHECK_EQ(n, 1u);
+    TEST_CHECK_EQ(a[0], 2u);
+
+    mp_limb_t b[] = {4, 1, 0};
+    n = 3;
+    TEST_CHECK_EQ(lmmp_remove_1_(b, &n, 7), 0u);
+    TEST_CHECK_EQ(n, 3u);
+    TEST_CHECK(b[0] == 4 && b[1] == 1 && b[2] == 0);
+    lmmp_zero(b, 3);
+    TEST_CHECK_EQ(lmmp_remove_1_(b, &n, 3), 0u);
+    TEST_CHECK_EQ(n, 3u);
+
+    /* 单 limb 因子的高重数与多 limb 余因子同时存在。 */
+    const mp_limb_t cofactor[] = {1, 0, 0, 1};
+    mp_size_t cap3 = lmmp_pow_1_size_(3, 4093) + 3;
+    mp_ptr pow3 = alloc_limbs(cap3);
+    mp_ptr mixed = alloc_limbs(cap3 + 4);
+    n = lmmp_pow_1_(pow3, cap3, 3, 4093);
+    lmmp_mul_(mixed, pow3, n, cofactor, 4);
+    n = norm_len(mixed, n + 4);
+    TEST_CHECK_EQ(lmmp_remove_1_(mixed, &n, 3), 4093u);
+    TEST_CHECK_EQ(n, 4u);
+    TEST_CHECK_EQ(lmmp_cmp_(mixed, cofactor, 4), 0);
+    lmmp_free(mixed);
+    lmmp_free(pow3);
+
+    /* 回扫中既有整除也有失败，最后一次失败后必须保留正确的多 limb 商。 */
+    const mp_limb_t d[] = {13, 1};
+    const mp_limb_t rest[] = {17, 1};
+    for (unsigned k = 1; k <= 33; ++k) {
+        mp_size_t cap = lmmp_pow_size_(d, 2, k) + 3;
+        mp_ptr pw = alloc_limbs(cap);
+        mp_ptr prod = alloc_limbs(cap + 2);
+        n = lmmp_pow_(pw, cap, d, 2, k);
+        lmmp_mul_(prod, pw, n, rest, 2);
+        n = norm_len(prod, n + 2);
+        TEST_CHECK_EQ(lmmp_remove_(prod, &n, d, 2), k);
+        TEST_CHECK_EQ(n, 2u);
+        TEST_CHECK(mpn_eq(prod, n, rest, 2));
+        lmmp_free(prod);
+        lmmp_free(pw);
+    }
+}
+
 void test_combin(void) {
     TEST_RUN("numth/fac", factorial);
     TEST_RUN("numth/fac_extern", double_hyper_super_primefac);
     TEST_RUN("numth/remove", remove_factors);
+    TEST_RUN("numth/remove", remove_powers_and_boundaries);
 }

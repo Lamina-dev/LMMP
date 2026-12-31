@@ -26,8 +26,6 @@
 #include "impl/longlong.h"
 #include "impl/prime_table.h"
 #include "impl/trialdiv.h"
-#include "lmmp/numth.h"
-#include "mparam.h"
 #include "prime/is_prime.h"
 #include "prime/prime_ctx_1.h"
 

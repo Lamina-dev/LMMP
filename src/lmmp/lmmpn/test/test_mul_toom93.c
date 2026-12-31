@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -26,12 +26,12 @@
    3) 分派带边缘形状走完整路由；
    4) 全 limb、全 FF 和分块顶 limb 进位构造。 */
 
-#include "lmmp/lmmpn.h"
-#include "mparam.h"
+#include <string.h>
+
 #include "cases.h"
+#include "lmmp/lmmpn.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 static void fill_pattern(mp_ptr p, mp_size_t n, mp_limb_t pat) {
     for (mp_size_t i = 0; i < n; ++i)

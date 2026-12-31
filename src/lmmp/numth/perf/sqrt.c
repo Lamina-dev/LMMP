@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "support/perf.h"
-#include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "support/perf.h"
+
 
 static double bench_sqrt(mp_size_t n, const bench_options *o) {
     mp_ptr a = alloc_limbs(n / 2 + 1), b = alloc_limbs(n);

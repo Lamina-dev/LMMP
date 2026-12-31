@@ -22,15 +22,12 @@
 
 #include <math.h>
 
-#include "numth/ele_mul.h"
 #include "impl/inlines.h"
 #include "impl/longlong.h"
-#include "mparam.h"
 #include "impl/prime_table.h"
+#include "mparam.h"
+#include "numth/ele_mul.h"
 
-#if defined(LMMP_TUNE)
-#include "tune/kernels.h"
-#endif
 
 // 无分支，_c_为0时可能导致越界写入高位0
 #define mul_1(dst, rn, v)                             \
@@ -193,14 +190,10 @@ mp_size_t lmmp_odd_nPr_ushort_(mp_ptr restrict dst, mp_size_t rn, mp_qlimb_t n, 
         TEMP_FREE;
         return rn;
     } else if ((mp_limb_t)n + PERMUTATION_USHORT_B_THRESHOLD > (mp_limb_t)r * PERMUTATION_USHORT_K_THRESHOLD) {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_PRODUCT];
-#endif
+        LMMP_TUNE_HIT(NPR_PRODUCT);
         return lmmp_odd_nPr_product_(dst, rn, n, r);
     } else {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_FACTOR];
-#endif
+        LMMP_TUNE_HIT(NPR_FACTOR);
         TEMP_DECL;
         mp_qlimb_t primen = lmmp_prime_cnt16_(n);
         fac_ptr restrict fac = TALLOC_TYPE(primen, fac_t);
@@ -227,14 +220,10 @@ mp_size_t lmmp_odd_nPr_uint_(mp_ptr restrict dst, mp_size_t rn, mp_hlimb_t n, mp
         }
         return rn;
     } else if ((mp_limb_t)n + PERMUTATION_UINT_B_THRESHOLD > (mp_limb_t)r * PERMUTATION_UINT_K_THRESHOLD) {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_PRODUCT];
-#endif
+        LMMP_TUNE_HIT(NPR_PRODUCT);
         return lmmp_odd_nPr_product_(dst, rn, n, r);
     } else{
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_combin_hits[LMMP_TUNE_NPR_FACTOR];
-#endif
+        LMMP_TUNE_HIT(NPR_FACTOR);
         TEMP_DECL;
         fac_ptr restrict fac = TALLOC_TYPE(lmmp_prime_size_(n), fac_t);
         mp_hlimb_t nfactors = lmmp_factors_ratio_(fac, n, n - r, 0);

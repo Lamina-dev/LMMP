@@ -13,7 +13,7 @@
 //  GNU Lesser General Public License for more details.
 //
 //  You should have received a copy of the GNU Lesser General Public
-//  License along with this library; if not, see
+//  License along with this library.  If not, see
 //  <https://www.gnu.org/licenses/>.
 //
 //  SPDX-License-Identifier: LGPL-3.0-or-later
@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_shr1add_nc_
 // ======================================
-ASM_FUNC(lmmp_shr1add_nc_)
+ASM_API_FUNC(lmmp_shr1add_nc_)
 .p2align 2
 ASM_GSYM(lmmp_shr1add_nc_):
     cmp     x4, #1                  // C = (c != 0)
@@ -40,7 +40,7 @@ ASM_GSYM(lmmp_shr1add_nc_):
 // ======================================
 // lmmp_shr1add_n_
 // ======================================
-ASM_FUNC(lmmp_shr1add_n_)
+ASM_API_FUNC(lmmp_shr1add_n_)
 .p2align 2
 ASM_GSYM(lmmp_shr1add_n_):
     cmn     xzr, xzr                // 0 + 0: C = 0

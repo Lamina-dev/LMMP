@@ -23,14 +23,14 @@
 #ifndef __LMMP_IMPL_MUL_HARD_H__
 #define __LMMP_IMPL_MUL_HARD_H__
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
-
 
 #define LMMP_MUL_HARD_MAX_N 19
 
 #define LMMP_DECL_MUL_HARD(n) \
-    void lmmp_mul_hard_##n##_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb);
-#define LMMP_DECL_SQR_HARD(n) void lmmp_sqr_hard_##n##_(mp_ptr dst, mp_srcptr numa);
+    LMMP_IMPL void lmmp_mul_hard_##n##_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb);
+#define LMMP_DECL_SQR_HARD(n) LMMP_IMPL void lmmp_sqr_hard_##n##_(mp_ptr dst, mp_srcptr numa);
 
 LMMP_DECL_MUL_HARD(1)
 LMMP_DECL_MUL_HARD(2)
@@ -78,13 +78,13 @@ LMMP_DECL_SQR_HARD(19)
  *        中转的又一次 call; 按短乘数长度固化调用的场景(如不平衡乘法分块
  *        累加)可将指针外提出循环; 下标必须满足 0 < i <= LMMP_MUL_HARD_MAX_N
  */
-extern void (*const lmmp_mul_hard_fns_[LMMP_MUL_HARD_MAX_N + 1])(mp_ptr dst, mp_srcptr numa, mp_srcptr numb);
+LMMP_IMPL extern void (*const lmmp_mul_hard_fns_[LMMP_MUL_HARD_MAX_N + 1])(mp_ptr dst, mp_srcptr numa, mp_srcptr numb);
 
 /**
  * @brief 硬编码平衡平方跳转表, [i] 即 lmmp_sqr_hard_i_, 下标 0 为 NULL
  * @note 同 lmmp_mul_hard_fns_; 下标必须满足 0 < i <= LMMP_MUL_HARD_MAX_N
  */
-extern void (*const lmmp_sqr_hard_fns_[LMMP_MUL_HARD_MAX_N + 1])(mp_ptr dst, mp_srcptr numa);
+LMMP_IMPL extern void (*const lmmp_sqr_hard_fns_[LMMP_MUL_HARD_MAX_N + 1])(mp_ptr dst, mp_srcptr numa);
 
 /**
  * @brief 硬编码平衡乘法分派 [dst,2n] = [numa,n] * [numb,n]

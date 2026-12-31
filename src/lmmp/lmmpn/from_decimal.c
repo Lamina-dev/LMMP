@@ -26,8 +26,8 @@
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 
-LMMP_VECT_CONSERVATIVE
 
+LMMP_VECT_CONSERVATIVE
 
 mp_size_t lmmp_from_decimal_len_(const char* src, mp_size_t len) {
     if (src) {

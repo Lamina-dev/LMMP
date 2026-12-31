@@ -21,10 +21,10 @@
  */
 
 #include "impl/inlines.h"
-#include "mparam.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
+#include "mparam.h"
 
 
 #define mul_b(_i_)                             \

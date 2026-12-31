@@ -20,21 +20,22 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
-#include "impl/mul_hard.h"
+#include <string.h>
+
 #include "cases.h"
+#include "impl/mul_hard.h"
+#include "lmmp/lmmpn.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 /*
     乘法家族验证网（无 BigInt oracle）。交叉验证铁律：参考算法与被测算法
     规模必须匹配——
       1. 小规模（≤ toom 域）：分派器 vs basecase 精确比对（O(n²) 参考在该
          规模是匹配的独立算法）+ n=1 经 mullh 精确 + 模检查 + 长度不变式
-      2. FFT 域（≥ MUL_FFT_THRESHOLD / SQR_FFT_THRESHOLD）：mul_fft/sqr_fft
+      2. SSA 域（≥ MUL_SSA_THRESHOLD / SQR_SSA_THRESHOLD）：mul_ssa/sqr_ssa
          （分派器所选）vs toom8h/sqr_toom8 直调（纯 Toom 递归，其子问题
-         永不进 FFT：MAYBE_mul_toom8h=0、SQR_TOOM8_MAX<<阈值）——同规模
+         永不进 SSA：MAYBE_mul_toom8h=0、SQR_TOOM8_MAX<<阈值）——同规模
          两条独立算法族互比；禁用 basecase（大规模不匹配）
       3. 平方 == 自乘（sqr vs mul 分派交叉）、mullo == mul 截断
       4. 模检查：乘积在 32 位素数集下与输入模乘值一致（数学独立）
@@ -130,8 +131,8 @@ TEST_CASE("mul/dispatch", mul_dispatch_vs_basecase_cross) {
     }
 }
 
-TEST_CASE("mul/fft", mul_fft_vs_toom8h) {
-    // FFT 域（n >= MUL_FFT_THRESHOLD 分派器选 FFT）：与纯 Toom 递归直调
+TEST_CASE("mul/ssa", mul_ssa_vs_toom8h) {
+    // SSA 域（n >= MUL_SSA_THRESHOLD 分派器选 SSA）：与纯 Toom 递归直调
     // toom8h 互比（同规模独立算法族；basecase 在该规模不匹配，禁用）。
     // toom8h 契约：nb>=86、na<=4nb（原生比例含平衡与 4:1 不平衡）。
     u64 seed = 0xf1f2f3f4f5f6f7f8ull;
@@ -145,17 +146,17 @@ TEST_CASE("mul/fft", mul_fft_vs_toom8h) {
         mp_ptr dst = alloc_limbs(s.na + s.nb + 2), ref = alloc_limbs(s.na + s.nb + 2);
         random_limbs(a, s.na, &seed);
         random_limbs(b, s.nb, &seed);
-        lmmp_mul_(dst, a, s.na, b, s.nb);               // 分派器 → FFT
+        lmmp_mul_(dst, a, s.na, b, s.nb);               // 分派器 → SSA
         lmmp_mul_toom8h_(ref, a, s.na, b, s.nb);        // 纯 Toom 递归
-        TEST_CHECK_MSG(limbs_same(dst, ref, s.na + s.nb), "fft vs toom8h");
+        TEST_CHECK_MSG(limbs_same(dst, ref, s.na + s.nb), "ssa vs toom8h");
         check_prod_mod(a, s.na, b, s.nb, dst);
         lmmp_free(a); lmmp_free(b); lmmp_free(dst); lmmp_free(ref);
     }
 }
 
-TEST_CASE("mul/fft", sqr_fft_vs_toom8) {
-    // FFT 域平方（n >= SQR_FFT_THRESHOLD）：sqr_（→ sqr_fft）vs sqr_toom8_
-    // 直调（SQR_TOOM8_MAX ≈ 195 << SQR_FFT_THRESHOLD，子问题永不进 FFT）
+TEST_CASE("mul/ssa", sqr_ssa_vs_toom8) {
+    // SSA 域平方（n >= SQR_SSA_THRESHOLD）：sqr_（→ sqr_ssa）vs sqr_toom8_
+    // 直调（SQR_TOOM8_MAX ≈ 195 << SQR_SSA_THRESHOLD，子问题永不进 SSA）
     u64 seed = 0xe1e2e3e4e5e6e7e8ull;
     const mp_size_t n_values[] = {1544, 1600, 2048, 3072, 5000};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
@@ -165,7 +166,7 @@ TEST_CASE("mul/fft", sqr_fft_vs_toom8) {
         random_limbs(a, n, &seed);
         lmmp_sqr_(dst, a, n);
         lmmp_sqr_toom8_(ref, a, n);
-        TEST_CHECK_MSG(limbs_same(dst, ref, 2 * n), "sqr_fft vs sqr_toom8");
+        TEST_CHECK_MSG(limbs_same(dst, ref, 2 * n), "sqr_ssa vs sqr_toom8");
         check_prod_mod(a, n, a, n, dst);
         lmmp_free(a); lmmp_free(dst); lmmp_free(ref);
     }
@@ -234,7 +235,7 @@ TEST_CASE("mul/hard_direct_all_sizes", mul_hard_direct_n1_to_n19) {
 }
 
 TEST_CASE("mul/unbalanced", mul_unbalanced_cross) {
-    // 不平衡输入：toom 域用 basecase（匹配），FFT 域用 toom8h（匹配，
+    // 不平衡输入：toom 域用 basecase（匹配），SSA 域用 toom8h（匹配，
     // 契约 na<=4nb）；均附模检查
     u64 seed = 0xfedcba9876543210ull;
     typedef struct { mp_size_t na, nb; } Case;
@@ -255,18 +256,18 @@ TEST_CASE("mul/unbalanced", mul_unbalanced_cross) {
         check_prod_mod(a, c.na, b, c.nb, dst);
         lmmp_free(a); lmmp_free(b); lmmp_free(dst); lmmp_free(ref);
     }
-    const Case fft_domain[] = {
+    const Case ssa_domain[] = {
         {2316, 800}, {2400, 900}, {3116, 800}, {4096, 1024}, {6000, 1600},
     };
-    for (size_t c_index = 0; c_index < ARRAY_SIZE(fft_domain); ++c_index) {
-        const Case c = fft_domain[c_index];
+    for (size_t c_index = 0; c_index < ARRAY_SIZE(ssa_domain); ++c_index) {
+        const Case c = ssa_domain[c_index];
         mp_ptr a = alloc_limbs(c.na), b = alloc_limbs(c.nb);
         mp_ptr dst = alloc_limbs(c.na + c.nb + 2), ref = alloc_limbs(c.na + c.nb + 2);
         random_limbs(a, c.na, &seed);
         random_limbs(b, c.nb, &seed);
-        lmmp_mul_(dst, a, c.na, b, c.nb);             // 分派器（FFT 侧）
+        lmmp_mul_(dst, a, c.na, b, c.nb);             // 分派器（SSA 侧）
         lmmp_mul_toom8h_(ref, a, c.na, b, c.nb);      // Toom 侧（na<=4nb ✓）
-        TEST_CHECK_MSG(limbs_same(dst, ref, c.na + c.nb), "unbalanced fft vs toom8h");
+        TEST_CHECK_MSG(limbs_same(dst, ref, c.na + c.nb), "unbalanced ssa vs toom8h");
         check_prod_mod(a, c.na, b, c.nb, dst);
         lmmp_free(a); lmmp_free(b); lmmp_free(dst); lmmp_free(ref);
     }
@@ -288,7 +289,7 @@ TEST_CASE("mul/mullo", mullo_vs_mul_truncation) {
 }
 
 TEST_CASE("mul/sqr_dispatch", sqr_dispatch_vs_mul) {
-    // sqr vs 自乘（两条分派路径）至 FFT 域；toom 域附 basecase 精确
+    // sqr vs 自乘（两条分派路径）至 SSA 域；toom 域附 basecase 精确
     u64 seed = 0x819821c27be91101ull;
     const mp_size_t n_values[] = {1, 2, 19, 20, 21, 30, 65, 100, 400, 581, 800, 1200};
     for (size_t n_index = 0; n_index < ARRAY_SIZE(n_values); ++n_index) {
@@ -351,8 +352,8 @@ void test_mul(void) {
     TEST_RUN("mul/basecase", mul_basecase_mod_and_n1_exact);
     TEST_RUN("mul/basecase", sqr_basecase_vs_mul);
     TEST_RUN("mul/dispatch", mul_dispatch_vs_basecase_cross);
-    TEST_RUN("mul/fft", mul_fft_vs_toom8h);
-    TEST_RUN("mul/fft", sqr_fft_vs_toom8);
+    TEST_RUN("mul/ssa", mul_ssa_vs_toom8h);
+    TEST_RUN("mul/ssa", sqr_ssa_vs_toom8);
     TEST_RUN("mul/hard_threshold_boundary", mul_hard_boundary_vs_basecase);
     TEST_RUN("mul/hard_direct_all_sizes", mul_hard_direct_n1_to_n19);
     TEST_RUN("mul/unbalanced", mul_unbalanced_cross);

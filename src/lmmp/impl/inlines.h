@@ -27,9 +27,11 @@
 用于内部内联，无缝替换
 */
 
-#include "lmmp/lmmpn.h"
-#include "mparam.h"
+#include "impl/lmmp_macro.h"
 #include "impl/mul_hard.h"
+#include "impl/mul_plan.h"
+#include "lmmp/lmmpn.h"
+#include <mparam.h>
 
 static inline int __lmmp_limb_bits_(mp_limb_t x) {
     int k = 0;
@@ -136,10 +138,10 @@ static inline void __lmmp_mul_n_(mp_ptr restrict dst, mp_srcptr restrict numa, m
         lmmp_mul_toom44_(dst, numa, n, numb, n);
     else if (n < MUL_TOOM8H_THRESHOLD)
         lmmp_mul_toom6h_(dst, numa, n, numb, n);
-    else if (n < MUL_FFT_THRESHOLD)
+    else if (n < LMMP_MUL_LARGE_THRESHOLD)
         lmmp_mul_toom8h_(dst, numa, n, numb, n);
     else
-        lmmp_mul_fft_(dst, numa, n, numb, n);
+        lmmp_mul_large_(dst, numa, n, numb, n);
 }
 
 static inline void __lmmp_sqr_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na) {
@@ -153,13 +155,13 @@ static inline void __lmmp_sqr_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_
         lmmp_sqr_toom4_(dst, numa, na);
     else if (na < SQR_TOOM8_THRESHOLD)
         lmmp_sqr_toom6_(dst, numa, na);
-    else if (na < SQR_FFT_THRESHOLD)
+    else if (na < LMMP_SQR_LARGE_THRESHOLD)
         lmmp_sqr_toom8_(dst, numa, na);
     else
-        lmmp_sqr_fft_(dst, numa, na);
+        lmmp_sqr_large_(dst, numa, na);
 }
 
-extern const mp_byte_t lmmp_binv_tab_[128];
+LMMP_IMPL extern const mp_byte_t lmmp_binv_tab_[128];
 
 /**
  * @brief 计算奇数 a 模 B 的逆元，查表后将精度从 8 bit 逐次加倍至 64 bit

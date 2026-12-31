@@ -28,10 +28,11 @@
    4. arith_seqprod：链乘参考（库 mul_1）
 */
 
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
+
 
 TEST_CASE("numth/number", nPr_nCr_multinomial_arith) {
     // nPr == 乘积链（库 mul_1）+ 恒等式 nPr*(n-r)! == n!（库乘重建）

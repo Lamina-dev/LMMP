@@ -21,6 +21,7 @@
  */
 
 #include "impl/mul_hard.h"
+#include "impl/mul_plan.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
 
@@ -141,16 +142,16 @@ void lmmp_mul_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na, mp_sr
             lmmp_mul_toom62_(dst, numa, na, numb, nb);
         else
             lmmp_mul_toom93_unbalance_(dst, numa, na, numb, nb);
-    } else if (((na + nb) >> 1) < MUL_FFT_THRESHOLD || 4 * nb < MUL_FFT_THRESHOLD) {
+    } else if (((na + nb) >> 1) < LMMP_MUL_LARGE_THRESHOLD || 4 * nb < LMMP_MUL_LARGE_THRESHOLD) {
         if (na < 4 * nb)
             lmmp_mul_toom8h_(dst, numa, na, numb, nb);
         else
             lmmp_mul_toom93_unbalance_(dst, numa, na, numb, nb);
     } else {
-        if (na < 6 * nb)
-            lmmp_mul_fft_(dst, numa, na, numb, nb);
+        if (na < 3 * nb)
+            lmmp_mul_large_(dst, numa, na, numb, nb);
         else
-            lmmp_mul_fft_unbalance_(dst, numa, na, numb, nb);
+            lmmp_mul_large_unbalance_(dst, numa, na, numb, nb);
     }
 }
 
@@ -165,10 +166,10 @@ void lmmp_mul_n_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_srcptr restric
         lmmp_mul_toom44_(dst, numa, n, numb, n);
     else if (n < MUL_TOOM8H_THRESHOLD)
         lmmp_mul_toom6h_(dst, numa, n, numb, n);
-    else if (n < MUL_FFT_THRESHOLD)
+    else if (n < LMMP_MUL_LARGE_THRESHOLD)
         lmmp_mul_toom8h_(dst, numa, n, numb, n);
     else
-        lmmp_mul_fft_(dst, numa, n, numb, n);
+        lmmp_mul_large_(dst, numa, n, numb, n);
 }
 
 void lmmp_sqr_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na) {
@@ -182,8 +183,8 @@ void lmmp_sqr_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_size_t na) {
         lmmp_sqr_toom4_(dst, numa, na);
     else if (na < SQR_TOOM8_THRESHOLD)
         lmmp_sqr_toom6_(dst, numa, na);
-    else if (na < SQR_FFT_THRESHOLD)
+    else if (na < LMMP_SQR_LARGE_THRESHOLD)
         lmmp_sqr_toom8_(dst, numa, na);
     else
-        lmmp_sqr_fft_(dst, numa, na);
+        lmmp_sqr_large_(dst, numa, na);
 }

@@ -20,11 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/trialdiv.h"
-#include "impl/inlines.h"
 #include "impl/lmmp_sync.h"
 #include "impl/prime_table.h"
 #include "impl/tmp_alloc.h"
+#include "impl/trialdiv.h"
 #include "lmmp/numth.h"
 
 

@@ -20,14 +20,10 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
-#include "lmmp/mprand.h"
-#include "lmmp/secret.h"
-#include "lmmp/version.h"
 #include "cases.h"
+#include "lmmp/mprand.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 TEST_CASE("rng/basic", seed_random_reproducible) {
     mp_size_t n = 16;

@@ -4,7 +4,7 @@
 //
 //  LMMP is free software: you can redistribute it and/or modify it
 //  under the terms of the GNU Lesser General Public License as
-//  published by the Free Software Foundation, either version 3 of
+//  published by the Free Software Foundation; either version 3 of
 //  the License, or (at your option) any later version.
 //
 //  This library is distributed in the hope that it will be useful,
@@ -13,7 +13,7 @@
 //  GNU Lesser General Public License for more details.
 //
 //  You should have received a copy of the GNU Lesser General Public
-//  License along with this library; if not, see
+//  License along with this library.  If not, see
 //  <https://www.gnu.org/licenses/>.
 //
 //  SPDX-License-Identifier: LGPL-3.0-or-later
@@ -33,7 +33,7 @@
 // x19=dst, x20=numa, x21=na, x22=row len
 // kernel temps: x4=v0, x5=v1, x12=cy0, x13=cy1, x6/x7/x16/x17=u,
 // x8/x9/x10/x11/x14/x15=prod+sums, x0/x1/x2=rp/up/len walkers
-ASM_FUNC(lmmp_sqr_basecase_)
+ASM_API_FUNC(lmmp_sqr_basecase_)
 .p2align 2
 ASM_GSYM(lmmp_sqr_basecase_):
     cmp     x2, #3

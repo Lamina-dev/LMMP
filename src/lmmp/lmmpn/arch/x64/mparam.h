@@ -40,16 +40,8 @@
 // 预逆除法阈值：除数长度不低于 L 且被除数长度不低于 2*N 时改走 lmmp_div_mulinv_
 #define DIV_MULINV_L_THRESHOLD 527
 #define DIV_MULINV_N_THRESHOLD 1736
-// 预逆除法逆元乘积缓存阈值：块长 ni 不低于此值时启用 FFT 乘法缓存复用 invappr 变换
-#define DIV_MULINV_MUL_CACHE_THRESHOLD 2944
-// 预逆除法余数更新阈值：除数长度 nb 不低于此值时卷绕梅森积改用 FFT 缓存
-#define DIV_MULINV_MODM_CACHE_THRESHOLD 1920
-// 预逆除法余数更新低档阈值：除数长度 nb 不低于此值时由普通乘法改走梅森分发（不缓存）
-#define DIV_MULINV_MODM_THRESHOLD 64
 // 牛顿迭代求逆阈值：超过此规模使用牛顿迭代法求逆
 #define INV_NEWTON_THRESHOLD 16
-// 梅森变换求逆阈值：超过此规模牛顿步残差积走梅森乘法（分发入口，dc/fft）
-#define INV_MODM_THRESHOLD 240
 // Toom-22乘法阈值：超过此规模使用Toom-22乘法
 #define MUL_TOOM22_THRESHOLD 20
 // Toom-33乘法阈值：超过此规模使用Toom-33乘法
@@ -68,22 +60,25 @@
 // 平方 Toom-6/8 阈值
 #define SQR_TOOM6_THRESHOLD 470
 #define SQR_TOOM8_THRESHOLD 606
-// FFT乘法阈值：超过此规模使用快速傅里叶变换(FFT)乘法
-#define MUL_FFT_THRESHOLD 2845
-// FFT平方阈值：超过此规模使用FFT平方。平方与乘法的 toom4/FFT 交叉点
-#define SQR_FFT_THRESHOLD 2344
+// SSA 乘法阈值：达到此规模使用 Schönhage–Strassen 乘法
+#define MUL_SSA_THRESHOLD 3571
+// SSA平方阈值：超过此规模使用SSA平方。平方与乘法的 toom8/SSA 交叉点
+#define SQR_SSA_THRESHOLD 1799
 // 低位乘法阈值：低于此规模使用朴素乘法
 #define MULLO_BASECASE_THRESHOLD 54
 // 低位平方阈值：低于此规模使用朴素平方
 #define SQRLO_BASECASE_THRESHOLD 96
 // 低位乘法阈值：低于此规模使用分治乘法
-#define MULLO_DC_THRESHOLD 5738
+#define MULLO_DC_THRESHOLD 5153
 // 低位平方阈值：低于此规模使用分治平方
-#define SQRLO_DC_THRESHOLD 5738
+#define SQRLO_DC_THRESHOLD 6113
 // 精确逆元阈值：高于此规模使用牛顿迭代法
 #define BNINV_NEWTON_THRESHOLD 20
 // 费马变换阈值：低于此规模使用直接乘法而不再进行递归
-#define MUL_FFT_MODF_THRESHOLD 411
+#define SSA_MODF_THRESHOLD 480
+// SSA 变换的每系数附加开销（limb）与叶子代价权重
+#define SSA_B 36
+#define SSA_LAMBDA 4.0
 // 转字符串除法阈值：字符串转换时选择除法算法的临界值
 #define TO_STR_DIVIDE_THRESHOLD 11
 // 转字符串基数幂阈值：字符串转换时基数幂计算的策略选择临界值
@@ -96,12 +91,22 @@
 #define MUL_MERSENNE_DC_THRESHOLD 72
 // 分治梅森平方（lmmp_sqr_mersenne_dc_）递归入口阈值
 #define SQR_MERSENNE_DC_THRESHOLD 96
-// dc 递归内 mod B^n+1 半域积切换阈值：n 不低于此值且按 best_k 粒度对齐时走
-// lmmp_mul_fermat_，否则用普通乘法再对 B^n+1 取余（本机费马引擎 <640L 相对直乘无优势）
-#define MUL_MERSENNE_FERMAT_THRESHOLD 512
-#define SQR_MERSENNE_FERMAT_THRESHOLD 398
-// 梅森乘法分发阈值（lmmp_mul_mersenne_）：rn 低于此值走分治 dc，否则走 SSA FFT
-#define MUL_MERSENNE_FFT_THRESHOLD 1913
-#define SQR_MERSENNE_FFT_THRESHOLD 543
+// dc 递归内 mod B^n+1 半域积切换阈值：n 不低于此值且费马单域选参可行时走
+// lmmp_ssa_mul_fermat_，否则用普通乘法再对 B^n+1 取余
+#define MUL_MERSENNE_FERMAT_THRESHOLD 475
+#define SQR_MERSENNE_FERMAT_THRESHOLD 420
+// 梅森乘法分发阈值（lmmp_mul_mersenne_）：rn 低于此值走分治 dc，否则在单域可行时走 SSA
+#define MUL_MERSENNE_SSA_THRESHOLD 1565
+#define SQR_MERSENNE_SSA_THRESHOLD 1561
+// 变换缓存渐近端点阈值（R -> inf）
+#define MUL_MERSENNE_CACHE_INF_THRESHOLD 705
+#define MUL_N_CACHE_INF_THRESHOLD 1793
+#define MULLO_CACHE_INF_THRESHOLD 1665
+// 2:1 中段乘与带号窄带残差阈值
+#define MULMID_SPLIT_THRESHOLD 8
+#define MULMID_MODM_THRESHOLD 153
 // 某些计算中，一次性处理的64位数组的长度（此大小为64位数组的长度）
 #define PART_SIZE 256
+// 保守的 L3 缓存容量预算（以 64 位数组长度计，81920 limb 对应 640 KiB，
+// 兼顾多核共享 L3、异构芯片与较老架构；不可调优）
+#define L3_CACHE_SIZE 81920

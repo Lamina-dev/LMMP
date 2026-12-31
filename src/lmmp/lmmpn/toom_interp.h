@@ -23,6 +23,7 @@
 #ifndef __LMMP_TOOM_INTERP_H__
 #define __LMMP_TOOM_INTERP_H__
 
+#include "impl/lmmp_macro.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 
@@ -42,7 +43,7 @@ enum toom7_flags { toom7_w1_neg = 1, toom7_w3_neg = 2 };
  * @param vinf0 无穷远点插值的低64位值
  * @warning dst!=NULL, v2!=NULL, vm1!=NULL, n>0
  */
-void lmmp_toom_interp5_(mp_ptr dst, mp_ptr v2, mp_ptr vm1, mp_size_t n, mp_size_t spt, int vm1_neg, mp_limb_t vinf0);
+LMMP_IMPL void lmmp_toom_interp5_(mp_ptr dst, mp_ptr v2, mp_ptr vm1, mp_size_t n, mp_size_t spt, int vm1_neg, mp_limb_t vinf0);
 
 /**
  * @brief Toom插值计算（6点插值）：用于Toom-43和Toom-52 乘法算法
@@ -57,7 +58,7 @@ void lmmp_toom_interp5_(mp_ptr dst, mp_ptr v2, mp_ptr vm1, mp_size_t n, mp_size_
  * @note w5=f(0), w4=f(-1), w3=f(1), w2=f(-2), w1=f(2), w0=f(inf)
  * @warning n>0, 0<w0n<=2n, dst!=NULL, w4!=NULL, w2!=NULL, w1!=NULL
  */
-void lmmp_toom_interp6_(mp_ptr dst, mp_size_t n, enum toom6_flags flags, mp_ptr w4, mp_ptr w2, mp_ptr w1, mp_size_t w0n);
+LMMP_IMPL void lmmp_toom_interp6_(mp_ptr dst, mp_size_t n, enum toom6_flags flags, mp_ptr w4, mp_ptr w2, mp_ptr w1, mp_size_t w0n);
 
 /**
  * @brief Toom插值计算（7点插值）：用于Toom-44、Toom-53、Toom-62 乘法算法
@@ -74,7 +75,7 @@ void lmmp_toom_interp6_(mp_ptr dst, mp_size_t n, enum toom6_flags flags, mp_ptr 
  * @note w0=f(0), w1=f(-2), w2=f(1), w3=f(-1), w4=f(2), w5=64*f(1/2), w6=f(inf),
  * @warning n>0, 0<w6n<=2n, dst!=NULL, w1!=NULL, w3!=NULL, w4!=NULL, w5!=NULL, tp!=NULL
  */
-void lmmp_toom_interp7_(mp_ptr dst, mp_size_t n, enum toom7_flags flags, mp_ptr w1, mp_ptr w3, mp_ptr w4, mp_ptr w5,
+LMMP_IMPL void lmmp_toom_interp7_(mp_ptr dst, mp_size_t n, enum toom7_flags flags, mp_ptr w1, mp_ptr w3, mp_ptr w4, mp_ptr w5,
                         mp_size_t w6n, mp_ptr tp);
 
 /**
@@ -89,7 +90,7 @@ void lmmp_toom_interp7_(mp_ptr dst, mp_size_t n, enum toom7_flags flags, mp_ptr 
  * @warning 0<x3n<=n, xp1!=NULL, xm1!=NULL, xp!=NULL, tp!=NULL
  * @return 符号位：0=正，~0=负（对应 P(-1)）
  */
-int lmmp_toom_eval_dgr3_pm1_(mp_ptr xp1, mp_ptr xm1, mp_srcptr xp, mp_size_t n, mp_size_t x3n, mp_ptr tp);
+LMMP_IMPL int lmmp_toom_eval_dgr3_pm1_(mp_ptr xp1, mp_ptr xm1, mp_srcptr xp, mp_size_t n, mp_size_t x3n, mp_ptr tp);
 
 /**
  * @brief Toom-3 专用：3次多项式在 x = +2 和 x = -2 处求值
@@ -103,7 +104,7 @@ int lmmp_toom_eval_dgr3_pm1_(mp_ptr xp1, mp_ptr xm1, mp_srcptr xp, mp_size_t n, 
  * @warning 0<x3n<=n, xp2!=NULL, xm2!=NULL, xp!=NULL, tp!=NULL
  * @return 符号位：0=正，~0=负（对应 P(-2)）
  */
-int lmmp_toom_eval_dgr3_pm2_(mp_ptr xp2, mp_ptr xm2, mp_srcptr xp, mp_size_t n, mp_size_t x3n, mp_ptr tp);
+LMMP_IMPL int lmmp_toom_eval_dgr3_pm2_(mp_ptr xp2, mp_ptr xm2, mp_srcptr xp, mp_size_t n, mp_size_t x3n, mp_ptr tp);
 
 /**
  * @brief 通用高阶 Toom 求值：k次多项式在 x = +1 和 x = -1 处求值
@@ -117,7 +118,7 @@ int lmmp_toom_eval_dgr3_pm2_(mp_ptr xp2, mp_ptr xm2, mp_srcptr xp, mp_size_t n, 
  * @warning 0<hn<=n, 3<k, xp1!=NULL, xm1!=NULL, xp!=NULL, tp!=NULL
  * @return 符号位：0=正，~0=负
  */
-int lmmp_toom_eval_pm1_(mp_ptr xp1, mp_ptr xm1, unsigned k, mp_srcptr xp, mp_size_t n, mp_size_t hn, mp_ptr tp);
+LMMP_IMPL int lmmp_toom_eval_pm1_(mp_ptr xp1, mp_ptr xm1, unsigned k, mp_srcptr xp, mp_size_t n, mp_size_t hn, mp_ptr tp);
 
 /**
  * @brief 通用高阶 Toom 求值：k次多项式在 x = +2 和 x = -2 处求值
@@ -131,7 +132,7 @@ int lmmp_toom_eval_pm1_(mp_ptr xp1, mp_ptr xm1, unsigned k, mp_srcptr xp, mp_siz
  * @warning 0<hn<=n, 3 < k < LIMB_BITS, xp2!=NULL, xm2!=NULL, xp!=NULL, tp!=NULL
  * @return 符号位：0=正，~0=负
  */
-int lmmp_toom_eval_pm2_(mp_ptr xp2, mp_ptr xm2, unsigned k, mp_srcptr xp, mp_size_t n, mp_size_t hn, mp_ptr tp);
+LMMP_IMPL int lmmp_toom_eval_pm2_(mp_ptr xp2, mp_ptr xm2, unsigned k, mp_srcptr xp, mp_size_t n, mp_size_t hn, mp_ptr tp);
 
 /**
  * @brief 通用高阶 Toom 求值：k次多项式在 x = +2^shift 和 x = -2^shift 处求值
@@ -147,7 +148,7 @@ int lmmp_toom_eval_pm2_(mp_ptr xp2, mp_ptr xm2, unsigned k, mp_srcptr xp, mp_siz
  * @warning 0<hn<=n, 3<=k, k*shift<LIMB_BITS, sep(xp2,[xp|tp]), sep(xm2,[xp|tp])
  * @return 符号位：0=正，~0=负（对应 P(-2^shift)）
  */
-int lmmp_toom_eval_pm2exp_(mp_ptr xp2, mp_ptr xm2, unsigned k, mp_srcptr xp, mp_size_t n, mp_size_t hn, unsigned shift, mp_ptr tp);
+LMMP_IMPL int lmmp_toom_eval_pm2exp_(mp_ptr xp2, mp_ptr xm2, unsigned k, mp_srcptr xp, mp_size_t n, mp_size_t hn, unsigned shift, mp_ptr tp);
 
 /**
  * @brief 通用高阶 Toom 求值：q次多项式在 x = +1/2^s 和 x = -1/2^s 处求值，
@@ -163,7 +164,7 @@ int lmmp_toom_eval_pm2exp_(mp_ptr xp2, mp_ptr xm2, unsigned k, mp_srcptr xp, mp_
  * @warning 0<t<=n, 1<q, sep(rp,[ap|ws]), sep(rm,[ap|ws])
  * @return 符号位：0=正，~0=负（对应 P(-1/2^s)）
  */
-int lmmp_toom_eval_pm2rexp_(mp_ptr rp, mp_ptr rm, unsigned q, mp_srcptr ap, mp_size_t n, mp_size_t t, unsigned s, mp_ptr ws);
+LMMP_IMPL int lmmp_toom_eval_pm2rexp_(mp_ptr rp, mp_ptr rm, unsigned q, mp_srcptr ap, mp_size_t n, mp_size_t t, unsigned s, mp_ptr ws);
 
 /**
  * @brief Toom ± 点对配对混合：一次完成和/差半边的右移缩放与重叠拼回
@@ -181,7 +182,7 @@ int lmmp_toom_eval_pm2rexp_(mp_ptr rp, mp_ptr rm, unsigned q, mp_srcptr ap, mp_s
  * @param ns 差半边附加右移位数
  * @warning 0<=off<n, ps>=0, ns>=0, pp/np 数据低 ps+1/ns+1 位保证为 0
  */
-void lmmp_toom_couple_handling_(mp_ptr pp, mp_size_t n, mp_ptr np, int nsign, mp_size_t off, int ps, int ns);
+LMMP_IMPL void lmmp_toom_couple_handling_(mp_ptr pp, mp_size_t n, mp_ptr np, int nsign, mp_size_t off, int ps, int ns);
 
 /**
  * @brief Toom插值计算（12点插值）：用于 Toom-6.5（toom6h/toom6 平方）乘法
@@ -201,7 +202,7 @@ void lmmp_toom_couple_handling_(mp_ptr pp, mp_size_t n, mp_ptr np, int nsign, mp
  *       补码存放，输入被破坏
  * @warning n>0, 0<spt<=2n, sep(tp,[dst|r1|r3|r5])
  */
-void lmmp_toom_interp12_(mp_ptr dst, mp_ptr r1, mp_ptr r3, mp_ptr r5, mp_size_t n, mp_size_t spt, int half, mp_ptr tp);
+LMMP_IMPL void lmmp_toom_interp12_(mp_ptr dst, mp_ptr r1, mp_ptr r3, mp_ptr r5, mp_size_t n, mp_size_t spt, int half, mp_ptr tp);
 
 /**
  * @brief Toom插值计算（16点插值）：用于 Toom-8.5（toom8h/toom8 平方）乘法
@@ -222,6 +223,6 @@ void lmmp_toom_interp12_(mp_ptr dst, mp_ptr r1, mp_ptr r3, mp_ptr r5, mp_size_t 
  *       负中间值以补码存放，输入被破坏
  * @warning n>0, 0<spt<=2n, sep(tp,[dst|r1|r3|r5|r7])
  */
-void lmmp_toom_interp16_(mp_ptr dst, mp_ptr r1, mp_ptr r3, mp_ptr r5, mp_ptr r7, mp_size_t n, mp_size_t spt, int half, mp_ptr tp);
+LMMP_IMPL void lmmp_toom_interp16_(mp_ptr dst, mp_ptr r1, mp_ptr r3, mp_ptr r5, mp_ptr r7, mp_size_t n, mp_size_t spt, int half, mp_ptr tp);
 
 #endif // __LMMP_TOOM_INTERP_H__

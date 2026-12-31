@@ -20,11 +20,12 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "lmmp/lmmpn.h"
+#include <string.h>
+
 #include "cases.h"
+#include "lmmp/lmmpn.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 /*
     内存布局（原地/错位重叠）专项：算术正确性由 low/asm 系列覆盖，

@@ -13,7 +13,7 @@
 //  GNU Lesser General Public License for more details.
 //
 //  You should have received a copy of the GNU Lesser General Public
-//  License along with this library; if not, see
+//  License along with this library.  If not, see
 //  <https://www.gnu.org/licenses/>.
 //
 //  SPDX-License-Identifier: LGPL-3.0-or-later
@@ -33,7 +33,7 @@
 // ======================================
 // lmmp_div_2_
 // ======================================
-ASM_FUNC(lmmp_div_2_)
+ASM_API_FUNC(lmmp_div_2_)
 .p2align 4
 ASM_GSYM(lmmp_div_2_):
     test    rx0, rx0
@@ -227,7 +227,7 @@ ASM_GSYM(lmmp_div_2_):
 // ======================================
 // lmmp_div_2_s_
 // ======================================
-ASM_FUNC(lmmp_div_2_s_)
+ASM_API_FUNC(lmmp_div_2_s_)
 .p2align 4
 ASM_GSYM(lmmp_div_2_s_):
     push    rbp

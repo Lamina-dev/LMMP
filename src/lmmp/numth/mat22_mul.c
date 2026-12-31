@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "numth/mat22_mul.h"
 #include "lmmp/lmmpn.h"
 #include "mparam.h"
+#include "numth/mat22_mul.h"
 
 
 /**

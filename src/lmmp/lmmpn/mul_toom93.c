@@ -4,9 +4,9 @@
  *  This file is part of LMMP.
  *
  *  LMMP is free software: you can redistribute it and/or modify it
- *  under the terms of the GNU Lesser General Public License as published by
- *  the Free Software Foundation, either version 3 of the License, or
- *  (at your option) any later version.
+ *  under the terms of the GNU Lesser General Public License as
+ *  published by the Free Software Foundation; either version 3 of
+ *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
  *  but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -22,8 +22,10 @@
 
 #include "impl/lmmp_macro.h"
 #include "impl/mul_hard.h"
+#include "impl/mul_plan.h"
 #include "lmmpn/toom_interp.h"
 #include "mparam.h"
+
 
 LMMP_VECT_CONSERVATIVE
 
@@ -38,10 +40,10 @@ LMMP_VECT_CONSERVATIVE
         lmmp_mul_toom44_((dst), (numa), (n), (numb), (n)); \
     else if ((n) < MUL_TOOM8H_THRESHOLD)                   \
         lmmp_mul_toom6h_((dst), (numa), (n), (numb), (n)); \
-    else if ((n) < MUL_FFT_THRESHOLD)                      \
+    else if ((n) < LMMP_MUL_LARGE_THRESHOLD)               \
         lmmp_mul_toom8h_((dst), (numa), (n), (numb), (n)); \
     else                                                   \
-        lmmp_mul_fft_((dst), (numa), (n), (numb), (n))
+        lmmp_mul_large_((dst), (numa), (n), (numb), (n))
 
 /*
 Evaluate in: 0, 1, -1, 2, -2, 4, -4, 1/2, -1/2, 1/4, -1/4

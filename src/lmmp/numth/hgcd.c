@@ -21,13 +21,13 @@
  */
 
 #include "impl/lmmp_macro.h"
-#include "impl/longlong.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "mparam.h"
 #include "numth/gcd.h"
 #include "numth/mat22_mul.h"
+
 
 LMMP_VECT_CONSERVATIVE
 
@@ -343,7 +343,7 @@ static mp_size_t hgcd_reduce_high_(
     mp_ptr a = lmmp_hgcd_salloc_(&sc, n + 1);
     mp_ptr b = lmmp_hgcd_salloc_(&sc, n + 1);
     mp_size_t bn;
-    mp_size_t rn = mod ? lmmp_hgcd_apply_mod_(M, *det, a, b, &bn, ap, bp, n, n >= HGCD_MODMUL_CACHE_THRESHOLD, sc)
+    mp_size_t rn = mod ? lmmp_hgcd_apply_mod_(M, *det, a, b, &bn, ap, bp, n, sc)
                        : lmmp_hgcd_adjust_(M, *det, a, b, &bn, ha, hb, nn, ap, bp, n, p, sc);
     if (!rn || rn >= n || bn <= lmmp_gcd_matrix_maxlen_(M))
         return 0;

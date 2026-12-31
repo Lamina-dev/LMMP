@@ -5,7 +5,7 @@
  *
  *  LMMP is free software: you can redistribute it and/or modify it
  *  under the terms of the GNU Lesser General Public License as
- *  published by the Free Software Foundation, either version 3 of
+ *  published by the Free Software Foundation; either version 3 of
  *  the License, or (at your option) any later version.
  *
  *  This library is distributed in the hope that it will be useful,
@@ -32,12 +32,13 @@
       k=2/3 与 sqrt_ulong/cbrt_ulong 互比
 */
 
+#include <string.h>
+
+#include "cases.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
-#include "cases.h"
 #include "support/lmmp_test_utils.h"
 
-#include <string.h>
 
 // 零垫对齐加法
 static mp_ptr pad_add_value(const mp_limb_t* a, mp_size_t la, const mp_limb_t* b, mp_size_t lb, mp_size_t mx,
@@ -250,7 +251,9 @@ TEST_CASE("numth/nthroot", nthroot_ulong_scalar) {
     for (int i = 0; i < 1500; ++i) {
         u64 x = xorshift64(&seed);
         if (x == 0) x = 1;
-        const mp_limb_t k_values[] = {2ul, 3ul, 4ul, 5ul, 7ul, 17ul, 63ul};
+        const mp_limb_t k_values[] = {
+            2ul, 3ul, 4ul, 5ul, 6ul, 7ul, 8ul, 9ul, 11ul, 13ul, 17ul, 23ul, 31ul, 32ul, 40ul, 41ul, 63ul, 64ul
+        };
         for (size_t k_index = 0; k_index < ARRAY_SIZE(k_values); ++k_index) {
             mp_limb_t k = k_values[k_index];
             u64 r = lmmp_nthroot_ulong_(x, k);
@@ -265,11 +268,45 @@ TEST_CASE("numth/nthroot", nthroot_ulong_scalar) {
             TEST_CHECK_MSG(o2 || hi > x, "x < (r+1)^k");
         }
     }
-    // 角点：0/1/全 1 与 root=0
+    // 穷举边界：对全部 k in [5, 63]，测试每个精确幂 a^k 及其 ±1 邻点
+    for (mp_limb_t k = 5; k <= 63; ++k) {
+        for (u64 a = 2;; ++a) {
+            bool ovf = false;
+            u64 ak = pow_u64_ovf(a, k, &ovf);
+            if (ovf) break;
+            TEST_CHECK_EQ(lmmp_nthroot_ulong_(ak - 1, k), a - 1);
+            TEST_CHECK_EQ(lmmp_nthroot_ulong_(ak, k), a);
+            if (ak < UINT64_MAX)
+                TEST_CHECK_EQ(lmmp_nthroot_ulong_(ak + 1, k), a);
+        }
+        bool o1, o2;
+        u64 rmax = lmmp_nthroot_ulong_(UINT64_MAX, k);
+        u64 lo = pow_u64_ovf(rmax, k, &o1);
+        u64 hi = pow_u64_ovf(rmax + 1, k, &o2);
+        TEST_CHECK_MSG(!o1 && lo <= UINT64_MAX && (o2 || hi > UINT64_MAX), "UINT64_MAX floor");
+    }
+    // root == 4 / 8 边界
+    for (u64 a = 1; a <= 65535; a += (a < 256 ? 1 : 257)) {
+        u64 a4 = a * a * a * a;
+        TEST_CHECK_EQ(lmmp_nthroot_ulong_(a4, 4), a);
+        if (a > 1) TEST_CHECK_EQ(lmmp_nthroot_ulong_(a4 - 1, 4), a - 1);
+        if (a4 < UINT64_MAX) TEST_CHECK_EQ(lmmp_nthroot_ulong_(a4 + 1, 4), a);
+    }
+    for (u64 a = 2; a <= 255; ++a) {
+        u64 a2 = a * a, a4 = a2 * a2, a8 = a4 * a4;
+        TEST_CHECK_EQ(lmmp_nthroot_ulong_(a8 - 1, 8), a - 1);
+        TEST_CHECK_EQ(lmmp_nthroot_ulong_(a8, 8), a);
+        TEST_CHECK_EQ(lmmp_nthroot_ulong_(a8 + 1, 8), a);
+    }
+    // 角点：0/1/全 1 与 root=0/1/64
     TEST_CHECK_EQ(lmmp_nthroot_ulong_(0, 5), 0u);
     TEST_CHECK_EQ(lmmp_nthroot_ulong_(1, 5), 1u);
+    TEST_CHECK_EQ(lmmp_nthroot_ulong_(UINT64_MAX, 1), UINT64_MAX);
     TEST_CHECK_EQ(lmmp_nthroot_ulong_(UINT64_MAX, 2), 0xffffffffull);
     TEST_CHECK_EQ(lmmp_nthroot_ulong_(UINT64_MAX, 3), 2642245ull);
+    TEST_CHECK_EQ(lmmp_nthroot_ulong_(UINT64_MAX, 4), 65535ull);
+    TEST_CHECK_EQ(lmmp_nthroot_ulong_(UINT64_MAX, 8), 255ull);
+    TEST_CHECK_EQ(lmmp_nthroot_ulong_(UINT64_MAX, 64), 1u);
     TEST_CHECK_EQ(lmmp_nthroot_ulong_(12345, 0), 0u);
 }
 
