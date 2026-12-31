@@ -23,6 +23,7 @@
 #ifndef __LMMP_NUMTH_BSQRT_H__
 #define __LMMP_NUMTH_BSQRT_H__
 
+#include "impl/lmmp_macro.h"
 #include <stdbool.h>
 
 #include "lmmp/lmmp.h"
@@ -36,7 +37,7 @@
  * @warning n>=3, np[n-1]>0, np[0] mod 8 == 1, sep(x,[np|tp]), sep(tp,np)
  * @return 完全平方返回 true，此时根的高位补零
  */
-bool lmmp_bsqrt_basecase_(mp_ptr x, mp_srcptr np, mp_size_t n, mp_ptr tp);
+LMMP_IMPL bool lmmp_bsqrt_basecase_(mp_ptr x, mp_srcptr np, mp_size_t n, mp_ptr tp);
 
 /**
  * @brief 同时提升奇数的 2-adic 平方根与逆元，选符号后以梅森模平方验证
@@ -48,6 +49,6 @@ bool lmmp_bsqrt_basecase_(mp_ptr x, mp_srcptr np, mp_size_t n, mp_ptr tp);
  * @warning n>=3, np[n-1]>0, np[0] mod 8 == 1, s>=m, sep(x,[np|tp]), sep(tp,np)
  * @return 完全平方返回 true，此时根的高位补零
  */
-bool lmmp_bsqrt_(mp_ptr x, mp_srcptr np, mp_size_t n, mp_ptr tp, mp_size_t s);
+LMMP_IMPL bool lmmp_bsqrt_(mp_ptr x, mp_srcptr np, mp_size_t n, mp_ptr tp, mp_size_t s);
 
 #endif

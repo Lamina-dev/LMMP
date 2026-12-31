@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_add_n_sub_n_
 // ======================================
-ASM_FUNC(lmmp_add_n_sub_n_)
+ASM_API_FUNC(lmmp_add_n_sub_n_)
 .p2align 2
 ASM_GSYM(lmmp_add_n_sub_n_):
     mov     x12, #0                 // cAdd = 0

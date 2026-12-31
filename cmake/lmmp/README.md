@@ -92,3 +92,11 @@ ctest --test-dir build-native --output-on-failure
 ```
 
 原生构建默认输出到 `dist/lmmp/bin/`。设置 `LMMP_OUTPUT_DIR` 后，构建公开库时也会把公开头文件复制到该目录下的 `include/lmmp/`。
+
+## 动态库的符号导出
+
+三个库默认隐藏 C 符号。公共头使用 `LMMP_API`。库内头文件包含 `impl/lmmp_macro.h`，供测试、基准或调优程序调用的函数和数据声明使用 `LMMP_IMPL`。定义所在的源文件应包含相应声明头。仅在库内跨文件使用的符号可保留普通声明，文件局部实现继续使用 `static`。
+
+测试和基准链接 `liblmmp_internal`，调优程序链接 `liblmmp_tune_internal`。两个目标均在自身编译时定义 `LMMP_INTERNAL_BUILD`，向调用方传递 `LMMP_INTERNAL_USE`。仅调优库自身启用 `LMMP_TUNE`。内部接口不承诺跨版本兼容。
+
+汇编函数入口由 `lmmp_asm.h` 管理。公共入口用 `ASM_API_FUNC`，内部入口用 `ASM_IMPL_FUNC`，仅供库内调用的入口用 `ASM_PRIVATE_FUNC`。三个平台的发布库均只导出 `LMMP_API` 对应的接口。Windows 的导出指令随函数写入 COFF 对象的 `.drectve` 节。

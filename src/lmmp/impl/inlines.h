@@ -27,8 +27,9 @@
 用于内部内联，无缝替换
 */
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
-#include "mparam.h"
+#include <mparam.h>
 #include "impl/mul_hard.h"
 #include "impl/mul_plan.h"
 
@@ -160,7 +161,7 @@ static inline void __lmmp_sqr_(mp_ptr restrict dst, mp_srcptr restrict numa, mp_
         lmmp_sqr_large_(dst, numa, na);
 }
 
-extern const mp_byte_t lmmp_binv_tab_[128];
+LMMP_IMPL extern const mp_byte_t lmmp_binv_tab_[128];
 
 /**
  * @brief 计算奇数 a 模 B 的逆元，查表后将精度从 8 bit 逐次加倍至 64 bit

@@ -23,6 +23,7 @@
 #ifndef __LMMP_ELE_MUL_H__
 #define __LMMP_ELE_MUL_H__
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "impl/tmp_alloc.h"
@@ -96,7 +97,7 @@ static inline void lmmp_huff_tree_push_(huff_tree* ht, mp_srcptr np, mp_size_t n
  * @warning ht!=NULL
  * @return 构建后的根节点索引
  */
-mp_shlimb_t lmmp_huff_tree_build_(huff_tree* ht);
+LMMP_IMPL mp_shlimb_t lmmp_huff_tree_build_(huff_tree* ht);
 
 /**
  * @brief 将哈夫曼树中所有元素相乘
@@ -107,7 +108,7 @@ mp_shlimb_t lmmp_huff_tree_build_(huff_tree* ht);
  * @warning pq!=NULL, dst!=NULL, tp!=NULL, sep(dst,tp)
  * @return 结果指针的 limb 长度
  */
-mp_size_t lmmp_huff_tree_mul_(huff_tree* ht, mp_shlimb_t ridx, mp_ptr dst, mp_ptr tp);
+LMMP_IMPL mp_size_t lmmp_huff_tree_mul_(huff_tree* ht, mp_shlimb_t ridx, mp_ptr dst, mp_ptr tp);
 
 /**
  * @brief 计算limbs数组的累乘积
@@ -119,7 +120,7 @@ mp_size_t lmmp_huff_tree_mul_(huff_tree* ht, mp_shlimb_t ridx, mp_ptr dst, mp_pt
  * @return 结果指针的 limb 长度
  * @note 建议将limbs数组的元素累计至较大，可以减少空间占用和乘法次数
  */
-mp_size_t lmmp_elem_mul_ulong_(mp_ptr dst, const mp_limb_t* limbs, mp_size_t n, mp_ptr tp);
+LMMP_IMPL mp_size_t lmmp_elem_mul_ulong_(mp_ptr dst, const mp_limb_t* limbs, mp_size_t n, mp_ptr tp);
 
 typedef struct fac_t {
     mp_hlimb_t f; // factor
@@ -137,7 +138,7 @@ typedef fac_t* fac_ptr;
  * @warning fac!=NULL, n>MP_USHORT_MAX, a+b<=n
  * @return 收集到的非零奇素因数个数
  */
-mp_hlimb_t lmmp_factors_ratio_(fac_ptr fac, mp_hlimb_t n, mp_hlimb_t a, mp_hlimb_t b);
+LMMP_IMPL mp_hlimb_t lmmp_factors_ratio_(fac_ptr fac, mp_hlimb_t n, mp_hlimb_t a, mp_hlimb_t b);
 
 /**
  * @brief 按素数递增顺序收集 n! / (a! * b!) 的非零奇素因数及其指数（ushort 版）
@@ -149,7 +150,7 @@ mp_hlimb_t lmmp_factors_ratio_(fac_ptr fac, mp_hlimb_t n, mp_hlimb_t a, mp_hlimb
  * @warning fac!=NULL, a+b<=n, primen == lmmp_prime_cnt16_(n)
  * @return 收集到的非零奇素因数个数
  */
-mp_qlimb_t lmmp_factors_ratio_ushort_(fac_ptr fac, mp_qlimb_t primen, mp_qlimb_t n, mp_qlimb_t a, mp_qlimb_t b);
+LMMP_IMPL mp_qlimb_t lmmp_factors_ratio_ushort_(fac_ptr fac, mp_qlimb_t primen, mp_qlimb_t n, mp_qlimb_t a, mp_qlimb_t b);
 
 /**
  * @brief 计算因子的累乘，并将结果放入dst中
@@ -163,7 +164,7 @@ mp_qlimb_t lmmp_factors_ratio_ushort_(fac_ptr fac, mp_qlimb_t primen, mp_qlimb_t
  *          在组合数以及由阶乘和幂次构成的有理数中，暂未见不满足这些假设的例子。
  * @return 结果数组的长度
  */
-mp_size_t lmmp_factors_mul_(mp_ptr dst, mp_size_t rn, fac_ptr fac, mp_hlimb_t nfactors);
+LMMP_IMPL mp_size_t lmmp_factors_mul_(mp_ptr dst, mp_size_t rn, fac_ptr fac, mp_hlimb_t nfactors);
 
 /**
  * @brief 计算因子的累乘，并将结果放入dst中
@@ -176,6 +177,6 @@ mp_size_t lmmp_factors_mul_(mp_ptr dst, mp_size_t rn, fac_ptr fac, mp_hlimb_t nf
  *          在组合数以及由阶乘和幂次构成的有理数中，暂未见不满足这些假设的例子。
  * @return 结果数组的长度
  */
-mp_size_t lmmp_factors_mul_ushort_(mp_ptr dst, mp_size_t rn, fac_ptr fac, mp_qlimb_t nfactors);
+LMMP_IMPL mp_size_t lmmp_factors_mul_ushort_(mp_ptr dst, mp_size_t rn, fac_ptr fac, mp_qlimb_t nfactors);
 
 #endif // __LMMP_ELE_MUL_H__

@@ -470,7 +470,7 @@ def gen_x64_mul():
 """]
     for n in range(1, MAXN + 1):
         parts.append(banner("lmmp_mul_hard_%d_" % n))
-        parts.append("ASM_FUNC(lmmp_mul_hard_%d_)\n.p2align 4\nASM_GSYM(lmmp_mul_hard_%d_):" % (n, n))
+        parts.append("ASM_IMPL_FUNC(lmmp_mul_hard_%d_)\n.p2align 4\nASM_GSYM(lmmp_mul_hard_%d_):" % (n, n))
         if n == 1:
             parts.append(x64_mul_n1())
         elif n <= 8:
@@ -961,7 +961,7 @@ def gen_x64_sqr():
 """]
     for n in range(1, MAXN + 1):
         parts.append(banner("lmmp_sqr_hard_%d_" % n))
-        parts.append("ASM_FUNC(lmmp_sqr_hard_%d_)\n.p2align 4\nASM_GSYM(lmmp_sqr_hard_%d_):" % (n, n))
+        parts.append("ASM_IMPL_FUNC(lmmp_sqr_hard_%d_)\n.p2align 4\nASM_GSYM(lmmp_sqr_hard_%d_):" % (n, n))
         if n == 1:
             parts.append(x64_sqr_n1())
         elif n == 2:
@@ -1212,7 +1212,7 @@ def gen_arm64_mul():
 """]
     for n in range(1, MAXN + 1):
         parts.append(banner("lmmp_mul_hard_%d_" % n))
-        parts.append("ASM_FUNC(lmmp_mul_hard_%d_)\n.p2align 4\nASM_GSYM(lmmp_mul_hard_%d_):" % (n, n))
+        parts.append("ASM_IMPL_FUNC(lmmp_mul_hard_%d_)\n.p2align 4\nASM_GSYM(lmmp_mul_hard_%d_):" % (n, n))
         if n == 1:
             parts.append(arm64_mul_n1())
         else:
@@ -1497,7 +1497,7 @@ def gen_arm64_sqr():
 """]
     for n in range(1, MAXN + 1):
         parts.append(banner("lmmp_sqr_hard_%d_" % n))
-        parts.append("ASM_FUNC(lmmp_sqr_hard_%d_)\n.p2align 4\nASM_GSYM(lmmp_sqr_hard_%d_):" % (n, n))
+        parts.append("ASM_IMPL_FUNC(lmmp_sqr_hard_%d_)\n.p2align 4\nASM_GSYM(lmmp_sqr_hard_%d_):" % (n, n))
         if n == 1:
             parts.append(arm64_sqr_n1())
         elif n == 2:

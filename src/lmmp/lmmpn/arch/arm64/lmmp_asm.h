@@ -30,13 +30,24 @@
 #define ASM_GSYM(s) s
 #endif
 
-// 仅用于函数入口。MinGW 自动导出时依赖 COFF 函数类型生成导入跳转。
+// 仅用于函数入口。COFF 函数类型保证导入库生成函数跳转。
 #ifdef LMMP_WINDOWS
 #define ASM_FUNC(s) .def ASM_GSYM(s); .scl 2; .type 32; .endef; .globl ASM_GSYM(s)
+#define ASM_API_FUNC(s) ASM_FUNC(s); .section .drectve,"yn"; .ascii " -export:", #s; .text
+#define ASM_PRIVATE_FUNC(s) ASM_FUNC(s)
 #elif defined(__ELF__)
-#define ASM_FUNC(s) .type ASM_GSYM(s), %function; .globl ASM_GSYM(s)
+#define ASM_API_FUNC(s) .type ASM_GSYM(s), %function; .globl ASM_GSYM(s)
+#define ASM_PRIVATE_FUNC(s) ASM_API_FUNC(s); .hidden ASM_GSYM(s)
 #else
-#define ASM_FUNC(s) .globl ASM_GSYM(s)
+#define ASM_API_FUNC(s) .globl ASM_GSYM(s)
+// Darwin arm64 把分号后的内容视为注释，直接声明私有外部符号。
+#define ASM_PRIVATE_FUNC(s) .private_extern ASM_GSYM(s)
+#endif
+
+#ifdef LMMP_INTERNAL_BUILD
+#define ASM_IMPL_FUNC(s) ASM_API_FUNC(s)
+#else
+#define ASM_IMPL_FUNC(s) ASM_PRIVATE_FUNC(s)
 #endif
 
 #ifdef __ELF__

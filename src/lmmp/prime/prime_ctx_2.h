@@ -23,6 +23,7 @@
 #ifndef LMMP_PRIME_CTX_2_H
 #define LMMP_PRIME_CTX_2_H
 
+#include "impl/lmmp_macro.h"
 #include "prime/prime_ctx_small.h"
 
 /**
@@ -48,10 +49,10 @@ struct lmmp_prime_2_ctx_t {
     prime_ctx_cache2_t cache;
 };
 
-void prime_ctx_enter_2_(lmmp_prime_2_ctx_t* ctx, mp_limb_t lo, mp_limb_t hi);
-void prime_ctx_prepare_2_(lmmp_prime_2_ctx_t* ctx, mp_limb_t lo, mp_limb_t hi);
-void prime_2_ctx_record_sieved_(lmmp_prime_2_ctx_t* ctx, mp_qlimb_t start_pi, mp_qlimb_t bound);
-void prime_2_ctx_record_lucas_(lmmp_prime_2_ctx_t* ctx, int std_ok, int bfw_ok);
+LMMP_IMPL void prime_ctx_enter_2_(lmmp_prime_2_ctx_t* ctx, mp_limb_t lo, mp_limb_t hi);
+LMMP_IMPL void prime_ctx_prepare_2_(lmmp_prime_2_ctx_t* ctx, mp_limb_t lo, mp_limb_t hi);
+LMMP_IMPL void prime_2_ctx_record_sieved_(lmmp_prime_2_ctx_t* ctx, mp_qlimb_t start_pi, mp_qlimb_t bound);
+LMMP_IMPL void prime_2_ctx_record_lucas_(lmmp_prime_2_ctx_t* ctx, int std_ok, int bfw_ok);
 
 static inline void prime_2_ctx_record_sprp_1_(lmmp_prime_2_ctx_t* ctx, mp_limb_t base, bool pass) {
     if (ctx) prime_small_record_(&ctx->current, base, pass);

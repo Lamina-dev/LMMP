@@ -31,7 +31,7 @@
 // ======================================
 // lmmp_div_3_2_
 // ======================================
-ASM_FUNC(lmmp_div_3_2_)
+ASM_API_FUNC(lmmp_div_3_2_)
 .p2align 4
 ASM_GSYM(lmmp_div_3_2_):
     push    rbx

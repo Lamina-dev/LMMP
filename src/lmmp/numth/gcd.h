@@ -23,6 +23,7 @@
 #ifndef __LMMP_NUMTH_GCD_H__
 #define __LMMP_NUMTH_GCD_H__
 
+#include "impl/lmmp_macro.h"
 #include "impl/inlines.h"
 #include "impl/longlong.h"
 #include "lmmp/lmmpn.h"
@@ -445,7 +446,7 @@ typedef struct {
  * @warning n>=2, a[n-1]!=0, [a,n]>=[b,n], [b,n]>0, sep(out->a,out->b,[a|b]), sep(U,out,jbits)
  * @return 成功接受至少一个商且输出均达到 floor 时返回 true；失败返回 false（输入与 jbits 不变）
  */
-bool lmmp_lehmer_try_(
+LMMP_IMPL bool lmmp_lehmer_try_(
     lmmp_lehmer_matrix_t* restrict     U,
     lmmp_gcd_pair_t*      restrict   out,
     mp_srcptr             restrict     a,
@@ -463,7 +464,7 @@ bool lmmp_lehmer_try_(
  * @warning dst!=NULL, pair!=NULL, work!=NULL, pair->an >= pair->bn > 0, sep(dst,work)
  * @return gcd 去除高位零后的实际 limb 长度
  */
-mp_size_t lmmp_gcd_lehmer_core_(mp_ptr restrict dst, lmmp_gcd_pair_t* restrict pair, mp_ptr work);
+LMMP_IMPL mp_size_t lmmp_gcd_lehmer_core_(mp_ptr restrict dst, lmmp_gcd_pair_t* restrict pair, mp_ptr work);
 
 /**
  * @brief 沿用 5 bit 状态 bits 计算当前工作数对的 Jacobi 符号，允许第二分量为偶数。
@@ -473,7 +474,7 @@ mp_size_t lmmp_gcd_lehmer_core_(mp_ptr restrict dst, lmmp_gcd_pair_t* restrict p
  * @warning pair!=NULL, work!=NULL, pair->an >= pair->bn > 0
  * @return Jacobi 符号值，取值 [-1|0|1]
  */
-int lmmp_jacobi_lehmer_core_(lmmp_gcd_pair_t* restrict pair, unsigned int bits, mp_ptr work);
+LMMP_IMPL int lmmp_jacobi_lehmer_core_(lmmp_gcd_pair_t* restrict pair, unsigned int bits, mp_ptr work);
 
 /**
  * @brief 在 bn <= 2 时结合当前数对与 5 bit 状态 jbits 求出最终 Jacobi 符号。
@@ -485,7 +486,7 @@ int lmmp_jacobi_lehmer_core_(lmmp_gcd_pair_t* restrict pair, unsigned int bits, 
  * @warning bn <= 2, an > 0（bn == 0 时若 (a,b)=(1,0) 则返回符号位，否则返回 0）
  * @return Jacobi 符号值，取值 [-1|0|1]
  */
-int lmmp_jacobi_finish_(mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn, unsigned int jbits);
+LMMP_IMPL int lmmp_jacobi_finish_(mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn, unsigned int jbits);
 
 /**
  * @brief 计算线性组合 k * [x, xn] + m * [y, yn]，返回实际 limb 长度。
@@ -543,7 +544,7 @@ static inline mp_size_t lmmp_lehmer_dot_(
  * @warning a > b > 0, sep(ap,bp), ap[n-1]!=0, detsign!=NULL
  * @return 新公共 limb 长度，未做任何归约时返回 0（M 保持单位阵）
  */
-mp_size_t lmmp_hgcd_core_(
+LMMP_IMPL mp_size_t lmmp_hgcd_core_(
     lmmp_hgcd_matrix_t* restrict       M,
     mp_ptr              restrict      ap,
     mp_ptr              restrict      bp,
@@ -567,7 +568,7 @@ mp_size_t lmmp_hgcd_core_(
  * @return 新公共 limb 长度，未做任何归约时返回 0
  * @see lmmp_hgcd_core_
  */
-mp_size_t lmmp_hgcd_core_j_(
+LMMP_IMPL mp_size_t lmmp_hgcd_core_j_(
     lmmp_hgcd_matrix_t* restrict       M,
     mp_ptr              restrict      ap,
     mp_ptr              restrict      bp,
@@ -596,7 +597,7 @@ mp_size_t lmmp_hgcd_core_j_(
  * @warning 0 < p < n, hn0 <= n-p, sep(dap,dbp), sep([dap|dbp],[ap|bp|ha|hb]), blen!=NULL
  * @return 新公共长度（max(la, lb)）；若进位/借位溢出或容量不足则返回 0（修补失败）
  */
-mp_size_t lmmp_hgcd_adjust_(
+LMMP_IMPL mp_size_t lmmp_hgcd_adjust_(
     const lmmp_hgcd_matrix_t* restrict      M1,
     int                                detsign,
     mp_ptr                    restrict     dap,
@@ -617,7 +618,7 @@ mp_size_t lmmp_hgcd_adjust_(
  * @param n 输入数对的公共 limb 长度
  * @return 临时空间上界（已覆盖递归栈、修补暂存与梅森模乘暂存）
  */
-mp_size_t lmmp_hgcd_scratch_size_(mp_size_t n);
+LMMP_IMPL mp_size_t lmmp_hgcd_scratch_size_(mp_size_t n);
 
 /**
  * @brief 对高 n-p 个 limb 执行 HGCD，修补成功后就地更新完整数对 [ap,n]、[bp,n]。
@@ -632,7 +633,7 @@ mp_size_t lmmp_hgcd_scratch_size_(mp_size_t n);
  * @warning M!=NULL, det!=NULL, sep(ap,bp), 0 < p < n
  * @return 归约后的公共长度；返回 0 时原数对与 jbits 保持不变，M 与 det 无效
  */
-mp_size_t lmmp_hgcd_split_(
+LMMP_IMPL mp_size_t lmmp_hgcd_split_(
     lmmp_hgcd_matrix_t* restrict     M,
     int*                restrict   det,
     mp_ptr              restrict    ap,
@@ -651,7 +652,7 @@ mp_size_t lmmp_hgcd_split_(
  * @param sc 临时工作空间
  * @warning M!=NULL, det!=NULL, pair!=NULL
  */
-void lmmp_hgcd_tail_(
+LMMP_IMPL void lmmp_hgcd_tail_(
     lmmp_hgcd_matrix_t* restrict    M,
     int*                restrict  det,
     lmmp_gcd_pair_t*    restrict pair,
@@ -666,7 +667,7 @@ void lmmp_hgcd_tail_(
  * @param sc 临时工作空间
  * @warning pair!=NULL, pair->an >= pair->bn > 0
  */
-void lmmp_hgcd_reduce_(
+LMMP_IMPL void lmmp_hgcd_reduce_(
     lmmp_gcd_pair_t*    restrict      pair,
     mp_size_t                    threshold,
     unsigned int*       restrict     jbits,
@@ -719,7 +720,7 @@ static inline mp_size_t lmmp_hgcd_bound_(
  * @warning sep(dap,dbp), sep([dap|dbp],[ap|bp]), blen!=NULL
  * @return 新公共长度；若模长越界或检测到负差模表示则返回 0
  */
-mp_size_t lmmp_hgcd_apply_mod_(
+LMMP_IMPL mp_size_t lmmp_hgcd_apply_mod_(
     lmmp_hgcd_matrix_t* restrict        M1,
     int                            detsign,
     mp_ptr              restrict       dap,

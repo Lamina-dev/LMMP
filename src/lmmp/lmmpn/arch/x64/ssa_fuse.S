@@ -303,7 +303,7 @@
 // ======================================
 // lmmp_ssa_bfy_fused_
 // ======================================
-ASM_FUNC(lmmp_ssa_bfy_fused_)
+ASM_IMPL_FUNC(lmmp_ssa_bfy_fused_)
 .p2align 6
 ASM_GSYM(lmmp_ssa_bfy_fused_):
     SSA_ENTER 1, 1
@@ -336,7 +336,7 @@ ASM_GSYM(lmmp_ssa_bfy_fused_):
 // ======================================
 // lmmp_ssa_ibfy_fused_
 // ======================================
-ASM_FUNC(lmmp_ssa_ibfy_fused_)
+ASM_IMPL_FUNC(lmmp_ssa_ibfy_fused_)
 .p2align 6
 ASM_GSYM(lmmp_ssa_ibfy_fused_):
     SSA_ENTER 1, 0
@@ -351,7 +351,7 @@ ASM_GSYM(lmmp_ssa_ibfy_fused_):
 // ======================================
 // lmmp_ssa_bfy_aligned_
 // ======================================
-ASM_FUNC(lmmp_ssa_bfy_aligned_)
+ASM_IMPL_FUNC(lmmp_ssa_bfy_aligned_)
 .p2align 6
 ASM_GSYM(lmmp_ssa_bfy_aligned_):
     SSA_ENTER 0, 1
@@ -369,7 +369,7 @@ ASM_GSYM(lmmp_ssa_bfy_aligned_):
 // ======================================
 // lmmp_ssa_ibfy_aligned_
 // ======================================
-ASM_FUNC(lmmp_ssa_ibfy_aligned_)
+ASM_IMPL_FUNC(lmmp_ssa_ibfy_aligned_)
 .p2align 6
 ASM_GSYM(lmmp_ssa_ibfy_aligned_):
     SSA_ENTER 0, 0

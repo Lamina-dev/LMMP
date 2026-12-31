@@ -23,6 +23,7 @@
 #ifndef __LMMP_MUL_SSA_H__
 #define __LMMP_MUL_SSA_H__
 
+#include "impl/lmmp_macro.h"
 #include "impl/mul_plan.h"
 
 /**
@@ -55,7 +56,7 @@ typedef struct {
  * @warning s!=NULL, rn>0, repeats>0
  * @return 找到可行规格返回 1，否则返回 0
  */
-int lmmp_ssa_choose_single_(
+LMMP_IMPL int lmmp_ssa_choose_single_(
     lmmp_ssa_spec_t*       s,
     mp_size_t             rn,
     int               fermat,
@@ -74,7 +75,7 @@ int lmmp_ssa_choose_single_(
  * @param sqr 平方取 1，乘法取 0，仅影响递归工作区长度
  * @warning sm!=NULL, sf!=NULL, nb>0, na>=nb, repeats>0
  */
-void lmmp_ssa_choose_dual_(
+LMMP_IMPL void lmmp_ssa_choose_dual_(
     lmmp_ssa_spec_t*      sm,
     lmmp_ssa_spec_t*      sf,
     mp_size_t             na,
@@ -90,7 +91,7 @@ void lmmp_ssa_choose_dual_(
  * @param rn 模长（limb）
  * @warning s!=NULL, rn>0
  */
-void lmmp_ssa_level_fermat_(lmmp_ssa_spec_t* s, mp_size_t rn);
+LMMP_IMPL void lmmp_ssa_level_fermat_(lmmp_ssa_spec_t* s, mp_size_t rn);
 
 /**
  * @brief 向上选取不小于 nh 的普通费马 SSA 对齐模长（供梅森分治半域使用）。
@@ -98,7 +99,7 @@ void lmmp_ssa_level_fermat_(lmmp_ssa_spec_t* s, mp_size_t rn);
  * @warning nh>0
  * @return 不小于 nh 的普通费马对齐模长
  */
-mp_size_t lmmp_ssa_next_fermat_size_(mp_size_t nh);
+LMMP_IMPL mp_size_t lmmp_ssa_next_fermat_size_(mp_size_t nh);
 
 /**
  * @brief 向上选取不小于 n 且带复用权重的最优可行梅森 SSA 模长。
@@ -107,7 +108,7 @@ mp_size_t lmmp_ssa_next_fermat_size_(mp_size_t nh);
  * @warning n>0, repeats>0
  * @return 满足 lmmp_ssa_choose_single_ 往返一致性的最优梅森模长
  */
-mp_size_t lmmp_ssa_next_mersenne_size_(mp_size_t n, mp_size_t repeats);
+LMMP_IMPL mp_size_t lmmp_ssa_next_mersenne_size_(mp_size_t n, mp_size_t repeats);
 
 /**
  * @brief 变换缓存计划中的 SSA 后端载荷（紧随 lmmp_mul_plan_s 公共头分配）
@@ -131,7 +132,7 @@ typedef struct {
  * @warning payload!=NULL, base!=NULL
  * @return 新建的不透明计划句柄（仅占 1 个独立块缓存槽）
  */
-lmmp_mul_plan_t lmmp_ssa_plan_alloc_(
+LMMP_IMPL lmmp_mul_plan_t lmmp_ssa_plan_alloc_(
     lmmp_plan_kind_t   kind,
     mp_size_t            nb,
     mp_size_t           aux,
@@ -150,7 +151,7 @@ lmmp_mul_plan_t lmmp_ssa_plan_alloc_(
  * @warning rn>0, numb!=NULL, 0<nb<=rn, rot<rn, repeats>0
  * @return 新建的计划句柄
  */
-lmmp_mul_plan_t lmmp_ssa_mersenne_plan_create_(
+LMMP_IMPL lmmp_mul_plan_t lmmp_ssa_mersenne_plan_create_(
     mp_size_t      rn,
     mp_srcptr    numb,
     mp_size_t      nb,
@@ -169,7 +170,7 @@ lmmp_mul_plan_t lmmp_ssa_mersenne_plan_create_(
  * @warning sm!=NULL, sf!=NULL, numb!=NULL, payload!=NULL, sm->rn==sf->rn
  * @return 新建的计划句柄
  */
-lmmp_mul_plan_t lmmp_ssa_dual_plan_create_(
+LMMP_IMPL lmmp_mul_plan_t lmmp_ssa_dual_plan_create_(
     const lmmp_ssa_spec_t*   sm,
     const lmmp_ssa_spec_t*   sf,
           mp_srcptr        numb,
@@ -186,7 +187,7 @@ lmmp_mul_plan_t lmmp_ssa_dual_plan_create_(
  * @param plan 已创建的梅森 SSA 载荷指针
  * @warning eqsep(dst,numa), plan!=NULL, na>0
  */
-void lmmp_ssa_mersenne_plan_exec_(
+LMMP_IMPL void lmmp_ssa_mersenne_plan_exec_(
           mp_ptr           dst,
           mp_srcptr       numa,
           mp_size_t         na,
@@ -201,7 +202,7 @@ void lmmp_ssa_mersenne_plan_exec_(
  * @param plan 已创建的全积 SSA 载荷指针
  * @warning sep(dst,numa), plan!=NULL, na>0
  */
-void lmmp_ssa_full_plan_exec_(
+LMMP_IMPL void lmmp_ssa_full_plan_exec_(
           mp_ptr           dst,
           mp_srcptr       numa,
           mp_size_t         na,
@@ -216,7 +217,7 @@ void lmmp_ssa_full_plan_exec_(
  * @param plan 已创建的低半积 SSA 载荷指针
  * @warning sep(dst,numa), plan!=NULL, n>0
  */
-void lmmp_ssa_mullo_plan_exec_(
+LMMP_IMPL void lmmp_ssa_mullo_plan_exec_(
           mp_ptr           dst,
           mp_srcptr       numa,
           mp_size_t          n,
@@ -252,7 +253,7 @@ typedef struct {
  * @param nb 较短操作数长度（limb），须满足 0 < nb <= na
  * @warning out!=NULL, nb>0, na>=nb
  */
-void lmmp_ssa_choose_unbal_plan_(lmmp_ssa_unbal_plan_t* out, mp_size_t na, mp_size_t nb);
+LMMP_IMPL void lmmp_ssa_choose_unbal_plan_(lmmp_ssa_unbal_plan_t* out, mp_size_t na, mp_size_t nb);
 
 /**
  * @brief 预计算 SSA 点乘或平方递归树所需的全部临时工作区 limb 数。
@@ -261,7 +262,7 @@ void lmmp_ssa_choose_unbal_plan_(lmmp_ssa_unbal_plan_t* out, mp_size_t na, mp_si
  * @warning rn>0
  * @return 所需工作区 limb 总数
  */
-mp_size_t lmmp_ssa_recurse_limbs_(mp_size_t rn, int sqr);
+LMMP_IMPL mp_size_t lmmp_ssa_recurse_limbs_(mp_size_t rn, int sqr);
 
 /**
  * @brief 计算单域顶层与递归工作区共需的 limb 总数。
@@ -270,7 +271,7 @@ mp_size_t lmmp_ssa_recurse_limbs_(mp_size_t rn, int sqr);
  * @warning s!=NULL
  * @return 工作区 limb 总数
  */
-mp_size_t lmmp_ssa_pair_limbs_(const lmmp_ssa_spec_t* s, int sqr);
+LMMP_IMPL mp_size_t lmmp_ssa_pair_limbs_(const lmmp_ssa_spec_t* s, int sqr);
 
 /**
  * @brief 使用给定单域规格执行一次费马或梅森模乘（或模平方）。
@@ -286,7 +287,7 @@ mp_size_t lmmp_ssa_pair_limbs_(const lmmp_ssa_spec_t* s, int sqr);
  * @warning eqsep(dst,[numa|numb]), s!=NULL, work!=NULL
  * @note 所有输入系数提取完毕后才写入 dst，因此允许 dst 与任一输入同址。
  */
-void lmmp_ssa_pair_mul_(
+LMMP_IMPL void lmmp_ssa_pair_mul_(
           mp_ptr              dst,
           mp_srcptr          numa,
           mp_size_t            na,
@@ -306,7 +307,7 @@ void lmmp_ssa_pair_mul_(
  * @param scratch 预分配的线性临时工作区，长度至少为 lmmp_ssa_recurse_limbs_(rn, 1)
  * @warning pc1!=NULL, scratch!=NULL, rn>0
  */
-void lmmp_ssa_sqr_fermat_recurse_(mp_ptr* pc1, mp_size_t K0, mp_size_t rn, mp_ptr scratch);
+LMMP_IMPL void lmmp_ssa_sqr_fermat_recurse_(mp_ptr* pc1, mp_size_t K0, mp_size_t rn, mp_ptr scratch);
 
 /**
  * @brief 费马数模乘法 [dst,rn+1] = [numa,na] * [numb,nb] mod (B^rn + 1)。
@@ -319,7 +320,7 @@ void lmmp_ssa_sqr_fermat_recurse_(mp_ptr* pc1, mp_size_t K0, mp_size_t rn, mp_pt
  * @warning eqsep(dst,[numa|numb]), 0 <= [numa,na] < 2*B^rn, 0 <= [numb,nb] < 2*B^rn
  * @return 模长可行时写入结果并返回 1，否则不写入并返回 0
  */
-int lmmp_ssa_mul_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
+LMMP_IMPL int lmmp_ssa_mul_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
 
 /**
  * @brief 费马数模平方 [dst,rn+1] = [numa,na]^2 mod (B^rn + 1)。
@@ -330,7 +331,7 @@ int lmmp_ssa_mul_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na,
  * @warning eqsep(dst,numa), 0 <= [numa,na] < 2*B^rn
  * @return 模长可行时写入结果并返回 1，否则不写入并返回 0
  */
-int lmmp_ssa_sqr_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
+LMMP_IMPL int lmmp_ssa_sqr_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
 
 /**
  * @brief SSA 梅森数模乘法 [dst,rn] = [numa,na] * [numb,nb] mod (B^rn - 1)。
@@ -343,7 +344,7 @@ int lmmp_ssa_sqr_fermat_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na)
  * @warning eqsep(dst,[numa|numb]), 0 <= [numa,na] < B^rn, 0 <= [numb,nb] < B^rn
  * @return 模长可行时写入结果并返回 1，否则不写入并返回 0
  */
-int lmmp_mul_mersenne_ssa_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
+LMMP_IMPL int lmmp_mul_mersenne_ssa_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
 
 /**
  * @brief SSA 梅森数模平方 [dst,rn] = [numa,na]^2 mod (B^rn - 1)。
@@ -354,7 +355,7 @@ int lmmp_mul_mersenne_ssa_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t n
  * @warning eqsep(dst,numa), 0 <= [numa,na] < B^rn
  * @return 模长可行时写入结果并返回 1，否则不写入并返回 0
  */
-int lmmp_sqr_mersenne_ssa_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
+LMMP_IMPL int lmmp_sqr_mersenne_ssa_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
 
 /**
  * @brief 从 numa 的第 bitoffset 比特起提取 bits 比特写入 [dst,lenw+1] 并清零高位。
@@ -365,7 +366,7 @@ int lmmp_sqr_mersenne_ssa_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t n
  * @param lenw 扩展系数 limb 长度
  * @warning sep(dst,numa)
  */
-void lmmp_ssa_extract_coef_(mp_ptr dst, mp_srcptr numa, mp_size_t bitoffset, mp_size_t bits, mp_size_t lenw);
+LMMP_IMPL void lmmp_ssa_extract_coef_(mp_ptr dst, mp_srcptr numa, mp_size_t bitoffset, mp_size_t bits, mp_size_t lenw);
 
 /**
  * @brief 对模 2^N + 1 的系数执行左移，其中 N = ctx->lenw * LIMB_BITS。
@@ -374,7 +375,7 @@ void lmmp_ssa_extract_coef_(mp_ptr dst, mp_srcptr numa, mp_size_t bitoffset, mp_
  * @param shl 左移比特数（0 < shl < 2*N）
  * @warning ctx!=NULL, coef!=NULL
  */
-void lmmp_ssa_shl_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shl);
+LMMP_IMPL void lmmp_ssa_shl_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shl);
 
 /**
  * @brief 对模 2^N + 1 的系数执行右移，其中 N = ctx->lenw * LIMB_BITS。
@@ -383,7 +384,7 @@ void lmmp_ssa_shl_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shl);
  * @param shr 右移比特数（0 < shr < 2*N）
  * @warning ctx!=NULL, coef!=NULL
  */
-void lmmp_ssa_shr_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shr);
+LMMP_IMPL void lmmp_ssa_shr_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shr);
 
 /**
  * @brief 计算模 2^N + 1 下的半位旋转系数 2^shl * sqrt(2)，其中 N = ctx->lenw * LIMB_BITS。
@@ -392,7 +393,7 @@ void lmmp_ssa_shr_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shr);
  * @param shl 左移比特数（0 <= shl < 2*N）
  * @warning ctx!=NULL, coef!=NULL, (N & 3) == 0
  */
-void lmmp_ssa_sqrt2_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shl);
+LMMP_IMPL void lmmp_ssa_sqrt2_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shl);
 
 /**
  * @brief 正向 SSA 蝶形运算 (a, b) = (a + b, (a - b) << w) mod (2^N + 1)。
@@ -402,7 +403,7 @@ void lmmp_ssa_sqrt2_coef_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t shl);
  * @param w 左移比特数（0 <= w < N）
  * @warning ctx!=NULL, coef!=NULL
  */
-void lmmp_ssa_bfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t w);
+LMMP_IMPL void lmmp_ssa_bfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t w);
 
 /**
  * @brief 逆向 SSA 蝶形运算 (a, b) = (a + (b >> w), a - (b >> w)) mod (2^N + 1)。
@@ -412,7 +413,7 @@ void lmmp_ssa_bfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t 
  * @param w 右移比特数（0 <= w < N）
  * @warning ctx!=NULL, coef!=NULL
  */
-void lmmp_ssa_ibfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t w);
+LMMP_IMPL void lmmp_ssa_ibfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t w);
 
 /**
  * @brief 正向 SSA 蝶形数据面融合内核。
@@ -424,7 +425,7 @@ void lmmp_ssa_ibfy_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t wing, mp_size_t
  * @param shl 比特级左移量（0 < shl < LIMB_BITS）
  * @param out 输出数组，依次返回 {chp, chn, shlcyo, (acyo << 1) | scyo}
  */
-void lmmp_ssa_bfy_fused_(
+LMMP_IMPL void lmmp_ssa_bfy_fused_(
     mp_ptr    numc,
     mp_ptr    numa,
     mp_ptr    numb,
@@ -444,7 +445,7 @@ void lmmp_ssa_bfy_fused_(
  * @param shr 比特级右移量（0 < shr < LIMB_BITS）
  * @return 打包进位 (acyo << 1) | bcyo
  */
-mp_limb_t lmmp_ssa_ibfy_fused_(
+LMMP_IMPL mp_limb_t lmmp_ssa_ibfy_fused_(
     mp_ptr    numc,
     mp_ptr    numa,
     mp_ptr    numb,
@@ -462,7 +463,7 @@ mp_limb_t lmmp_ssa_ibfy_fused_(
  * @param w 左移 limb 数（0 <= w < lenw）
  * @return (chn << 2) | (acyo << 1) | scyo，chn 为第一段借位，scyo 为第二段借位
  */
-mp_limb_t lmmp_ssa_bfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t lenw, mp_size_t w);
+LMMP_IMPL mp_limb_t lmmp_ssa_bfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t lenw, mp_size_t w);
 
 /**
  * @brief 逆向 SSA 整 limb 旋转，含零旋转。第一段计算高 w 个 limb，第二段交换加减角色。
@@ -473,7 +474,7 @@ mp_limb_t lmmp_ssa_bfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t
  * @param w 右移 limb 数（0 <= w < lenw）
  * @return (acyo << 1) | bcyo，与 lmmp_ssa_ibfy_fused_ 相同
  */
-mp_limb_t lmmp_ssa_ibfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t lenw, mp_size_t w);
+LMMP_IMPL mp_limb_t lmmp_ssa_ibfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_t lenw, mp_size_t w);
 
 /**
  * @brief 对长度为 K = 2^k 的系数数组执行正向模 2^N + 1 SSA。
@@ -483,7 +484,7 @@ mp_limb_t lmmp_ssa_ibfy_aligned_(mp_ptr numc, mp_ptr numa, mp_ptr numb, mp_size_
  * @param w 相邻旋转因子的比特步长
  * @warning ctx!=NULL, coef!=NULL
  */
-void lmmp_ssa_fwd_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, mp_size_t w);
+LMMP_IMPL void lmmp_ssa_fwd_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, mp_size_t w);
 
 /**
  * @brief 对长度为 K = 2^k 的系数数组执行逆向模 2^N + 1 SSA（未除以 K）。
@@ -493,7 +494,7 @@ void lmmp_ssa_fwd_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, mp_size_t w);
  * @param w 相邻旋转因子的比特步长
  * @warning ctx!=NULL, coef!=NULL
  */
-void lmmp_ssa_inv_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, mp_size_t w);
+LMMP_IMPL void lmmp_ssa_inv_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, mp_size_t w);
 
 /**
  * @brief 在 K/4 整除 N 且 K/2 不整除 N 时，于梅森变换最外层执行半位旋转蝶形。
@@ -503,7 +504,7 @@ void lmmp_ssa_inv_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, mp_size_t w);
  * @param inverse 逆变换取 1，正变换取 0
  * @warning ctx!=NULL, coef!=NULL
  */
-void lmmp_ssa_mersenne_half_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, int inverse);
+LMMP_IMPL void lmmp_ssa_mersenne_half_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, int inverse);
 
 /**
  * @brief 将费马域点乘结果重组为模 B^rn + 1 的输出 [dst,rn+1]。
@@ -517,7 +518,7 @@ void lmmp_ssa_mersenne_half_(lmmp_ssa_ctx_t* ctx, mp_ptr* coef, mp_size_t k, int
  * @param rn 模长（limb）
  * @warning ctx!=NULL, dst!=NULL, pfca!=NULL
  */
-void lmmp_ssa_fermat_recombine_(
+LMMP_IMPL void lmmp_ssa_fermat_recombine_(
     lmmp_ssa_ctx_t*    ctx,
     mp_ptr             dst,
     mp_ptr*           pfca,
@@ -539,7 +540,7 @@ void lmmp_ssa_fermat_recombine_(
  * @param rn 模长（limb）
  * @warning ctx!=NULL, dst!=NULL, pfca!=NULL
  */
-void lmmp_ssa_mersenne_recombine_(
+LMMP_IMPL void lmmp_ssa_mersenne_recombine_(
     lmmp_ssa_ctx_t*  ctx,
     mp_ptr           dst,
     mp_ptr*         pfca,

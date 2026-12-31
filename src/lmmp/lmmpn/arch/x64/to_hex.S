@@ -36,7 +36,7 @@
 // ======================================
 // lmmp_to_hex_
 // ======================================
-ASM_FUNC(lmmp_to_hex_)
+ASM_API_FUNC(lmmp_to_hex_)
 .p2align 4
 ASM_GSYM(lmmp_to_hex_):
     // LUT base (r10)

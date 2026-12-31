@@ -23,6 +23,7 @@
 #ifndef LMMP_TUNE_KERNELS_H
 #define LMMP_TUNE_KERNELS_H
 
+#include "impl/lmmp_macro.h"
 #include <stdbool.h>
 
 #include "lmmp/lmmp.h"
@@ -36,20 +37,20 @@ extern "C" {
  * @warning 0 < n, sep(dst,[numa|numb]); n <= LMMP_MUL_HARD_MAX_N 查表直调, 其余回落 mul_basecase
  * @note hard 函数表是数据符号, Windows 下不随 DLL 自动导出, 故在 tune 库内封装供程序直调真实低路。
  */
-LMMP_API void lmmp_tune_mul_hard_n_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n);
+LMMP_IMPL void lmmp_tune_mul_hard_n_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n);
 
 /**
  * @brief 硬编码平衡平方分派的调优薄包装 [dst,2n] = [numa,n]^2
  * @warning 0 < n, sep(dst,numa); n <= LMMP_MUL_HARD_MAX_N 查表直调, 其余回落 sqr_basecase
  * @note 同 lmmp_tune_mul_hard_n_。
  */
-LMMP_API void lmmp_tune_sqr_hard_n_(mp_ptr dst, mp_srcptr numa, mp_size_t n);
+LMMP_IMPL void lmmp_tune_sqr_hard_n_(mp_ptr dst, mp_srcptr numa, mp_size_t n);
 
 /** @brief 记录 lmmp_divexact_1_ 最近一次调用是否走 residue 分支。 */
-LMMP_API extern bool lmmp_tune_divexact_1_used_residue;
+LMMP_IMPL extern bool lmmp_tune_divexact_1_used_residue;
 
 /** @brief lmmp_cbrt_ 进入牛顿分支的累计次数（仅 tune 构建导出）。 */
-LMMP_API extern mp_limb_t lmmp_tune_cbrt_newton_hits;
+LMMP_IMPL extern mp_limb_t lmmp_tune_cbrt_newton_hits;
 
 typedef enum {
     LMMP_TUNE_NPR_PRODUCT,
@@ -61,7 +62,7 @@ typedef enum {
 } lmmp_tune_combin_path;
 
 /** @brief 排列数和组合数各被测分支的累计次数（仅 tune 构建导出）。 */
-LMMP_API extern mp_limb_t lmmp_tune_combin_hits[LMMP_TUNE_COMBIN_PATHS];
+LMMP_IMPL extern mp_limb_t lmmp_tune_combin_hits[LMMP_TUNE_COMBIN_PATHS];
 
 #ifdef __cplusplus
 }

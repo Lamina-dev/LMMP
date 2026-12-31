@@ -23,6 +23,7 @@
 #ifndef __LMMP_NUMTH_PERFPOW_INTERNAL_H__
 #define __LMMP_NUMTH_PERFPOW_INTERNAL_H__
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/numth.h"
 #include "numth/trialdiv_internal.h"
 
@@ -73,7 +74,7 @@ typedef struct {
  * @warning x>1
  * @return 若 x = root^k（k >= 2 最大），返回 k；否则返回 1 且不修改 *root
  */
-mp_limb_t lmmp_perfpow_root_ulong_(mp_limb_t* root, mp_limb_t x);
+LMMP_IMPL mp_limb_t lmmp_perfpow_root_ulong_(mp_limb_t* root, mp_limb_t x);
 
 /**
  * @brief 求 2 limb 整数 lo + hi*B 的最大完美幂次（内部接口）
@@ -83,7 +84,7 @@ mp_limb_t lmmp_perfpow_root_ulong_(mp_limb_t* root, mp_limb_t x);
  * @warning hi>0
  * @return 若 [lo|hi] = root^k（k >= 2 最大），返回 k；否则返回 1 且不修改 *root
  */
-mp_limb_t lmmp_perfpow_root_2_(mp_limb_t* root, mp_limb_t lo, mp_limb_t hi);
+LMMP_IMPL mp_limb_t lmmp_perfpow_root_2_(mp_limb_t* root, mp_limb_t lo, mp_limb_t hi);
 
 /**
  * @brief 逐个检验奇素数指数，命中后更新余因子和已提取的幂次。
@@ -92,6 +93,6 @@ mp_limb_t lmmp_perfpow_root_2_(mp_limb_t* root, mp_limb_t lo, mp_limb_t hi);
  * @param residues 试除时保存的块余数
  * @param bound 已排除的素因子上界
  */
-void lmmp_perfpow_odd_(perfpow_state* s, mp_ptr root, const perfpow_residues* residues, mp_limb_t bound);
+LMMP_IMPL void lmmp_perfpow_odd_(perfpow_state* s, mp_ptr root, const perfpow_residues* residues, mp_limb_t bound);
 
 #endif /* __LMMP_NUMTH_PERFPOW_INTERNAL_H__ */

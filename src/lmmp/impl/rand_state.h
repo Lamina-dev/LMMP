@@ -23,6 +23,7 @@
 #ifndef __LMMP_RAND_STATE_H__
 #define __LMMP_RAND_STATE_H__
 
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "lmmp/lmmp.h"
 
@@ -190,7 +191,7 @@ LMMP_INLINE void pcg64_le_seq_next(mp_ptr restrict dst, mp_size_t n, pcg64_le_se
  * @return 随机limb
  * @note 每调用一次将会重置全局随机状态
  */
-mp_limb_t lmmp_randlimb_(void);
+LMMP_IMPL mp_limb_t lmmp_randlimb_(void);
 
 #undef LMMP_INLINE
 

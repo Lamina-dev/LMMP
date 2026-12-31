@@ -23,6 +23,7 @@
 #ifndef __LMMP_DIVEXACT_H__
 #define __LMMP_DIVEXACT_H__
 
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "lmmp/lmmpn.h"
 
@@ -51,9 +52,9 @@
  * @param na 被除数长度
  * @warning na>0，eqsep(dst,numa)
  */
-void lmmp_divexact_by3_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
-void lmmp_divexact_by9_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
-void lmmp_divexact_by15_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
+LMMP_IMPL void lmmp_divexact_by3_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
+LMMP_IMPL void lmmp_divexact_by9_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
+LMMP_IMPL void lmmp_divexact_by15_(mp_ptr dst, mp_srcptr numa, mp_size_t na);
 
 /**
  * @brief 逐 limb 计算 [dst,n] = [np,n]*d^(-1) mod B^n。
@@ -93,7 +94,7 @@ static inline mp_limb_t divexact_odd_1_basecase(mp_ptr dst, mp_srcptr np, mp_siz
  * @warning na>0，eqsep(dst,numa)，d 为奇数，d*[dinv_hi|dinv] == 1 (mod B^2)
  * @note 计算 [numa,na]*d^(-1) mod B^na。精确整除时得到商，也可用于 Toom 的补码中间值。
  */
-void lmmp_divexact_residue_odd_1_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_limb_t d,
+LMMP_IMPL void lmmp_divexact_residue_odd_1_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_limb_t d,
                                   mp_limb_t dinv, mp_limb_t dinv_hi);
 
 /**
@@ -109,7 +110,7 @@ void lmmp_divexact_residue_odd_1_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_l
  * @note 用于 Toom 的补码中间值时，调用方按低 na*LIMB_BITS-shr 位做符号扩展。shr==0 时调用方应直接使用
  * lmmp_divexact_residue_odd_1_。
  */
-void lmmp_divexact_residue_1_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_limb_t d,
+LMMP_IMPL void lmmp_divexact_residue_1_(mp_ptr dst, mp_srcptr numa, mp_size_t na, mp_limb_t d,
                               mp_limb_t dinv, mp_limb_t dinv_hi, unsigned shr);
 
 /**

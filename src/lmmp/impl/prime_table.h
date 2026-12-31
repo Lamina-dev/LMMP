@@ -23,6 +23,7 @@
 #ifndef __LMMP_PRIME_TABLE_H__
 #define __LMMP_PRIME_TABLE_H__
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/numth.h"
 #include "impl/tmp_alloc.h"
 #include <math.h>
@@ -38,7 +39,7 @@ typedef uint64_t* lmmp_bitset_p;
 
 #define PRIME_SHORT_TABLE_N 0x10000
 
-extern const mp_qlimb_t prime_short_table[PRIME_SHORT_TABLE_SIZE];
+LMMP_IMPL extern const mp_qlimb_t prime_short_table[PRIME_SHORT_TABLE_SIZE];
 
 /**
  * @brief 根据全局素数表判断一个数是否为素数
@@ -47,14 +48,14 @@ extern const mp_qlimb_t prime_short_table[PRIME_SHORT_TABLE_SIZE];
  * @note 若 p 超过了当前全局素数表的范围，则返回 -1
  * @return 1 素数，0 合数，-1 超出质数表范围
  */
-int lmmp_is_prime_table_(mp_hlimb_t p);
+LMMP_IMPL int lmmp_is_prime_table_(mp_hlimb_t p);
 
 /**
  * @brief 计算小于等于 n 的素数数量
  * @param n 范围
  * @return 素数数量
  */
-mp_qlimb_t lmmp_prime_cnt16_(mp_qlimb_t n);
+LMMP_IMPL mp_qlimb_t lmmp_prime_cnt16_(mp_qlimb_t n);
 
 /**
  * @brief 估计 n 范围内的素数数量
@@ -111,12 +112,12 @@ static inline mp_limb_t lmmp_prime_size_(mp_limb_t n) {
  * @note mod-30 轮位图存储：每字节存 30 个数中与 30 互素的 8 个候选
  *       （密度 4/15 bit/数，为奇数编码的 8/15），3、5 及其倍数结构性不入位图
  */
-void lmmp_prime_int_table_init_(mp_hlimb_t n);
+LMMP_IMPL void lmmp_prime_int_table_init_(mp_hlimb_t n);
 
 /**
  * @brief 释放全局素数表
  */
-void lmmp_prime_int_table_free_(void);
+LMMP_IMPL void lmmp_prime_int_table_free_(void);
 
 typedef struct {
     lmmp_temp_marker_t marker;
@@ -148,7 +149,7 @@ typedef struct {
  * @param cache 缓存结构体
  * @param n 遍历素数表的范围（超过n时或者遍历到全局质数表末尾，is_end 置为 1）
  */
-void lmmp_prime_cache_init_(prime_cache_t* cache, mp_hlimb_t n);
+LMMP_IMPL void lmmp_prime_cache_init_(prime_cache_t* cache, mp_hlimb_t n);
 
 /**
  * @brief 素数表缓存更新（从小到大遍历全局质数表）
@@ -156,12 +157,12 @@ void lmmp_prime_cache_init_(prime_cache_t* cache, mp_hlimb_t n);
  * @note 缓存只存储奇素数；3、5 不在 mod-30 位图内，首次解码时补入。
  *       当遍历到全局质数表末尾或者达到设置的范围时，is_end 置为 1
  */
-void lmmp_prime_cache_next_(prime_cache_t* cache);
+LMMP_IMPL void lmmp_prime_cache_next_(prime_cache_t* cache);
 
 /**
  * @brief 释放素数表缓存
  * @param cache 缓存结构体
  */
-void lmmp_prime_cache_free_(prime_cache_t* cache);
+LMMP_IMPL void lmmp_prime_cache_free_(prime_cache_t* cache);
 
 #endif  // __LMMP_PRIME_TABLE_H__

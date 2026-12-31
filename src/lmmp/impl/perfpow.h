@@ -23,6 +23,7 @@
 #ifndef __LMMP_PERFPOW_H__
 #define __LMMP_PERFPOW_H__
 
+#include "impl/lmmp_macro.h"
 #include <stdbool.h>
 
 #include "lmmp/numth.h"
@@ -46,7 +47,7 @@
  * @note find_max 为 false 时，返回非 0 仅保证 [p,n] 是该幂次的整数幂，不保证幂次最大。
  * @return 若为完美幂返回幂次 k >= 2（find_max 为 true 时保证最大），否则返回 0 且不修改 dst 与 *dn
  */
-mp_limb_t lmmp_perfpow_n_core_(
+LMMP_IMPL mp_limb_t lmmp_perfpow_n_core_(
     mp_ptr dst, mp_size_t* dn,
     mp_srcptr p, mp_size_t n,
     mp_hlimb_t trial_limit,

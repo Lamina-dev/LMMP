@@ -190,9 +190,9 @@ TEST_CASE("global/lifecycle", temp_pool_growth_and_shrink) {
 
     for (int round = 0; round < 32; ++round) {
         TEMP_DECL;
-        mp_byte_t* small = TALLOC_TYPE(32, mp_byte_t);
-        small[31] = 83;
-        TEST_CHECK_EQ(small[31], 83);
+        mp_byte_t* small_block = TALLOC_TYPE(32, mp_byte_t);
+        small_block[31] = 83;
+        TEST_CHECK_EQ(small_block[31], 83);
         TEMP_FREE;
     }
 #if defined(LMMP_WINDOWS)

@@ -23,10 +23,11 @@
 #ifndef __LMMP_POWMOD_H__
 #define __LMMP_POWMOD_H__
 
+#include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
 #include "lmmp/numth.h"
 #include "impl/longlong.h"
-#include "mparam.h"
+#include <mparam.h>
 #include "impl/mul_plan.h"
 
 /*
@@ -138,7 +139,7 @@ static inline mp_limb_t lmmp_mont_redc_bc_(
  * @param mc 蒙域上下文（须已完成 lmmp_mont_init_）
  * @warning sep(dst,tp), dst 与 mc 内各缓冲区均分离
  */
-void lmmp_mont_redc_(mp_ptr restrict dst, mp_ptr restrict tp, lmmp_mont_t* restrict mc);
+LMMP_IMPL void lmmp_mont_redc_(mp_ptr restrict dst, mp_ptr restrict tp, lmmp_mont_t* restrict mc);
 
 /**
  * @brief 进蒙域：[dst,n] = [xp,n]*B^n mod [mp,n]
@@ -272,7 +273,7 @@ static inline mp_size_t lmmp_powmod_odd_mont_need_(mp_size_t n, mp_bitcnt_t eb) 
  * @note 大尺寸比二进制梯子省约 30% 乘法；e=1 时即 redcify。同一 mc 跨多次
  *       调用可复用 ninv 与 SSA 变换缓存（同模数批量模幂/素性检验轮）
  */
-void lmmp_powmod_odd_mont_(
+LMMP_IMPL void lmmp_powmod_odd_mont_(
     mp_ptr       restrict u,
     mp_srcptr    restrict bp,
     mp_srcptr    restrict ep,

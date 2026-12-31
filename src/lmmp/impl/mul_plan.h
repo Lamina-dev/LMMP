@@ -23,9 +23,10 @@
 #ifndef __LMMP_MUL_PLAN_H__
 #define __LMMP_MUL_PLAN_H__
 
+#include "impl/lmmp_macro.h"
 #include "impl/longlong.h"
 #include "lmmp/lmmpn.h"
-#include "mparam.h"
+#include <mparam.h>
 
 /* 单后端桥接的内联部分。保留编译期阈值与直调，形状层不依赖引擎私有头。 */
 #define LMMP_MUL_LARGE_THRESHOLD MUL_SSA_THRESHOLD
@@ -120,7 +121,7 @@ static inline int lmmp_should_cache_mullo_(mp_size_t n, mp_size_t repeats) {
  * @return 计划创建时锁定的模长（limb）
  * @note 尾块复用已有计划时即使剩余次数降为 1，仍须沿用此模长。
  */
-mp_size_t lmmp_mersenne_plan_size_(lmmp_mul_plan_t plan);
+LMMP_IMPL mp_size_t lmmp_mersenne_plan_size_(lmmp_mul_plan_t plan);
 
 /**
  * @brief 根据数学下界与预期复用次数查询最优可行梅森模长
@@ -129,7 +130,7 @@ mp_size_t lmmp_mersenne_plan_size_(lmmp_mul_plan_t plan);
  * @warning min_rn>0, repeats>0
  * @return 不小于 min_rn 且与当前后端和缓存策略匹配的可行模长
  */
-mp_size_t lmmp_mersenne_size_(mp_size_t min_rn, mp_size_t repeats);
+LMMP_IMPL mp_size_t lmmp_mersenne_size_(mp_size_t min_rn, mp_size_t repeats);
 
 /**
  * @brief 尝试由大数后端直接执行梅森模乘或模平方
@@ -143,7 +144,7 @@ mp_size_t lmmp_mersenne_size_(mp_size_t min_rn, mp_size_t repeats);
  * @warning eqsep(dst,[numa|numb])
  * @return 后端可处理且已写入结果返回 1，否则不写入并返回 0
  */
-int lmmp_try_mersenne_(
+LMMP_IMPL int lmmp_try_mersenne_(
     mp_ptr    dst,
     mp_size_t  rn,
     mp_srcptr numa,
@@ -163,7 +164,7 @@ int lmmp_try_mersenne_(
  * @param nb 第二个操作数的 limb 长度
  * @warning sep(dst,[numa|numb]), 0 < nb <= na <= rn, na + nb > rn / 2
  */
-void lmmp_mul_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
+LMMP_IMPL void lmmp_mul_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
 
 /**
  * @brief 梅森数模乘法分派入口 [dst,rn] = [numa,na] * [numb,nb] mod (B^rn - 1)。
@@ -175,7 +176,7 @@ void lmmp_mul_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t n
  * @param nb 第二个操作数的 limb 长度
  * @warning sep(dst,[numa|numb]), 0 <= [numa,na] < B^rn, 0 <= [numb,nb] < B^rn
  */
-void lmmp_mul_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
+LMMP_IMPL void lmmp_mul_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, mp_srcptr numb, mp_size_t nb);
 
 /**
  * @brief 分治梅森数模平方 [dst,rn] = [numa,na]^2 mod (B^rn - 1)。
@@ -185,7 +186,7 @@ void lmmp_mul_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na, 
  * @param na 输入操作数的 limb 长度
  * @warning sep(dst,numa), 0 < na <= rn, 4*na > rn
  */
-void lmmp_sqr_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
+LMMP_IMPL void lmmp_sqr_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
 
 /**
  * @brief 梅森数模平方分派入口 [dst,rn] = [numa,na]^2 mod (B^rn - 1)。
@@ -195,14 +196,14 @@ void lmmp_sqr_mersenne_dc_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t n
  * @param na 输入操作数的 limb 长度
  * @warning sep(dst,numa), 0 <= [numa,na] < B^rn
  */
-void lmmp_sqr_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
+LMMP_IMPL void lmmp_sqr_mersenne_(mp_ptr dst, mp_size_t rn, mp_srcptr numa, mp_size_t na);
 
 
 /**
  * @brief 释放变换计划句柄及其独立分配块（允许传入 NULL）
  * @param plan 待释放的计划句柄
  */
-void lmmp_mul_plan_free_(lmmp_mul_plan_t plan);
+LMMP_IMPL void lmmp_mul_plan_free_(lmmp_mul_plan_t plan);
 
 /**
  * @brief 创建单域梅森变换计划并缓存 [numb,nb] * B^rot mod (B^rn - 1) 的变换谱
@@ -213,7 +214,7 @@ void lmmp_mul_plan_free_(lmmp_mul_plan_t plan);
  * @param repeats 预期复用次数
  * @return 新建的计划句柄；后续调用方可在 exec 前释放 numb
  */
-lmmp_mul_plan_t lmmp_mul_mersenne_plan_create_(
+LMMP_IMPL lmmp_mul_plan_t lmmp_mul_mersenne_plan_create_(
     mp_size_t   rn,
     mp_srcptr numb,
     mp_size_t   nb,
@@ -229,7 +230,7 @@ lmmp_mul_plan_t lmmp_mul_mersenne_plan_create_(
  * @param plan 已创建的梅森计划句柄
  * @warning eqsep(dst,numa), plan!=NULL
  */
-void lmmp_mul_mersenne_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp_mul_plan_t plan);
+LMMP_IMPL void lmmp_mul_mersenne_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp_mul_plan_t plan);
 
 /**
  * @brief 创建等长全积计划并缓存 [numb,n]
@@ -238,7 +239,7 @@ void lmmp_mul_mersenne_plan_exec_(mp_ptr dst, mp_srcptr numa, mp_size_t na, lmmp
  * @param repeats 预期复用次数
  * @return 新建的计划句柄（梅森谱、费马谱与缩短补偿低段合入同一独立块）
  */
-lmmp_mul_plan_t lmmp_mul_n_plan_create_(mp_srcptr numb, mp_size_t n, mp_size_t repeats);
+LMMP_IMPL lmmp_mul_plan_t lmmp_mul_n_plan_create_(mp_srcptr numb, mp_size_t n, mp_size_t repeats);
 
 /**
  * @brief 执行等长全积计划 [dst,2*n] = [numa,n] * [numb,n]
@@ -247,7 +248,7 @@ lmmp_mul_plan_t lmmp_mul_n_plan_create_(mp_srcptr numb, mp_size_t n, mp_size_t r
  * @param plan 已创建的全积计划句柄
  * @warning sep(dst,numa), plan!=NULL
  */
-void lmmp_mul_n_plan_exec_(mp_ptr dst, mp_srcptr numa, lmmp_mul_plan_t plan);
+LMMP_IMPL void lmmp_mul_n_plan_exec_(mp_ptr dst, mp_srcptr numa, lmmp_mul_plan_t plan);
 
 /**
  * @brief 创建低半积 mullo 变换计划并缓存 [numb,n]
@@ -256,7 +257,7 @@ void lmmp_mul_n_plan_exec_(mp_ptr dst, mp_srcptr numa, lmmp_mul_plan_t plan);
  * @param repeats 预期复用次数
  * @return 新建的计划句柄
  */
-lmmp_mul_plan_t lmmp_mullo_plan_create_(mp_srcptr numb, mp_size_t n, mp_size_t repeats);
+LMMP_IMPL lmmp_mul_plan_t lmmp_mullo_plan_create_(mp_srcptr numb, mp_size_t n, mp_size_t repeats);
 
 /**
  * @brief 执行低半积 mullo 变换计划 [dst,n] = [numa,n] * 缓存numb mod B^n
@@ -265,7 +266,7 @@ lmmp_mul_plan_t lmmp_mullo_plan_create_(mp_srcptr numb, mp_size_t n, mp_size_t r
  * @param plan 已创建的 mullo 计划句柄
  * @warning sep(dst,numa), plan!=NULL
  */
-void lmmp_mullo_plan_exec_(mp_ptr dst, mp_srcptr numa, lmmp_mul_plan_t plan);
+LMMP_IMPL void lmmp_mullo_plan_exec_(mp_ptr dst, mp_srcptr numa, lmmp_mul_plan_t plan);
 
 /**
  * @brief 带复用摊薄选路的等长全积 [dst,2*n] = [numa,n] * [numb,n]
@@ -277,7 +278,7 @@ void lmmp_mullo_plan_exec_(mp_ptr dst, mp_srcptr numa, lmmp_mul_plan_t plan);
  * @param plan 可选计划句柄指针（NULL 表示不缓存）
  * @warning n>0, sep(dst,[numa|numb])
  */
-void lmmp_mul_n_plan_(
+LMMP_IMPL void lmmp_mul_n_plan_(
     mp_ptr           dst,
     mp_srcptr       numa,
     mp_srcptr       numb,
@@ -298,7 +299,7 @@ void lmmp_mul_n_plan_(
  * @warning n>0, scratch==NULL 或 sep(scratch,[numa|numb]), sep(dst,[numa|numb|scratch])
  * @note numa == numb 时自动按 SQRLO_DC_THRESHOLD 分派低半平方且不建缓存计划。
  */
-void lmmp_mullo_n_plan_(
+LMMP_IMPL void lmmp_mullo_n_plan_(
     mp_ptr           dst,
     mp_srcptr       numa,
     mp_srcptr       numb,
@@ -317,7 +318,7 @@ void lmmp_mullo_n_plan_(
  * @param tp 工作缓冲区，长度至少为 2*n 个 limb
  * @warning n>0, sep(dst,[numa|lo|tp]), sep(tp,[numa|lo])
  */
-void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo, mp_ptr tp);
+LMMP_IMPL void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo, mp_ptr tp);
 
 /**
  * @brief 已知低 nb limb 约束，精确求高 na limb（P = [fixed,na] * [var,nb]）
@@ -332,7 +333,7 @@ void lmmp_sqr_hi_known_lo_(mp_ptr dst, mp_srcptr numa, mp_size_t n, mp_srcptr lo
  * @param plan 可选计划句柄指针（NULL 表示不缓存）
  * @warning sep(dst,[fixed|var|lo]), 0<nb<=na
  */
-void lmmp_mul_hi_known_lo_(
+LMMP_IMPL void lmmp_mul_hi_known_lo_(
     mp_ptr                  dst,
     mp_srcptr             fixed,
     mp_size_t                na,
@@ -355,7 +356,7 @@ void lmmp_mul_hi_known_lo_(
  * @param tp 可选工作缓冲区，非 NULL 时容量须至少 na + nb limb；NULL 时内部申请 TEMP
  * @warning sep(dst,[numa|numb|lo|tp]), 0<na-nb<=nb<na
  */
-void lmmp_mul_mid_known_lo_(
+LMMP_IMPL void lmmp_mul_mid_known_lo_(
     mp_ptr    dst,
     mp_srcptr numa,
     mp_size_t  na,
@@ -377,7 +378,7 @@ void lmmp_mul_mid_known_lo_(
  * @warning sep(ap,[dp|qp]), 0<qn<=dn
  * @return 余数高 limb floor(R / B^dn)
  */
-mp_limb_t lmmp_submul_bounded_(
+LMMP_IMPL mp_limb_t lmmp_submul_bounded_(
     mp_ptr           ap,
     mp_srcptr        dp,
     mp_size_t        dn,
@@ -400,7 +401,7 @@ mp_limb_t lmmp_submul_bounded_(
  * @warning sep(dst,[numa|numb]), nres<=exp_limbs, top1 == 0 || top1 == 1
  * @return 0 表示 R >= 0（dst 为 R）；1 表示 R < 0（dst 为 1 的补码 ~|R| = B^nres - 1 + R）
  */
-int lmmp_mul_signed_res_(
+LMMP_IMPL int lmmp_mul_signed_res_(
     mp_ptr          dst,
     mp_srcptr      numa,
     mp_size_t        na,
@@ -423,7 +424,7 @@ int lmmp_mul_signed_res_(
  * @warning sep(dst,[numa|numb]), nres<=exp_limbs
  * @return 0 表示 R >= 0（dst 为 R）；1 表示 R < 0（dst 为 1 的补码 ~|R| = B^nres - 1 + R）
  */
-int lmmp_sqrmul_signed_res_(
+LMMP_IMPL int lmmp_sqrmul_signed_res_(
     mp_ptr          dst,
     mp_srcptr      numa,
     mp_size_t        na,
