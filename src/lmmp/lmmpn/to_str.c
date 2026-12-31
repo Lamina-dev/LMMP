@@ -20,23 +20,15 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "impl/str_conv.h"
 #include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
-#include "mparam.h"
+#include "impl/str_conv.h"
 #include "impl/tmp_alloc.h"
 #include "lmmp/lmmpn.h"
+#include "mparam.h"
+
 
 LMMP_VECT_CONSERVATIVE
-
-#ifndef LMMP_TUNE
-/* basecase 栈缓冲 tp[1 + TO_STR_BASEPOW_THRESHOLD] 可容纳 na <= TO_STR_BASEPOW_THRESHOLD，
-   而 divide 路径仅在 na < TO_STR_DIVIDE_THRESHOLD（即 na <= TO_STR_DIVIDE_THRESHOLD - 1）
-   时回落 basecase，故需满足 TO_STR_DIVIDE_THRESHOLD - 1 <= TO_STR_BASEPOW_THRESHOLD，
-   否则 lmmp_copy 栈越界。tune 构建阈值为运行时变量，不适用此检查。 */
-LMMP_STATIC_ASSERT(TO_STR_DIVIDE_THRESHOLD <= TO_STR_BASEPOW_THRESHOLD + 1,
-                   "divide-path basecase fallback (na <= DIVIDE - 1) must fit basepow-sized stack buffer");
-#endif
 
 
 mp_size_t lmmp_to_str_len_(mp_srcptr numa, mp_size_t na, int base) {
@@ -61,13 +53,8 @@ mp_size_t lmmp_to_str_basecase_(mp_byte_t* dst, mp_srcptr numa, mp_size_t na, in
     mp_limb_t lbase = lmmp_bases_table[base - 2].large_base;
     mp_size_t n = 0;
     mp_limb_t frac;
-#ifdef LMMP_TUNE
-    /* tune 构建：阈值绑定为运行时变量，不能作栈数组长度，改用测量域上界常量
-       （见 arch/tune/mparam.h）；生产构建保持按阈值的定长数组 */
-    mp_limb_t tp[1 + TO_STR_BASEPOW_TUNE_STACK_MAX];
-#else
-    mp_limb_t tp[1 + TO_STR_BASEPOW_THRESHOLD];
-#endif
+    mp_limb_t tp[1 + TO_STR_BASEPOW_STACK_MAX];
+    LMMP_TO_STR_CHECK_STACK(na);
     lmmp_copy(tp + 1, numa, na);
 
     do {

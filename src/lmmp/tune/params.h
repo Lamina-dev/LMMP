@@ -20,8 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#ifndef LMMP_TUNE_PARAMS_H
-#define LMMP_TUNE_PARAMS_H
+#ifndef __LMMP_TUNE_PARAMS_H__
+#define __LMMP_TUNE_PARAMS_H__
 
 #include "impl/lmmp_macro.h"
 #include "lmmp/lmmp.h"
@@ -29,6 +29,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// 调优库与两个进制转换调优程序共用的栈容量（limb）。
+#define TO_STR_BASEPOW_TUNE_STACK_MAX 1024
 
 LMMP_IMPL extern mp_size_t lmmp_tune_MAT22_MUL_STRASSEN_THRESHOLD;
 LMMP_IMPL extern mp_size_t lmmp_tune_HGCD_MODMUL_THRESHOLD;

@@ -20,8 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#ifndef LMMP_VMEM_H
-#define LMMP_VMEM_H
+#ifndef __LMMP_VMEM_H__
+#define __LMMP_VMEM_H__
 
 #include <stdbool.h>
 

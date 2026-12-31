@@ -20,9 +20,9 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "impl/mul_hard.h"
 #include "tune/kernels.h"
 
-#include "impl/mul_hard.h"
 
 void lmmp_tune_mul_hard_n_(mp_ptr dst, mp_srcptr numa, mp_srcptr numb, mp_size_t n) {
     lmmp_mul_hard_n_(dst, numa, numb, n);
@@ -33,5 +33,4 @@ void lmmp_tune_sqr_hard_n_(mp_ptr dst, mp_srcptr numa, mp_size_t n) {
 }
 
 bool lmmp_tune_divexact_1_used_residue;
-mp_limb_t lmmp_tune_cbrt_newton_hits;
-mp_limb_t lmmp_tune_combin_hits[LMMP_TUNE_COMBIN_PATHS];
+mp_limb_t lmmp_tune_hits[LMMP_TUNE_PATH_COUNT];

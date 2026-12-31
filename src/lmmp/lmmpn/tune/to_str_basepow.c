@@ -31,6 +31,7 @@
 #include "tune/params.h"
 #include "tune/runner.h"
 
+
 /*
 Tune target: TO_STR_BASEPOW_THRESHOLD.
 Dispatch: the decimal output entry uses the basecase below the threshold and the
@@ -55,7 +56,7 @@ enum {
     TOTAL_POINTS = 2 * POINT_COUNT
 };
 
-LMMP_STATIC_ASSERT(MAX_N <= 1024, "grid must stay within TO_STR_BASEPOW_TUNE_STACK_MAX");
+LMMP_STATIC_ASSERT(MAX_N <= TO_STR_BASEPOW_TUNE_STACK_MAX, "grid must fit the basecase stack buffer");
 
 enum { SHAPE_CACHED = 0, SHAPE_UNCACHED = 1, SHAPE_COUNT = 2 };
 

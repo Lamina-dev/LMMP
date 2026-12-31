@@ -20,8 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#ifndef LMMP_PRIME_CTX_2_H
-#define LMMP_PRIME_CTX_2_H
+#ifndef __LMMP_PRIME_CTX_2_H__
+#define __LMMP_PRIME_CTX_2_H__
 
 #include "impl/lmmp_macro.h"
 #include "prime/prime_ctx_small.h"

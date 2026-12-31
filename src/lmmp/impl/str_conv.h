@@ -23,9 +23,18 @@
 #ifndef __LMMP_STR_CONV_H__
 #define __LMMP_STR_CONV_H__
 
+#include "impl/inlines.h"
 #include "impl/lmmp_macro.h"
 #include "lmmp/lmmpn.h"
-#include "impl/inlines.h"
+#include <mparam.h>
+
+// divide 在 na < TO_STR_DIVIDE_THRESHOLD 时回落到 basecase。
+#ifndef TO_STR_BASEPOW_STACK_MAX
+    #define TO_STR_BASEPOW_STACK_MAX TO_STR_BASEPOW_THRESHOLD
+    #define LMMP_TO_STR_CHECK_STACK(na)                                             \
+        LMMP_STATIC_ASSERT(TO_STR_DIVIDE_THRESHOLD <= TO_STR_BASEPOW_STACK_MAX + 1, \
+                           "divide-path basecase fallback must fit the stack buffer")
+#endif
 
 // 十进制特化转换的基数
 #define DEC_BASE 10
@@ -95,7 +104,9 @@ LMMP_IMPL mp_size_t lmmp_from_str_basecase_(mp_ptr dst, const mp_byte_t* src, mp
  *       limbs为返回值，N = pow->np + pow->zeros
  * @return 转换后的 limb 数量
  */
-LMMP_IMPL mp_size_t lmmp_from_str_divide_(mp_ptr dst, const mp_byte_t* src, mp_size_t len, mp_basepow_t* pow, mp_ptr tp, mp_byte_t off);
+LMMP_IMPL mp_size_t lmmp_from_str_divide_(
+    mp_ptr dst, const mp_byte_t* src, mp_size_t len, mp_basepow_t* pow, mp_ptr tp, mp_byte_t off
+);
 
 /**
  * @brief basecase limb 数组转字节串引擎

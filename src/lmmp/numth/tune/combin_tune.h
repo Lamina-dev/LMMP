@@ -51,7 +51,7 @@ typedef struct {
 } combin_tune_entry;
 
 typedef struct {
-    lmmp_tune_combin_path branch;
+    lmmp_tune_path_t branch;
     mp_size_t first, second;
 } combin_tune_binding;
 
@@ -104,8 +104,8 @@ static inline mp_limb_t combin_bench_call(void* opaque) {
 }
 
 static inline bool combin_check_hits(const combin_tune_bench* low, const combin_tune_bench* high) {
-    return lmmp_tune_combin_hits[low->binding.branch] == low->calls &&
-           lmmp_tune_combin_hits[high->binding.branch] == high->calls;
+    return lmmp_tune_hits[low->binding.branch] == low->calls &&
+           lmmp_tune_hits[high->binding.branch] == high->calls;
 }
 
 /* 先经完整入口核对两路，首次质数表初始化发生在计时前。 */
@@ -127,10 +127,10 @@ static inline bool combin_measure(const char* group,
     combin_tune_bench a = {&entry, input, low, dst, 0};
     combin_tune_bench b = {&entry, input, high, dst + stride, 0};
     const mp_size_t first = *entry.first, second = *entry.second;
-    memset(lmmp_tune_combin_hits, 0, sizeof(lmmp_tune_combin_hits));
+    lmmp_tune_hits[low.branch] = lmmp_tune_hits[high.branch] = 0;
     combin_bind(&a);
     const mp_size_t an = combin_call(&a);
-    const bool low_ok = lmmp_tune_combin_hits[low.branch] == 1 && lmmp_tune_combin_hits[high.branch] == 0;
+    const bool low_ok = lmmp_tune_hits[low.branch] == 1 && lmmp_tune_hits[high.branch] == 0;
     combin_bind(&b);
     const mp_size_t bn = combin_call(&b);
     bool ok = low_ok && combin_check_hits(&a, &b) && an != 0 && an == bn && an <= input->capacity &&
@@ -155,8 +155,8 @@ static inline bool combin_measure(const char* group,
         fprintf(stderr,
                 "combin tune: %s check failed at n=%u r=%u rn=%" PRIu64
                 " (lengths %" PRIu64 "/%" PRIu64 ", hits/calls %" PRIu64 "/%" PRIu64 " %" PRIu64 "/%" PRIu64 ")\n",
-                group, input->n, input->r, input->rn, an, bn, lmmp_tune_combin_hits[low.branch], a.calls,
-                lmmp_tune_combin_hits[high.branch], b.calls);
+                group, input->n, input->r, input->rn, an, bn, lmmp_tune_hits[low.branch], a.calls,
+                lmmp_tune_hits[high.branch], b.calls);
         return false;
     }
     lmmp_tune_verbosef(options,

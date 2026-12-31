@@ -24,6 +24,7 @@
 #include "numth/ele_mul.h"
 #include "tune/runner.h"
 
+
 /*
 Tune target: BINOMIAL_RN_BASECASE_THRESHOLD.
 Dispatch: the binomial kernel uses basecase below the threshold and the larger
@@ -54,14 +55,14 @@ typedef struct {
     unsigned attempted;
 } tune_state;
 
-static lmmp_tune_combin_path binomial_large_path(const combin_tune_input* input, mp_size_t div_k) {
+static lmmp_tune_path_t binomial_large_path(const combin_tune_input* input, mp_size_t div_k) {
     if (input->n <= NCR_SHORT_LIMIT) return LMMP_TUNE_NCR_FACTOR;
     mp_size_t nPr_n, fac_n;
     binomial_div_lengths(input->n, input->r, &nPr_n, &fac_n);
     return div_k * nPr_n > 128 * fac_n ? LMMP_TUNE_NCR_DIV : LMMP_TUNE_NCR_FACTOR;
 }
 
-static lmmp_tune_combin_path binomial_path(const combin_tune_input* input, binomial_tune_options binding) {
+static lmmp_tune_path_t binomial_path(const combin_tune_input* input, binomial_tune_options binding) {
     return input->rn < binding.rn_threshold ? LMMP_TUNE_NCR_BASECASE : binomial_large_path(input, binding.div_k);
 }
 
@@ -106,8 +107,8 @@ static bool verify(unsigned candidate, binomial_tune_options current, const lmmp
             if (r == previous) continue;
             previous = r;
             const combin_tune_input input = combin_input(true, n, r);
-            const lmmp_tune_combin_path old_path = binomial_path(&input, deployed);
-            const lmmp_tune_combin_path new_path = binomial_path(&input, tuned);
+            const lmmp_tune_path_t old_path = binomial_path(&input, deployed);
+            const lmmp_tune_path_t new_path = binomial_path(&input, tuned);
             if (old_path == new_path) continue;
             if ((old_path == LMMP_TUNE_NCR_FACTOR || new_path == LMMP_TUNE_NCR_FACTOR) &&
                 !factor_path_measurable(&input, options)) continue;
@@ -165,7 +166,7 @@ static int run_tuning(lmmp_tune_options* options, lmmp_tune_progress* progress, 
             const combin_tune_input input = combin_input(true, n, r);
             if (r == previous || input.rn < rn_levels[j]) continue;
             previous = r;
-            const lmmp_tune_combin_path large = binomial_large_path(&input, state->current.div_k);
+            const lmmp_tune_path_t large = binomial_large_path(&input, state->current.div_k);
             if (large == LMMP_TUNE_NCR_FACTOR && !factor_path_measurable(&input, options))
                 continue;
             const unsigned group = n <= NCR_SHORT_LIMIT ? 0 : (large == LMMP_TUNE_NCR_DIV ? 1 : 2);

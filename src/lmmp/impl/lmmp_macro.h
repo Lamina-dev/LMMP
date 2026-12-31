@@ -32,6 +32,12 @@
     #define LMMP_IMPL
 #endif
 
+// 调优库通过聚合参数头提供记录宏，其他构建不求值。
+#ifndef LMMP_TUNE
+    #define LMMP_TUNE_HIT(path) ((void)0)
+    #define LMMP_TUNE_RECORD(name, value) ((void)0)
+#endif
+
 /* 编译期断言统一入口：宏定义放内部头，断言调用只放 .c 文件，
    公共头 lmmp.h 不做任何静态断言，避免影响所有包含者。 */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L

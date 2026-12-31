@@ -609,10 +609,6 @@ static mp_size_t lmmp_cbrt_snorm_(mp_srcptr numa, mp_size_t na, mp_ptr a2, mp_si
     return s / 3;
 }
 
-#if defined(LMMP_TUNE)
-#include "tune/kernels.h"
-#endif
-
 /*
     计算已归一化输入 x = cbrt(a*B^(3nf)) 的舍入近似 r。输入契约（由调用
     处保证，本函数不再内部归一化）：na ≡ 0 (mod 3) 且顶 limb >= B/8，
@@ -730,9 +726,7 @@ void lmmp_cbrt_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa, mp_size_t na, mp_size_
     const mp_size_t ns = (na + 2) / 3 + nf + 1;
     if (!dstr &&
         lmmp_cbrt_use_newton_(na, ns, CBRT_INVNEWTON_EXP_SCALE, CBRT_INVNEWTON_MIN_ROOT)) {
-#if defined(LMMP_TUNE)
-        ++lmmp_tune_cbrt_newton_hits;
-#endif
+        LMMP_TUNE_HIT(CBRT_NEWTON);
         TEMP_DECL;
         mp_ptr a2 = TALLOC_TYPE(na + 3, mp_limb_t);
         mp_size_t na2;

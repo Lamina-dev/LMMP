@@ -20,8 +20,8 @@
  *  SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#ifndef LMMP_GENERIC_ADD_N_SUB_N_H
-#define LMMP_GENERIC_ADD_N_SUB_N_H
+#ifndef __LMMP_GENERIC_ADD_N_SUB_N_H__
+#define __LMMP_GENERIC_ADD_N_SUB_N_H__
 
 #include "lmmp/lmmpn.h"
 

@@ -36,8 +36,8 @@ mp_limb_t lmmp_ssa_ibfy_fused_(
     mp_ptr    numa,
     mp_ptr    numb,
     mp_size_t lenw,
-    mp_size_t w,
-    mp_size_t shr
+    mp_size_t    w,
+    mp_size_t  shr
 ) {
     const unsigned rshr = LIMB_BITS - shr;
     mp_limb_t acy = 0, bcy = 0;
@@ -92,9 +92,9 @@ void lmmp_ssa_bfy_fused_(
     mp_ptr     numa,
     mp_ptr     numb,
     mp_size_t  lenw,
-    mp_size_t  w,
-    mp_size_t  shl,
-    mp_limb_t* out
+    mp_size_t     w,
+    mp_size_t   shl,
+    mp_limb_t*  out
 ) {
     const unsigned rshl = LIMB_BITS - shl;
     mp_limb_t ca = 0, b = 0, prev = 0;

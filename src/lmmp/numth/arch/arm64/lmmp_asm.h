@@ -21,8 +21,8 @@
  */
 
 
-#ifndef LMMP_ARM64_ASM_H
-#define LMMP_ARM64_ASM_H
+#ifndef __LMMP_ARM64_ASM_H__
+#define __LMMP_ARM64_ASM_H__
 
 #ifdef LMMP_MACOS
 #define ASM_GSYM(s) _##s

@@ -21,8 +21,8 @@
  */
 
 
-#ifndef LMMP_X64_ASM_H
-#define LMMP_X64_ASM_H
+#ifndef __LMMP_X64_ASM_H__
+#define __LMMP_X64_ASM_H__
 
 .intel_syntax noprefix
 
@@ -74,4 +74,4 @@
 .section .note.GNU-stack,"",@progbits
 #endif
 
-#endif /* LMMP_X64_ASM_H */
+#endif /* __LMMP_X64_ASM_H__ */

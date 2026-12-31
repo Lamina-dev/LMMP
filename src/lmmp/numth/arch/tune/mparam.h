@@ -23,6 +23,7 @@
 #ifndef LMMP_NUMTH_TUNE_MPARAM_H
 #define LMMP_NUMTH_TUNE_MPARAM_H
 
+#include "tune/kernels.h"
 #include "tune/params.h"
 
 #if defined(LMMP_TUNE) && !defined(LMMP_TUNE_PARAMS_SOURCE)
