@@ -128,70 +128,34 @@ static inline bool perfpow_pow_eq_u64(mp_limb_t base, unsigned exp, mp_limb_t ta
 }
 
 /**
- * @brief 计算两个 128 位整数之积并检测是否溢出 128 位
- * @param a 第一个操作数
- * @param b 第二个操作数
- * @param out 未溢出时写入乘积
- * @return 溢出返回 true，否则返回 false
- */
-static inline bool perfpow_mul_u128_ovf(u128 a, u128 b, u128* out) {
-    mp_limb_t ah = _u128high(a), al = _u128low(a);
-    mp_limb_t bh = _u128high(b), bl = _u128low(b);
-    if (ah != 0 && bh != 0)
-        return true;
-    mp_limb_t p0, p1;
-    _umul64to128_(al, bl, &p0, &p1);
-    if (ah != 0) {
-        mp_limb_t m0, m1;
-        _umul64to128_(ah, bl, &m0, &m1);
-        if (m1 != 0)
-            return true;
-        p1 += m0;
-        if (p1 < m0)
-            return true;
-    } else if (bh != 0) {
-        mp_limb_t m0, m1;
-        _umul64to128_(al, bh, &m0, &m1);
-        if (m1 != 0)
-            return true;
-        p1 += m0;
-        if (p1 < m0)
-            return true;
-    }
-    *out = ((u128)p1 << 64) | p0;
-    return false;
-}
-
-/**
- * @brief 判断 base^exp 是否无溢出地等于 128 位整数 lo + hi*B
- * @param base 单 limb 底数
- * @param exp 指数
- * @param lo 目标低位 limb
- * @param hi 目标高位 limb
- * @return base^exp == [lo|hi] 且未超过 128 位时返回 true，否则返回 false
+ * @brief 验算奇数次幂 base^exp 是否等于 hi*B + lo
+ * @warning base>=3, exp>=3, exp%2==1
+ * @note 令 x = base^(exp/2 向下取整)。若 x 超过单 limb，则 x^2*base 必溢出。
  */
 static inline bool perfpow_pow_eq_u128(mp_limb_t base, unsigned exp, mp_limb_t lo, mp_limb_t hi) {
-    u128 target = ((u128)hi << 64) | lo;
-    u128 res = 1;
-    u128 b = base;
+    mp_limb_t x = 1, b = base;
+    exp >>= 1;
     for (;;) {
-        if (exp & 1U) {
-            if (perfpow_mul_u128_ovf(res, b, &res) || res > target)
-                return false;
-        }
+        if ((exp & 1U) && __builtin_mul_overflow(x, b, &x))
+            return false;
         exp >>= 1;
         if (exp == 0)
-            return res == target;
-        if (perfpow_mul_u128_ovf(b, b, &b))
+            break;
+        if (__builtin_mul_overflow(b, b, &b))
             return false;
     }
+
+    u128 sq = (u128)x * x;
+    u128 low = (u128)_u128low(sq) * base;
+    if (_u128low(low) != lo)
+        return false;
+    return (u128)_u128high(sq) * base + _u128high(low) == hi;
 }
 
 static inline mp_hlimb_t perfpow_mod_2_u32(mp_limb_t lo, mp_limb_t hi, mp_hlimb_t m) {
-    mp_limb_t r = hi % m;
-    r = ((r << 32) | (lo >> 32)) % m;
-    r = ((r << 32) | (lo & (mp_limb_t)0xFFFFFFFFULL)) % m;
-    return (mp_hlimb_t)r;
+    /* 两个固定模数均为奇数，bm = B mod m。两项可独立约简，合并值至多 m(m-1)。 */
+    const mp_limb_t bm = LIMB_MAX % m + 1;
+    return (mp_hlimb_t)(((hi % m) * bm + lo % m) % m);
 }
 
 static inline bool perfpow_filter_q3_u32(mp_hlimb_t ra, mp_hlimb_t rb) {
@@ -383,10 +347,20 @@ mp_limb_t lmmp_perfpow_root_ulong_(mp_limb_t* root, mp_limb_t x) {
  * 第二档：2 limb（无试除、零 TEMP_ALLOC，简单过滤 + log2_fixed_64/exp2_fixed_64）
  * ============================================================================ */
 
-static const mp_byte_t perfpow_2_odd_primes[20] = {
-    5, 7, 11, 13, 17, 19, 23, 29, 31, 37,
-    41, 43, 47, 53, 59, 61, 67, 71, 73, 79
+/* q 是 5 至 79 的奇素数。B = 2^64，inv = floor(B/q)，fix = ceil(2^24/q)。 */
+#define PERFPOW_DIVISOR(q) {LIMB_MAX / (q), ((1U << 24) + (q) - 1) / (q), (q)}
+static const struct {
+    mp_limb_t inv;
+    mp_hlimb_t fix;
+    mp_byte_t prime;
+} perfpow_2_divisors[] = {
+    PERFPOW_DIVISOR(5),  PERFPOW_DIVISOR(7),  PERFPOW_DIVISOR(11), PERFPOW_DIVISOR(13),
+    PERFPOW_DIVISOR(17), PERFPOW_DIVISOR(19), PERFPOW_DIVISOR(23), PERFPOW_DIVISOR(29),
+    PERFPOW_DIVISOR(31), PERFPOW_DIVISOR(37), PERFPOW_DIVISOR(41), PERFPOW_DIVISOR(43),
+    PERFPOW_DIVISOR(47), PERFPOW_DIVISOR(53), PERFPOW_DIVISOR(59), PERFPOW_DIVISOR(61),
+    PERFPOW_DIVISOR(67), PERFPOW_DIVISOR(71), PERFPOW_DIVISOR(73), PERFPOW_DIVISOR(79),
 };
+#undef PERFPOW_DIVISOR
 
 static inline void perfpow_cube_3(mp_ptr dst, mp_limb_t a) {
     mp_limb_t t[2];
@@ -466,8 +440,8 @@ static LMMP_NOINLINE mp_limb_t perfpow_odd_2_core(mp_limb_t* root_out, mp_limb_t
     mp_limb_t l_int = (mp_limb_t)(bt - 1U);
     mp_limb_t l_frac = log2_fixed_64(a_hi);
 
-    for (unsigned i = 0; i < 20U; ++i) {
-        unsigned q = perfpow_2_odd_primes[i];
+    for (unsigned i = 0; i < sizeof(perfpow_2_divisors) / sizeof(perfpow_2_divisors[0]); ++i) {
+        unsigned q = perfpow_2_divisors[i].prime;
         /* 3^q > 2^bt 时不可能存在奇数底数 a >= 3（1.5849625 = log2(3)） */
         if ((mp_limb_t)q * 158496ULL > (mp_limb_t)bt * 100000ULL + 100000ULL)
             break;
@@ -478,16 +452,24 @@ static LMMP_NOINLINE mp_limb_t perfpow_odd_2_core(mp_limb_t* root_out, mp_limb_t
         if (q == 11U && !perfpow_filter_q11_u32(ra))
             continue;
 
-        mp_limb_t e = l_int / q;
-        mp_limb_t rem = l_int % q;
-        if (e == 0 || e > 26)
-            continue;
-        mp_limb_t rem2;
-        mp_limb_t g = _udiv128by64to64_(rem, l_frac, q, &rem2);
-        (void)rem2;
+        /* L = l_int*B + l_frac < 128B。t = floor(L*inv/B) 不超过真商。
+           d = L - tq < 129q，故仅用低位即可求 d。d*q < 2^24，
+           乘 fix 后右移 24 位恰得 floor(d/q)，加回后恢复完整定点商。 */
+        mp_limb_t inv = perfpow_2_divisors[i].inv;
+        u128 t = (u128)l_int * inv + _umul64to64hi_(l_frac, inv);
+        mp_limb_t d = l_frac - _u128low(t) * q;
+        t += (d * perfpow_2_divisors[i].fix) >> 24;
+        mp_limb_t e = _u128high(t);
+        mp_limb_t g = _u128low(t);
+#if LMMP_DEBUG_ASSERT_CHECK == 1
+        mp_limb_t rem;
+        mp_limb_t frac_q = _udiv128by64to64_(l_int % q, l_frac, q, &rem);
+        lmmp_debug_assert(e == l_int / q && g == frac_q);
+#endif
+        lmmp_debug_assert(e >= 1 && e <= 25);
         mp_limb_t m64 = exp2_fixed_64(g);
 
-        unsigned sh = 64U - (unsigned)e; /* in [38, 63] */
+        unsigned sh = 64U - (unsigned)e; /* in [39, 63] */
         mp_limb_t mask = ((mp_limb_t)1 << sh) - 1;
         mp_limb_t frac = m64 & mask;
         if (frac > 16 && frac < mask - 15)
@@ -495,8 +477,6 @@ static LMMP_NOINLINE mp_limb_t perfpow_odd_2_core(mp_limb_t* root_out, mp_limb_t
 
         mp_limb_t a_cand = ((mp_limb_t)1 << e) + (m64 >> sh) + (frac > 16 ? 1 : 0);
         if ((a_cand & 1) == 0 || a_cand < 3)
-            continue;
-        if (perfpow_pow_u64(a_cand, q) != lo)
             continue;
         if (perfpow_pow_eq_u128(a_cand, q, lo, hi)) {
             if (!find_max)

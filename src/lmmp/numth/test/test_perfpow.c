@@ -461,6 +461,25 @@ TEST_CASE("numth/perfpow", perfpow_n_constructed_and_adversarial) {
     }
 }
 
+TEST_CASE("numth/perfpow", perfpow_fixed_residues) {
+    /* a = 2^120 + 11 + 18i 恒为奇数且模 9 余 3，故 a 不是完美幂。
+       18 与所有固定模素数互素，191 个连续 i 覆盖每个 p 的全部底数余数。
+       根长超过 114 bit，禁用试除，确保真幂通过对应的固定模过滤。 */
+    const unsigned qs[] = {3, 5, 7, 11, 13, 17, 19, 23, 29, 41};
+    for (size_t k = 0; k < ARRAY_SIZE(qs); ++k) {
+        for (unsigned i = 0; i < 191; ++i) {
+            mp_limb_t a[2] = {11 + 18 * i, (mp_limb_t)1 << 56};
+            mp_limb_t pw[96], root[48];
+            mp_size_t pn = lmmp_pow_(pw, ARRAY_SIZE(pw), a, 2, qs[k]);
+            mp_size_t rn = 0;
+            mp_limb_t e = lmmp_perfpow_n_core_(root, &rn, pw, pn, LMMP_PERFPOW_TRIAL_NONE, 0, true);
+            TEST_CHECK_EQ(e, qs[k]);
+            TEST_CHECK_EQ(rn, 2u);
+            TEST_CHECK_EQ(lmmp_cmp_(a, root, 2), 0);
+        }
+    }
+}
+
 TEST_CASE("numth/perfpow", perfpow_n_boundaries) {
     /* 内部判定入口返回的也必须是原数的有效幂次。 */
     const mp_limb_t cube = 27;
@@ -546,5 +565,6 @@ void test_perfpow(void) {
     TEST_RUN("numth/perfpow", perfpow_ulong_exhaustive_and_edges);
     TEST_RUN("numth/perfpow", perfpow_2_powers_and_random);
     TEST_RUN("numth/perfpow", perfpow_n_constructed_and_adversarial);
+    TEST_RUN("numth/perfpow", perfpow_fixed_residues);
     TEST_RUN("numth/perfpow", perfpow_n_boundaries);
 }

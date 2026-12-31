@@ -64,14 +64,6 @@ static const mp_limb_t perfpow_m2_cps[LMMP_MOD_1S_4P_CPS_SIZE] = {
     (mp_limb_t)0x02AD319763E2A064ULL
 };
 
-static const mp_qlimb_t perfpow_m1_primes[13] = {
-    7, 11, 13, 19, 23, 29, 31, 37, 41, 43, 47, 53, 61
-};
-
-static const mp_qlimb_t perfpow_m2_primes[9] = {
-    59, 67, 71, 79, 83, 89, 103, 137, 191
-};
-
 LMMP_STATIC_ASSERT(PERFPOW_M1 < LIMB_B_4 && (PERFPOW_M1 & 1) == 1, "PERFPOW_M1 must be odd and < B/4");
 LMMP_STATIC_ASSERT((mp_limb_t)(PERFPOW_M1 * PERFPOW_M1_DINV) == 1, "PERFPOW_M1_DINV mismatch");
 LMMP_STATIC_ASSERT(PERFPOW_M2 < LIMB_B_4 && (PERFPOW_M2 & 1) == 1, "PERFPOW_M2 must be odd and < B/4");
@@ -80,25 +72,15 @@ LMMP_STATIC_ASSERT((mp_limb_t)(PERFPOW_M2 * PERFPOW_M2_DINV) == 1, "PERFPOW_M2_D
 /* 大尺寸无预采模素数时，根长达到该阈值才动态寻找单个 p ≡ 1 (mod q) 做模过滤 */
 #define PERFPOW_DYN_MOD_ROOT_LIMBS 24
 
-static inline mp_limb_t perfpow_powmod_u32(mp_limb_t base, mp_limb_t exp, mp_limb_t mod) {
-    mp_limb_t res = 1;
-    mp_limb_t b = base % mod;
-    while (exp > 0) {
-        if (exp & 1)
-            res = (res * b) % mod;
-        exp >>= 1;
-        if (exp != 0)
-            b = (b * b) % mod;
-    }
-    return res;
-}
-
-static inline bool perfpow_euler_pass(mp_limb_t r, mp_limb_t q, mp_limb_t p) {
+/* p 为奇素数，r < p，e = (p-1)/q。r² ≡ 1 (mod p) 的解只有 ±1。 */
+static inline bool perfpow_euler_pass(mp_limb_t r, mp_limb_t e, mp_limb_t p) {
     if (r == 0)
         return true;
-    if (p <= (mp_limb_t)0xFFFFFFFFULL)
-        return perfpow_powmod_u32(r, (p - 1) / q, p) == 1;
-    return lmmp_powmod_ulong_odd_(r, (p - 1) / q, p) == 1;
+    if (e == 2)
+        return r == 1 || r == p - 1;
+    if (p <= MP_HLIMB_MAX)
+        return lmmp_powmod_uint_odd_((mp_hlimb_t)r, e, (mp_hlimb_t)p) == 1;
+    return lmmp_powmod_ulong_odd_(r, e, p) == 1;
 }
 
 static inline mp_limb_t perfpow_bitlen(mp_srcptr p, mp_size_t n) {
@@ -304,7 +286,7 @@ static LMMP_NOINLINE int perfpow_filter_harvested(
 ) {
     int max_tests = (q == 3) ? 6 : (q == 5) ? 4 : (q <= 13) ? 3 : 2;
     int tested = 0;
-    for (mp_limb_t p = 2 * q + 1; p <= res->last_p && tested < max_tests; p += 2 * q) {
+    for (mp_limb_t p = 2 * q + 1, e = 2; p <= res->last_p && tested < max_tests; p += 2 * q, e += 2) {
         mp_qlimb_t cnt = lmmp_prime_cnt16_((mp_qlimb_t)p);
         if (cnt == 0 || prime_short_table[cnt - 1] != (mp_qlimb_t)p)
             continue;
@@ -319,43 +301,115 @@ static LMMP_NOINLINE int perfpow_filter_harvested(
                 hi = (mp_qlimb_t)(mid - 1);
         }
         mp_limb_t rp = res->rem[lo] % p;
-        if (!perfpow_euler_pass(rp, q, p))
+        if (!perfpow_euler_pass(rp, e, p))
             return 0; /* 拒判 */
         ++tested;
     }
     return tested > 0 ? 1 : -1; /* 1 = 通过过滤，-1 = 采集中无 p ≡ 1 (mod q) */
 }
 
-/**
- * @brief 利用固定双模数 M1、M2 的余数过滤小指数 q 的非幂候选
- * @param q 待检验奇素数指数
- * @param r_m1 当前余因子模 M1 的余数
- * @param r_m2 当前余因子模 M2 的余数
- * @return 0 表示排除，1 表示通过，-1 表示无适用的模素数
- */
-static int perfpow_filter_fixed_m12(mp_limb_t q, mp_limb_t r_m1, mp_limb_t r_m2) {
-    int tested = 0;
-    if (q <= 30) {
-        for (int i = 0; i < 13; ++i) {
-            mp_limb_t p = perfpow_m1_primes[i];
-            if ((p - 1) % q != 0)
-                continue;
-            if (!perfpow_euler_pass(r_m1 % p, q, p))
-                return 0;
-            ++tested;
+/* 同一个余因子的各个指数共用定点对数和模余数。换根后全部失效。 */
+typedef struct {
+    const perfpow_residues* residues;
+    bool log_ready;
+    bool m1_ready, m2_ready;
+    mp_limb_t log[3];
+    mp_limb_t r1, r2;
+} perfpow_filter;
+
+/* 对每个奇素数 q，按 M1、M2 顺序列出 q | (p-1) 的模素数 p。
+   第 j 位表示 j 是否属于 {x^q mod p : 0 <= x < p}。因 q 为奇数，可将 ±j 合并，
+   只存 0 <= j <= p/2 <= 95。 */
+static const struct {
+    mp_limb_t lo;
+    mp_hlimb_t hi;
+    mp_byte_t p;
+} perfpow_fixed_masks[] = {
+    {0x0000000000000003ULL, 0x00000000U,   7}, /* q = 3  */
+    {0x0000000000000023ULL, 0x00000000U,  13}, /* q = 3  */
+    {0x0000000000000183ULL, 0x00000000U,  19}, /* q = 3  */
+    {0x0000000000008117ULL, 0x00000000U,  31}, /* q = 3  */
+    {0x0000000000004D43ULL, 0x00000000U,  37}, /* q = 3  */
+    {0x0000000000210917ULL, 0x00000000U,  43}, /* q = 3  */
+    {0x0000000019900B0BULL, 0x00000000U,  61}, /* q = 3  */
+    {0x000000000B40C32BULL, 0x00000000U,  67}, /* q = 3  */
+    {0x000000420866D503ULL, 0x00000000U,  79}, /* q = 3  */
+    {0x000004A4C9C0670BULL, 0x00000000U, 103}, /* q = 3  */
+    {0x0000000000000003ULL, 0x00000000U,  11}, /* q = 5  */
+    {0x0000000000000063ULL, 0x00000000U,  31}, /* q = 5  */
+    {0x000000000000420BULL, 0x00000000U,  41}, /* q = 5  */
+    {0x0000000020206803ULL, 0x00000000U,  61}, /* q = 5  */
+    {0x0000000544900003ULL, 0x00000000U,  71}, /* q = 5  */
+    {0x00900271C2004863ULL, 0x00100064U, 191}, /* q = 5  */
+    {0x0000000000001003ULL, 0x00000000U,  29}, /* q = 7  */
+    {0x00000000000000C3ULL, 0x00000000U,  43}, /* q = 7  */
+    {0x0000000002024023ULL, 0x00000000U,  71}, /* q = 7  */
+    {0x0000000000000003ULL, 0x00000000U,  23}, /* q = 11 */
+    {0x0000000060000003ULL, 0x00000000U,  67}, /* q = 11 */
+    {0x0000002400001003ULL, 0x00000000U,  89}, /* q = 11 */
+    {0x0000000000800003ULL, 0x00000000U,  53}, /* q = 13 */
+    {0x0000000001800003ULL, 0x00000000U,  79}, /* q = 13 */
+    {0x0000C00000000003ULL, 0x00000000U, 103}, /* q = 17 */
+    {0x0000022000000403ULL, 0x00000000U, 137}, /* q = 17 */
+    {0x0002008000000083ULL, 0x00040000U, 191}, /* q = 19 */
+    {0x0000000000000003ULL, 0x00000000U,  47}, /* q = 23 */
+    {0x0000000000000003ULL, 0x00000000U,  59}, /* q = 29 */
+    {0x0000000000000003ULL, 0x00000000U,  83}, /* q = 41 */
+};
+
+/* 每组中 [first, mid) 使用 M1，[mid, end) 使用 M2。 */
+static const struct {
+    mp_byte_t first, mid, end;
+} perfpow_fixed_groups[42] = {
+    [ 3] = { 0,  7, 10},
+    [ 5] = {10, 14, 16},
+    [ 7] = {16, 18, 19},
+    [11] = {19, 20, 22},
+    [13] = {22, 23, 24},
+    [17] = {24, 24, 26},
+    [19] = {26, 26, 27},
+    [23] = {27, 28, 28},
+    [29] = {28, 28, 29},
+    [41] = {29, 29, 30},
+};
+
+static inline bool perfpow_mask_pass(mp_limb_t r, unsigned i) {
+    mp_hlimb_t p = perfpow_fixed_masks[i].p;
+    mp_hlimb_t j = (mp_hlimb_t)(r % p);
+    if (j > p / 2)
+        j = p - j;
+    if (j < 64)
+        return (perfpow_fixed_masks[i].lo >> j) & 1;
+    return (perfpow_fixed_masks[i].hi >> (j - 64)) & 1;
+}
+
+/* 0 表示排除，1 表示通过，-1 表示没有适用模数。按需计算并缓存余数。 */
+static int perfpow_filter_fixed_m12(mp_limb_t q, mp_srcptr cur, mp_size_t cn, perfpow_filter* f) {
+    if (q >= sizeof(perfpow_fixed_groups) / sizeof(perfpow_fixed_groups[0]) ||
+        perfpow_fixed_groups[q].end == 0)
+        return -1;
+    unsigned i = perfpow_fixed_groups[q].first;
+    unsigned mid = perfpow_fixed_groups[q].mid;
+    unsigned end = perfpow_fixed_groups[q].end;
+    if (i < mid) {
+        if (!f->m1_ready) {
+            f->r1 = lmmp_mod_1_pre_4p_blk_(cur, cn, PERFPOW_M1, perfpow_m1_cps, PERFPOW_M1_DINV);
+            f->m1_ready = true;
         }
-    }
-    if (q <= 95) {
-        for (int i = 0; i < 9; ++i) {
-            mp_limb_t p = perfpow_m2_primes[i];
-            if ((p - 1) % q != 0)
-                continue;
-            if (!perfpow_euler_pass(r_m2 % p, q, p))
+        for (; i < mid; ++i)
+            if (!perfpow_mask_pass(f->r1, i))
                 return 0;
-            ++tested;
-        }
     }
-    return tested > 0 ? 1 : -1;
+    if (i < end) {
+        if (!f->m2_ready) {
+            f->r2 = lmmp_mod_1_pre_4p_blk_(cur, cn, PERFPOW_M2, perfpow_m2_cps, PERFPOW_M2_DINV);
+            f->m2_ready = true;
+        }
+        for (; i < end; ++i)
+            if (!perfpow_mask_pass(f->r2, i))
+                return 0;
+    }
+    return 1;
 }
 
 /**
@@ -372,7 +426,7 @@ static LMMP_NOINLINE bool perfpow_filter_dyn_mod(mp_srcptr np, mp_size_t nn, mp_
         mp_limb_t p = 2 * c * q + 1;
         if (lmmp_is_prime_ulong_(p)) {
             mp_limb_t r = lmmp_mod_1_chunk_(np, nn, p);
-            return perfpow_euler_pass(r, q, p);
+            return perfpow_euler_pass(r, 2 * c, p);
         }
     }
     return true;
@@ -386,15 +440,6 @@ static mp_limb_t perfpow_smallest_odd_prime_factor(mp_limb_t g) {
     }
     return g;
 }
-
-/* 同一个余因子的各个指数共用定点对数和模余数。换根后全部失效。 */
-typedef struct {
-    const perfpow_residues* residues;
-    bool log_ready;
-    bool mod_ready;
-    mp_limb_t log[3];
-    mp_limb_t r1, r2;
-} perfpow_filter;
 
 /**
  * @brief 按候选根的位长选择定点估计或 2-adic 提升，精确检验奇素数次幂
@@ -424,14 +469,8 @@ static bool perfpow_check_odd_q(
     const perfpow_residues* res = f->residues;
     if (res != NULL && res->count != 0)
         pass = perfpow_filter_harvested(q, res);
-    if (pass < 0) {
-        if (!f->mod_ready) {
-            f->r1 = lmmp_mod_1_pre_4p_blk_(cur, cn, PERFPOW_M1, perfpow_m1_cps, PERFPOW_M1_DINV);
-            f->r2 = lmmp_mod_1_pre_4p_blk_(cur, cn, PERFPOW_M2, perfpow_m2_cps, PERFPOW_M2_DINV);
-            f->mod_ready = true;
-        }
-        pass = perfpow_filter_fixed_m12(q, f->r1, f->r2);
-    }
+    if (pass < 0)
+        pass = perfpow_filter_fixed_m12(q, cur, cn, f);
     if (pass == 0)
         return false;
     if (pass < 0 && (bits + 63) / 64 >= PERFPOW_DYN_MOD_ROOT_LIMBS && !perfpow_filter_dyn_mod(cur, cn, q))
