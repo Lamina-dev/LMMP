@@ -14,7 +14,7 @@
 #  GNU Lesser General Public License for more details.
 #
 #  You should have received a copy of the GNU Lesser General Public
-#  License along with this library; if not, see
+#  License along with this library.  If not, see
 #  <https://www.gnu.org/licenses/>.
 #
 #  SPDX-License-Identifier: LGPL-3.0-or-later
@@ -41,12 +41,16 @@ Rules applied to every tracked/staged text file:
      arch/<backend>/mparam.h verbatim, so a BOM lands mid-file as a
      stray U+FEFF token and breaks compilation.
 
+  7. Normalize the LMMP license header on source files and scripts.
+
 Line endings are preserved per line (LF or CRLF), the encoding is
 round-tripped through utf-8 with surrogate escapes, and binary files
 (containing NUL bytes) are skipped.  Files and directories listed in
 EXEMPT_PATHS (repository-relative, e.g. 'COPYING') are never touched.
 
 Usage:
+  python scripts/lmmp/format_sources.py --license-only # only fix notices
+  python scripts/lmmp/format_sources.py --check        # read only, exit 1 on differences
   python scripts/lmmp/format_sources.py                 # format all tracked
                                                         # files
   python scripts/lmmp/format_sources.py FILE [FILE...]  # format given files
@@ -58,6 +62,7 @@ Usage:
 
 import fnmatch
 import os
+import re
 import subprocess
 import sys
 import unicodedata
@@ -84,6 +89,103 @@ MAX_FILE_SIZE = 16 * 1024 * 1024
 
 def is_macro_file(path):
     return os.path.splitext(path)[1].lower() in MACRO_EXTS
+
+
+# 与 include/lmmp/lmmp.h 一致，汇编生成器也使用这份正文。
+LICENSE_TEXT = """\
+Copyright (C) 2026 HJimmyK (Jericho Knox)
+
+This file is part of LMMP.
+
+LMMP is free software: you can redistribute it and/or modify it
+under the terms of the GNU Lesser General Public License as
+published by the Free Software Foundation; either version 3 of
+the License, or (at your option) any later version.
+
+This library is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Lesser General Public License for more details.
+
+You should have received a copy of the GNU Lesser General Public
+License along with this library.  If not, see
+<https://www.gnu.org/licenses/>.
+
+SPDX-License-Identifier: LGPL-3.0-or-later"""
+
+
+def license_header(prefix):
+    """Render the project notice without a trailing newline."""
+    lines = [prefix + ('  ' + line if line else '')
+             for line in LICENSE_TEXT.splitlines()]
+    if prefix == ' *':
+        lines = ['/**'] + lines + [' */']
+    return '\n'.join(lines)
+
+
+def license_prefix(path):
+    name = os.path.basename(path)
+    if is_macro_file(path):
+        return ' *'
+    if name.endswith('.S'):
+        return '//'
+    if name.endswith(('.py', '.cmake', '.sh')) or name in (
+            'CMakeLists.txt', 'lmmp_config', 'pre-commit'):
+        return '#'
+    if name == 'lmmp_config.cmd':
+        return 'rem'
+
+
+def fix_license(text, path):
+    """Normalize LMMP notices, refusing ambiguous or third-party notices."""
+    prefix = license_prefix(path)
+    if not prefix:
+        return text
+    eol = '\r\n' if text.partition('\n')[0].endswith('\r') else '\n'
+    lines = text.lstrip('\ufeff').splitlines(keepends=True)
+    start = 0
+    if lines and (lines[0].startswith('#!') or
+                  (prefix == 'rem' and lines[0].strip().lower() == '@echo off')):
+        start = 1
+    if str(path).endswith('.py') and start < len(lines) and re.match(
+            r'^\s*#.*?coding[:=]', lines[start]):
+        start += 1
+    lead = ''.join(lines[:start])
+    if lead and not lead.endswith('\n'):
+        lead += eol
+    body = ''.join(lines[start:]).lstrip('\r\n')
+    header = license_header(prefix).replace('\n', eol)
+    if body.startswith(header + eol):
+        return lead + body
+
+    # 只替换已识别的项目许可头。保留生成器标记和紧随其后的文件注释。
+    notice = body.splitlines(keepends=True)[:40]
+    for i, line in enumerate(notice):
+        if 'spdx-license-identifier:' not in line.lower():
+            continue
+        end = i + 1
+        if prefix == ' *':
+            if end >= len(notice) or notice[end].strip() != '*/':
+                break
+            end += 1
+        current = ''.join(notice[:end])
+        if notice[0].strip() not in ('/**', '/*') and prefix == ' *':
+            break
+        content = notice[1:i + 1] if prefix == ' *' else notice[:i + 1]
+        if not all(l.lstrip().startswith(prefix.strip()) for l in content):
+            break
+        actual = ' '.join(l.lstrip()[len(prefix.strip()):].strip() for l in content)
+        if not re.fullmatch(r'copyright \(c\) 2026 hjimmyk \(jericho knox\).*'
+                            r'spdx-license-identifier: lgpl-3\.0-or-later', actual, re.I):
+            break
+        if re.sub(r'[\s,;.]+', '', actual).lower() != re.sub(
+                r'[\s,;.]+', '', LICENSE_TEXT).lower():
+            break
+        return lead + header + eol + body[len(current):]
+    if re.search(r'copyright|spdx-license-identifier|all rights reserved',
+                 ''.join(notice), re.I):
+        raise ValueError('unrecognized license notice, review manually')
+    return lead + header + eol + eol + body
 
 
 def is_tab_exempt(path):
@@ -312,24 +414,27 @@ def format_text(text, path, warnings_out=None):
     return ''.join(content + eol for content, eol in lines)
 
 
-def format_file(path, dry_run=False):
+def format_file(path, dry_run=False, license_only=False, staged_path=None):
     """Format one file in place.  Returns True when the file changed."""
-    try:
+    if staged_path is not None:
+        data = subprocess.check_output(['git', 'show', ':' + staged_path])
+    else:
         with open(path, 'rb') as f:
             data = f.read()
-    except OSError as e:
-        print('error: cannot read {}: {}'.format(path, e), file=sys.stderr)
-        return False
     if b'\x00' in data or len(data) > MAX_FILE_SIZE:
         return False  # binary or oversized: leave untouched
     old = data.decode('utf-8', errors='surrogateescape')
     warnings = []
-    new = format_text(old, path, warnings)
+    new = fix_license(old, path)
+    if not license_only:
+        new = format_text(new, path, warnings)
     for line_no, message in warnings:
         print('warning: {}:{}: {}'.format(path, line_no, message),
               file=sys.stderr)
     if new == old:
         return False
+    if staged_path is not None and not dry_run:
+        raise ValueError('staged version needs formatting, preserve unstaged edits and stage the fix separately')
     if not dry_run:
         with open(path, 'wb') as f:
             f.write(new.encode('utf-8', errors='surrogateescape'))
@@ -354,7 +459,7 @@ def collect_files(mode, root):
     and chdir to the repo root (so that git pathspec output resolves
     regardless of the caller's working directory)."""
     listing = (['git', 'diff', '--cached', '--name-only',
-                '--diff-filter=ACM', '-z'] if mode == 'staged'
+                '--diff-filter=ACMR', '-z'] if mode == 'staged'
                else ['git', 'ls-files', '-z'])
     files = [p for p in git_output(listing).split('\0') if p]
     os.chdir(root)
@@ -362,9 +467,12 @@ def collect_files(mode, root):
 
 
 def main(argv):
-    args = [a for a in argv if a not in ('--staged', '--dry-run')]
+    args = [a for a in argv if a not in ('--staged', '--dry-run', '--license-only', '--check')]
     staged = '--staged' in argv
-    dry_run = '--dry-run' in argv
+    check = '--check' in argv
+    dry_run = check or '--dry-run' in argv
+    license_only = '--license-only' in argv
+    failed = False
     if staged and args:
         print('error: --staged cannot be combined with file arguments',
               file=sys.stderr)
@@ -381,17 +489,30 @@ def main(argv):
         print('error: not a git repository ({})'.format(e), file=sys.stderr)
         return 2
 
+    # 部分暂存的文件只检查索引内容，避免重新暂存时带入工作树的其他改动。
+    partial = set()
+    if staged:
+        partial = set(git_output(['git', 'diff', '--name-only', '-z']).split('\0'))
     changed = []
     for path in files:
         if is_exempt_path(path, root):
             continue
-        if format_file(path, dry_run):
-            changed.append(path)
+        if os.path.islink(path) or (not staged and not args and not os.path.exists(path)):
+            continue  # tracked file deleted locally
+        try:
+            rel = os.path.relpath(path, root).replace(os.sep, '/') if staged else None
+            if format_file(path, dry_run, license_only, rel if rel in partial else None):
+                changed.append(path)
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            print('error: {}: {}'.format(path, e), file=sys.stderr)
+            failed = True
     for p in changed:
         print('{}: {}'.format('would format' if dry_run else 'formatted', p))
     verb = 'would format' if dry_run else 'formatted'
     print('{} {} file(s)'.format(verb, len(changed)))
 
+    if failed or (changed and check):
+        return 1
     if changed and staged and not dry_run:
         subprocess.run(['git', 'add', '--'] +
                        [os.path.relpath(p, root) for p in changed],
