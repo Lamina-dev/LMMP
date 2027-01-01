@@ -1555,7 +1555,7 @@ def generate(asm_dir, update_year=False):
         years = local[1] if local else None
         if previous is not None:
             years = years or previous[1]
-            expected = required_years(previous, ("", None, body, "\n"), str(path))
+            expected = required_years(previous, ("", years, body, "\n"), str(path))
             if expected and (not years or years[:4] != expected[:4] or years[-4:] < expected[-4:]):
                 if not update_year:
                     stale.append("{}: {} -> {}".format(path, years, expected))

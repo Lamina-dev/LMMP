@@ -185,6 +185,28 @@ class RepositoryTests(unittest.TestCase):
         self.check('--license-only', status=1)
         self.assertEqual(self.file.read_bytes(), third_party)
 
+    def test_assembly_first_year_fallback(self):
+        for arch in ('arm64', 'x64'):
+            (self.root / arch).mkdir()
+        first = str(int(YEAR) - 2)
+        cases = [
+            ('x64/mul_hard.S', first, first + '-' + YEAR),
+            ('x64/sqr_hard.S', str(int(YEAR) + 1), SPAN),
+            ('arm64/mul_hard.S', None, SPAN),
+        ]
+        for name, years, _ in cases:
+            header = fmt.license_header('//', years) if years else ''
+            (self.root / name).write_bytes((header + '\n// old body\n').encode())
+        self.commit()
+        for name, _, _ in cases:
+            (self.root / name).write_bytes((fmt.license_header('//', OLD) + '\n// old body\n').encode())
+        with patch.dict(os.environ, self.env, clear=True):
+            gen_hard.generate(self.root, update_year=True)
+        for name, _, expected in cases:
+            with self.subTest(name=name):
+                text = (self.root / name).read_text(encoding='utf-8')
+                self.assertEqual(fmt.split_license(text, name)[1], expected)
+
     def test_assembly_history(self):
         for arch in ('arm64', 'x64'):
             (self.root / arch).mkdir()
