@@ -129,6 +129,31 @@ class RepositoryTests(unittest.TestCase):
         self.file.write_bytes(source(expected, 'int changed;'))
         self.check('--check')
 
+    def test_staged_formatting_preserves_checkout_endings(self):
+        (self.root / '.gitattributes').write_bytes(b'*.c text eol=crlf\n')
+        self.file.write_bytes(source(YEAR, 'int n;   ').replace(b'\n', b'\r\n'))
+        self.git('add', '.')
+        self.check('--staged')
+        self.assertEqual(self.git('show', ':a.c'), source(YEAR))
+        self.assertEqual(self.file.read_bytes(), source(YEAR).replace(b'\n', b'\r\n'))
+
+    def test_repair_future_year_in_head(self):
+        future = str(int(YEAR) + 1)
+        self.file.write_bytes(source(OLD + '-' + future))
+        other = self.root / 'b.c'
+        other.write_bytes(source(future))
+        self.commit()
+        self.file.write_bytes(source(OLD + '-' + future, 'int changed;'))
+        self.git('add', '.')
+        self.assertIn(b'future copyright', self.check('--staged', status=1))
+        self.file.write_bytes(source(SPAN, 'int changed;'))
+        other.write_bytes(source(OLD))
+        self.git('add', '.')
+        self.check('--staged')
+        other.write_bytes(source(SPAN, 'int changed;'))
+        self.git('add', '.')
+        self.check('--staged')
+
     def test_macro_alignment(self):
         original = '#define X(a) \\\n    ((a) + 1)'
         self.file.write_bytes(source(OLD, original))
@@ -178,6 +203,11 @@ class RepositoryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '--update-year'):
                     gen_hard.generate(self.root)
                 self.assertEqual(original, {p: p.read_bytes() for p in paths})
+                # 工作树正文已经是新版本，年份仍与 HEAD 一样。
+                target.write_bytes((fmt.license_header('//', OLD) + modified).encode())
+                self.git('add', 'x64/mul_hard.S')
+                with self.assertRaisesRegex(ValueError, '--update-year'):
+                    gen_hard.generate(self.root)
                 gen_hard.generate(self.root, update_year=True)
                 gen_hard.generate(self.root)
             for path in paths:

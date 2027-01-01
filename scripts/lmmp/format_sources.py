@@ -148,7 +148,7 @@ def license_prefix(path):
         return 'rem'
 
 
-def split_license(text, path):
+def split_license(text, path, *, historical=False):
     """Return preamble, verified LMMP years (or None), body and line ending."""
     prefix = license_prefix(path)
     eol = '\r\n' if text.partition('\n')[0].endswith('\r') else '\n'
@@ -189,8 +189,11 @@ def split_license(text, path):
                 r'[\s,;.]+', '', LICENSE_TEXT.format(years=years)).lower():
             break
         first, last = years[:4], years[-4:]
-        if first == '0000' or first > last or last > current_year():
+        if first == '0000' or first > last or (not historical and last > current_year()):
             raise ValueError('invalid or future copyright years: ' + years)
+        # HEAD 中错误的未来年份不能成为修复时的下限，只保留可信的首次年份。
+        if historical and last > current_year():
+            years = first if first <= current_year() else None
         return lead, years, body[len(current):], eol
     if re.search(r'copyright|spdx-license-identifier|all rights reserved',
                  ''.join(notice), re.I):
@@ -211,9 +214,11 @@ def required_years(previous, parts, path):
     old = previous[1]
     if normalized_source(previous, path) == normalized_source(parts, path):
         return old
-    if not old or old[:4] == current_year():
+    # 没有可信的历史年份时，允许在修复许可头时补回真实的首次年份。
+    first = (old or parts[1] or current_year())[:4]
+    if first == current_year():
         return current_year()
-    return old[:4] + '-' + current_year()
+    return first + '-' + current_year()
 
 
 class CopyrightYearError(ValueError):
@@ -482,7 +487,7 @@ def plan_file(path, license_only, staged_path, changes, rel, root):
         source = changes[rel]
         before = git_output(['git', '-C', root, 'show', 'HEAD:' + source])
         if license_prefix(source):
-            previous = split_license(before, source)
+            previous = split_license(before, source, historical=True)
     new = fix_license(old, path, previous, rel in changes)
     if not license_only:
         new = format_text(new, path, warnings)
@@ -573,9 +578,15 @@ def main(argv):
             rel = os.path.relpath(path, root).replace(os.sep, '/') if root else None
             data = plan_file(path, license_only, rel if staged else None, changes, rel, root)
             if data is not None:
-                if staged and rel in partial and not dry_run:
-                    raise ValueError('staged version needs formatting, preserve unstaged edits '
-                                     'and stage the fix separately')
+                if staged and not dry_run:
+                    if rel in partial:
+                        raise ValueError('staged version needs formatting, preserve unstaged edits '
+                                         'and stage the fix separately')
+                    # 索引决定是否需要格式化，写回用工作树的逐行换行符。
+                    checkout = plan_file(path, license_only, None, changes, rel, root)
+                    if checkout is None or checkout.replace(b'\r\n', b'\n') != data.replace(b'\r\n', b'\n'):
+                        raise ValueError('checkout differs from index after formatting; stage the fix separately')
+                    data = checkout
                 changed[path] = data
         except CopyrightYearError as e:
             print('warning: {}: {}'.format(path, e), file=sys.stderr)

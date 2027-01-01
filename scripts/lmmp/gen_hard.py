@@ -1528,18 +1528,13 @@ def arm64_strip_inline_comments(text):
     return "\n".join(out)
 
 
-def previous_output(path):
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    # 从干净构建目录重新生成时，已删除的输出仍有历史年份。
-    for rev in (":./", "HEAD:./"):
-        try:
-            data = subprocess.check_output(["git", "show", rev + path.name],
-                                           cwd=path.parent, stderr=subprocess.DEVNULL)
-            return data.decode("utf-8")
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            continue
-    return None
+def git_output_text(path, rev):
+    try:
+        data = subprocess.check_output(["git", "show", rev + ":./" + path.name],
+                                       cwd=path.parent, stderr=subprocess.DEVNULL)
+        return data.decode("utf-8")
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
 
 
 def generate(asm_dir, update_year=False):
@@ -1552,13 +1547,16 @@ def generate(asm_dir, update_year=False):
         body = generator()
         if arch == "arm64":
             body = arm64_strip_inline_comments(body)
-        old = previous_output(path)
-        years = None
-        if old is not None:
-            previous = split_license(old, str(path))
-            years = previous[1]
+        old = path.read_text(encoding="utf-8") if path.exists() else git_output_text(path, "")
+        local = split_license(old, str(path)) if old is not None else None
+        # 工作树和索引可能已包含新正文。以 HEAD 为基线，未提交过的文件才回退到本地版本。
+        head = git_output_text(path, "HEAD")
+        previous = split_license(head, str(path), historical=True) if head is not None else local
+        years = local[1] if local else None
+        if previous is not None:
+            years = years or previous[1]
             expected = required_years(previous, ("", None, body, "\n"), str(path))
-            if expected != years:
+            if expected and (not years or years[:4] != expected[:4] or years[-4:] < expected[-4:]):
                 if not update_year:
                     stale.append("{}: {} -> {}".format(path, years, expected))
                 years = expected
