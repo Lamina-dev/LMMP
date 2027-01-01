@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-#  Copyright (C) 2026 HJimmyK (Jericho Knox)
+#  Copyright (C) 2026-2027 HJimmyK (Jericho Knox)
 #
 #  This file is part of LMMP.
 #
@@ -42,6 +42,9 @@ Rules applied to every tracked/staged text file:
      stray U+FEFF token and breaks compilation.
 
   7. Normalize the LMMP license header on source files and scripts.
+  8. Check copyright years against HEAD before writing any files.
+     For --staged, check the index even for partially staged files.
+     Existing years are never advanced automatically.
 
 Line endings are preserved per line (LF or CRLF), the encoding is
 round-tripped through utf-8 with surrogate escapes, and binary files
@@ -60,6 +63,7 @@ Usage:
                                                         # would change
 """
 
+import datetime
 import fnmatch
 import os
 import re
@@ -93,7 +97,7 @@ def is_macro_file(path):
 
 # 与 include/lmmp/lmmp.h 一致，汇编生成器也使用这份正文。
 LICENSE_TEXT = """\
-Copyright (C) 2026 HJimmyK (Jericho Knox)
+Copyright (C) {years} HJimmyK (Jericho Knox)
 
 This file is part of LMMP.
 
@@ -114,10 +118,18 @@ License along with this library.  If not, see
 SPDX-License-Identifier: LGPL-3.0-or-later"""
 
 
-def license_header(prefix):
+YEAR_LINE = re.compile(r'copyright \(c\) ([0-9]{4}(?:-[0-9]{4})?) '
+                       r'hjimmyk \(jericho knox\)', re.I)
+
+
+def current_year():
+    return str(datetime.date.today().year)
+
+
+def license_header(prefix, years=None):
     """Render the project notice without a trailing newline."""
     lines = [prefix + ('  ' + line if line else '')
-             for line in LICENSE_TEXT.splitlines()]
+             for line in LICENSE_TEXT.format(years=years or current_year()).splitlines()]
     if prefix == ' *':
         lines = ['/**'] + lines + [' */']
     return '\n'.join(lines)
@@ -136,11 +148,9 @@ def license_prefix(path):
         return 'rem'
 
 
-def fix_license(text, path):
-    """Normalize LMMP notices, refusing ambiguous or third-party notices."""
+def split_license(text, path):
+    """Return preamble, verified LMMP years (or None), body and line ending."""
     prefix = license_prefix(path)
-    if not prefix:
-        return text
     eol = '\r\n' if text.partition('\n')[0].endswith('\r') else '\n'
     lines = text.lstrip('\ufeff').splitlines(keepends=True)
     start = 0
@@ -154,10 +164,6 @@ def fix_license(text, path):
     if lead and not lead.endswith('\n'):
         lead += eol
     body = ''.join(lines[start:]).lstrip('\r\n')
-    header = license_header(prefix).replace('\n', eol)
-    if body.startswith(header + eol):
-        return lead + body
-
     # 只替换已识别的项目许可头。保留生成器标记和紧随其后的文件注释。
     notice = body.splitlines(keepends=True)[:40]
     for i, line in enumerate(notice):
@@ -175,17 +181,63 @@ def fix_license(text, path):
         if not all(l.lstrip().startswith(prefix.strip()) for l in content):
             break
         actual = ' '.join(l.lstrip()[len(prefix.strip()):].strip() for l in content)
-        if not re.fullmatch(r'copyright \(c\) 2026 hjimmyk \(jericho knox\).*'
-                            r'spdx-license-identifier: lgpl-3\.0-or-later', actual, re.I):
+        match = YEAR_LINE.match(actual)
+        if not match:
             break
+        years = match.group(1)
         if re.sub(r'[\s,;.]+', '', actual).lower() != re.sub(
-                r'[\s,;.]+', '', LICENSE_TEXT).lower():
+                r'[\s,;.]+', '', LICENSE_TEXT.format(years=years)).lower():
             break
-        return lead + header + eol + body[len(current):]
+        first, last = years[:4], years[-4:]
+        if first == '0000' or first > last or last > current_year():
+            raise ValueError('invalid or future copyright years: ' + years)
+        return lead, years, body[len(current):], eol
     if re.search(r'copyright|spdx-license-identifier|all rights reserved',
                  ''.join(notice), re.I):
         raise ValueError('unrecognized license notice, review manually')
-    return lead + header + eol + eol + body
+    return lead, None, body, eol
+
+
+def normalized_source(parts, path):
+    lead, _, body, _ = parts
+    text = (lead + body.lstrip('\r\n')).replace('\r\n', '\n').replace('\r', '\n')
+    return format_text(text, path).rstrip('\n')
+
+
+def required_years(previous, parts, path):
+    """Keep the first year and require the current year for substantive edits."""
+    if previous is None:
+        return current_year()
+    old = previous[1]
+    if normalized_source(previous, path) == normalized_source(parts, path):
+        return old
+    if not old or old[:4] == current_year():
+        return current_year()
+    return old[:4] + '-' + current_year()
+
+
+class CopyrightYearError(ValueError):
+    """A valid notice needs manual review before formatting or staging."""
+
+
+def fix_license(text, path, previous=None, changed=False):
+    """Check years before normalizing. Never silently advance existing years."""
+    if not license_prefix(path):
+        return text
+    parts = split_license(text, path)
+    lead, years, body, eol = parts
+    old = previous[1] if previous else None
+    if changed:
+        expected = required_years(previous, parts, path)
+        actual = years or old
+        if actual and expected and (actual[:4] != expected[:4] or
+                                    actual[-4:] < expected[-4:]):
+            if old and actual[:4] != old[:4] and actual[-4:] > old[-4:]:
+                expected = old[:4] + '-' + actual[-4:]
+            raise CopyrightYearError('copyright year mismatch: found {}, expected {} '
+                                     '(update the notice before staging)'.format(actual, expected))
+    header = license_header(license_prefix(path), years or old).replace('\n', eol)
+    return lead + header + eol + ('' if years else eol) + body
 
 
 def is_tab_exempt(path):
@@ -414,31 +466,31 @@ def format_text(text, path, warnings_out=None):
     return ''.join(content + eol for content, eol in lines)
 
 
-def format_file(path, dry_run=False, license_only=False, staged_path=None):
-    """Format one file in place.  Returns True when the file changed."""
+def plan_file(path, license_only, staged_path, changes, rel, root):
+    """Return replacement bytes, or None. Do not write during preflight."""
     if staged_path is not None:
         data = subprocess.check_output(['git', 'show', ':' + staged_path])
     else:
         with open(path, 'rb') as f:
             data = f.read()
     if b'\x00' in data or len(data) > MAX_FILE_SIZE:
-        return False  # binary or oversized: leave untouched
+        return None  # binary or oversized: leave untouched
     old = data.decode('utf-8', errors='surrogateescape')
     warnings = []
-    new = fix_license(old, path)
+    previous = None
+    if rel in changes and changes[rel] and license_prefix(path):
+        source = changes[rel]
+        before = git_output(['git', '-C', root, 'show', 'HEAD:' + source])
+        if license_prefix(source):
+            previous = split_license(before, source)
+    new = fix_license(old, path, previous, rel in changes)
     if not license_only:
         new = format_text(new, path, warnings)
     for line_no, message in warnings:
         print('warning: {}:{}: {}'.format(path, line_no, message),
               file=sys.stderr)
-    if new == old:
-        return False
-    if staged_path is not None and not dry_run:
-        raise ValueError('staged version needs formatting, preserve unstaged edits and stage the fix separately')
-    if not dry_run:
-        with open(path, 'wb') as f:
-            f.write(new.encode('utf-8', errors='surrogateescape'))
-    return True
+    if new != old:
+        return new.encode('utf-8', errors='surrogateescape')
 
 
 def git_output(args):
@@ -454,16 +506,24 @@ def repo_root():
         return None
 
 
-def collect_files(mode, root):
-    """Return absolute paths of the tracked/staged files under ``root``
-    and chdir to the repo root (so that git pathspec output resolves
-    regardless of the caller's working directory)."""
-    listing = (['git', 'diff', '--cached', '--name-only',
-                '--diff-filter=ACMR', '-z'] if mode == 'staged'
-               else ['git', 'ls-files', '-z'])
-    files = [p for p in git_output(listing).split('\0') if p]
-    os.chdir(root)
-    return [os.path.normpath(os.path.join(root, p)) for p in files]
+def changed_sources(root, staged):
+    """Map new paths to HEAD paths, with None for additions and copies."""
+    git = ['git', '-C', root]
+    if subprocess.run(git + ['rev-parse', '--verify', '--quiet', 'HEAD'],
+                      stdout=subprocess.DEVNULL).returncode:
+        # 首次提交没有 HEAD。
+        return dict.fromkeys(filter(None, git_output(git + ['ls-files', '-z']).split('\0')))
+    cmd = git + ['diff', '--name-status', '--find-renames', '--diff-filter=ACMR', '-z']
+    if staged:
+        cmd.append('--cached')
+    fields = iter(git_output(cmd + ['HEAD', '--']).split('\0'))
+    changes = {}
+    for status in fields:
+        if status:
+            source = next(fields)
+            target = next(fields) if status[0] in 'RC' else source
+            changes[target] = None if status[0] in 'AC' else source
+    return changes
 
 
 def main(argv):
@@ -479,12 +539,22 @@ def main(argv):
         return 2
     root = repo_root()
     try:
+        changes = changed_sources(root, staged) if root else {}
         if staged or not args:
             if root is None:
                 raise OSError('git rev-parse failed')
-            files = collect_files('staged' if staged else 'all', root)
+            os.chdir(root)
+            paths = changes if staged else git_output(['git', 'ls-files', '-z']).split('\0')
+            files = [os.path.abspath(p) for p in paths if p]
         else:
             files = args
+            # 显式指定但尚未 git add 的文件也按新增处理。
+            if root:
+                tracked = set(git_output(['git', '-C', root, 'ls-files', '-z']).split('\0'))
+                for path in files:
+                    rel = os.path.relpath(path, root).replace(os.sep, '/')
+                    if not rel.startswith('../') and rel not in tracked:
+                        changes[rel] = None
     except (subprocess.CalledProcessError, OSError) as e:
         print('error: not a git repository ({})'.format(e), file=sys.stderr)
         return 2
@@ -493,25 +563,38 @@ def main(argv):
     partial = set()
     if staged:
         partial = set(git_output(['git', 'diff', '--name-only', '-z']).split('\0'))
-    changed = []
+    changed = {}
     for path in files:
         if is_exempt_path(path, root):
             continue
         if os.path.islink(path) or (not staged and not args and not os.path.exists(path)):
             continue  # tracked file deleted locally
         try:
-            rel = os.path.relpath(path, root).replace(os.sep, '/') if staged else None
-            if format_file(path, dry_run, license_only, rel if rel in partial else None):
-                changed.append(path)
+            rel = os.path.relpath(path, root).replace(os.sep, '/') if root else None
+            data = plan_file(path, license_only, rel if staged else None, changes, rel, root)
+            if data is not None:
+                if staged and rel in partial and not dry_run:
+                    raise ValueError('staged version needs formatting, preserve unstaged edits '
+                                     'and stage the fix separately')
+                changed[path] = data
+        except CopyrightYearError as e:
+            print('warning: {}: {}'.format(path, e), file=sys.stderr)
+            failed = True
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             print('error: {}: {}'.format(path, e), file=sys.stderr)
             failed = True
-    for p in changed:
-        print('{}: {}'.format('would format' if dry_run else 'formatted', p))
+    if failed:
+        print('error: checks failed; no files formatted or staged', file=sys.stderr)
+        return 1
     verb = 'would format' if dry_run else 'formatted'
+    for p, data in changed.items():
+        if not dry_run:
+            with open(p, 'wb') as f:
+                f.write(data)
+        print('{}: {}'.format(verb, p))
     print('{} {} file(s)'.format(verb, len(changed)))
 
-    if failed or (changed and check):
+    if changed and check:
         return 1
     if changed and staged and not dry_run:
         subprocess.run(['git', 'add', '--'] +

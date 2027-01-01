@@ -1,5 +1,5 @@
 /**
- *  Copyright (C) 2026 HJimmyK (Jericho Knox)
+ *  Copyright (C) 2026-2027 HJimmyK (Jericho Knox)
  *
  *  This file is part of LMMP.
  *
@@ -57,10 +57,10 @@ static u64 isqrt_u64(u64 x) {
 
 static u64 icbrt_u64(u64 x) {
     if (x == 0) return 0;
-    u64 lo = 1, hi = 2642246ull;  // floor(cbrt(2^64-1))
+    u64 lo = 1, hi = 2642246ull;  // 最大整数立方根加一
     while (lo < hi) {
         u64 mid = lo + (hi - lo + 1) / 2;
-        // mid*mid*mid <= x：mid <= 2642246 ⟹ 三积 < 2^64
+        // 用除法比较，避免 2642246 的立方溢出。
         if (mid <= x / (mid * mid)) lo = mid;
         else hi = mid - 1;
     }
@@ -105,16 +105,17 @@ TEST_CASE("numth/cbrt", cbrt_scalar_and_cbrt_3) {
         TEST_CHECK_EQ(lmmp_nthroot_ulong_(x, 3), icbrt_u64(x));
         TEST_CHECK_EQ(lmmp_nthroot_ulong_(x, 2), isqrt_u64(x));  // root=2 分派 sqrt_ulong_
     }
-    TEST_CHECK_EQ(lmmp_cbrt_ulong_(1), 1u);
+    for (u64 x = 0; x <= 8192; ++x)
+        TEST_CHECK_EQ(lmmp_cbrt_ulong_(x), icbrt_u64(x));
     TEST_CHECK_EQ(lmmp_cbrt_ulong_(UINT64_MAX), 2642245ull);  // floor(cbrt(2^64-1))
     // 完全立方角点（u64 内）：cbrt(r³)=r、cbrt(r³-1)=r-1、cbrt(r³+1)=r
-    const u64 r_values[] = {2ull, 100ull, 2642245ull};
-    for (size_t r_index = 0; r_index < ARRAY_SIZE(r_values); ++r_index) {
-        u64 r = r_values[r_index];
+    for (u64 r = 1; r <= 2642245; ++r) {
         u64 c = r * r * r;
         TEST_CHECK_EQ(lmmp_cbrt_ulong_(c), r);
         TEST_CHECK_EQ(lmmp_cbrt_ulong_(c - 1), r - 1);
         TEST_CHECK_EQ(lmmp_cbrt_ulong_(c + 1), r);
+        if (c < 8192)
+            TEST_CHECK_EQ(lmmp_cbrt_chebyshev_(c), r);
     }
     // cbrt_3：3 limb 输入 floor 恒等式（(r+1)^3 经库原语重建）
     for (int iter = 0; iter < 150; ++iter) {

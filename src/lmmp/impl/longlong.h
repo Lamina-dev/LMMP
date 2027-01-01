@@ -1,5 +1,5 @@
 /**
- *  Copyright (C) 2026 HJimmyK (Jericho Knox)
+ *  Copyright (C) 2026-2027 HJimmyK (Jericho Knox)
  *
  *  This file is part of LMMP.
  *
@@ -383,10 +383,13 @@ static inline __uint128_t _umul128to128_(uint64_t a_high, uint64_t a_low, uint64
     return (__uint128_t)a_low * b_low + ((__uint128_t)(uint64_t)(a_low * b_high + a_high * b_low) << 64);
 }
 
-static inline uint64_t _udiv128by64to64_(uint64_t numhi, uint64_t numlo, uint64_t den, uint64_t* r) {
+// 除数已归一化，要求 den >= 2^63 且 numhi < den。r 可为 NULL。
+static inline uint64_t _udiv128by64to64_s_(uint64_t numhi, uint64_t numlo, uint64_t den, uint64_t* r) {
 #if (defined(__GNUC__) || defined(__clang__)) && defined(LMMP_ASM_X64)
-    uint64_t result;
-    __asm__("div %[v]" : "=a"(result), "=d"(*r) : [v] "r"(den), "a"(numlo), "d"(numhi));
+    uint64_t result, rem;
+    __asm__("div %[v]" : "=a"(result), "=d"(rem) : [v] "r"(den), "a"(numlo), "d"(numhi));
+    if (r)
+        *r = rem;
     return result;
 #else
     const uint64_t b = ((uint64_t)1 << 32);
@@ -396,10 +399,6 @@ static inline uint64_t _udiv128by64to64_(uint64_t numhi, uint64_t numlo, uint64_
 
     uint64_t q;
 
-    int shift;
-
-    uint64_t den10 = den;
-    uint64_t num10 = numlo;
 
     uint32_t den1;
     uint32_t den0;
@@ -413,17 +412,6 @@ static inline uint64_t _udiv128by64to64_(uint64_t numhi, uint64_t numlo, uint64_
 
     uint64_t c1;
     uint64_t c2;
-
-    if (numhi >= den) {
-        if (r)
-            *r = ~0ull;
-        return ~0ull;
-    }
-
-    clz_shl_u64(den, den, shift);
-    numhi <<= shift;
-    numhi |= (numlo >> (-shift & 63)) & (uint64_t)(-(int64_t)shift >> 63);
-    numlo <<= shift;
 
     num1 = (uint32_t)(numlo >> 32);
     num0 = (uint32_t)(numlo & 0xFFFFFFFFu);
@@ -451,7 +439,28 @@ static inline uint64_t _udiv128by64to64_(uint64_t numhi, uint64_t numlo, uint64_
     q = ((uint64_t)q1 << 32) | q0;
 
     if (r)
-        *r = num10 - q * den10;
+        *r = numlo - q * den;
+    return q;
+#endif
+}
+
+static inline uint64_t _udiv128by64to64_(uint64_t numhi, uint64_t numlo, uint64_t den, uint64_t* r) {
+#if (defined(__GNUC__) || defined(__clang__)) && defined(LMMP_ASM_X64)
+    return _udiv128by64to64_s_(numhi, numlo, den, r);
+#else
+    if (numhi >= den) {
+        if (r)
+            *r = ~0ull;
+        return ~0ull;
+    }
+
+    int shift;
+    uint64_t den_norm;
+    clz_shl_u64(den_norm, den, shift);
+    uint64_t hi_norm = (numhi << shift) | ((numlo >> (-shift & 63)) & (uint64_t)(-(int64_t)shift >> 63));
+    uint64_t q = _udiv128by64to64_s_(hi_norm, numlo << shift, den_norm, 0);
+    if (r)
+        *r = numlo - q * den;
     return q;
 #endif
 }
