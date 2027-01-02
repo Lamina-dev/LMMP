@@ -220,6 +220,21 @@ class RepositoryTests(unittest.TestCase):
         text = source(YEAR + '-' + YEAR).decode()
         self.assertEqual(fmt.fix_license(text, 'a.c'), source(YEAR).decode())
 
+    def test_attribution_only_notices_block_staging(self):
+        notices = {
+            'a.c': b'/* Copyright by Example Authors */\n',
+            'b.S': b'// SPDX-FileCopyrightText: 2025 Example Authors\n',
+            'c.py': b'# copyright by example authors\n',
+        }
+        for name, data in notices.items():
+            (self.root / name).write_bytes(data)
+        self.git('add', '.')
+        errors = self.check('--staged', status=1)
+        self.assertEqual(errors.count(b'unrecognized license notice'), len(notices))
+        for name, data in notices.items():
+            self.assertEqual((self.root / name).read_bytes(), data)
+            self.assertEqual(self.git('show', ':' + name), data)
+
     def test_atomic_replacement(self):
         self.file.write_bytes(b'old')
         original = set(self.root.iterdir())

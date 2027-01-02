@@ -152,8 +152,8 @@ def license_prefix(path):
 
 
 NOTICE_MARKER = re.compile(
-    r'\bcopyright\b(?=\s*(?:\(c\)|©|:|\d{4}|(?-i:[A-Z])))|©|'
-    r'\bspdx-license-identifier\b|\ball rights reserved\b', re.I)
+    r'\bcopyright\b(?=\s*(?:\(c\)|©|:|\d{4}|by\b|(?-i:[A-Z])))|©|'
+    r'\bspdx-(?:license-identifier|filecopyrighttext)\b|\ball rights reserved\b', re.I)
 
 
 def leading_comments(body, prefix):
