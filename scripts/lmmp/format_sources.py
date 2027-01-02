@@ -30,8 +30,9 @@ Rules applied to every tracked/staged text file:
      characters that do not render one column wide (full-width/CJK text,
      zero-width or combining marks) is flagged with a warning, because
      the aligned backslashes may still look off in editors.
-  2. Replace every tab with four spaces (except in makefiles, where
-     recipes require hard tabs).
+     Reject continuations that splice tokens or cross a quoted literal.
+  2. Expand indentation tabs to four spaces, except in makefiles.
+     Preserve and report inline tabs.
   3. Strip trailing whitespace from every line.
   4. Ensure the file ends with a newline.
   5. Collapse trailing blank lines down to a single blank line (a file
@@ -67,8 +68,10 @@ import datetime
 import fnmatch
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import unicodedata
 
 # Rule 1 applies to these extensions only.
@@ -148,6 +151,51 @@ def license_prefix(path):
         return 'rem'
 
 
+NOTICE_MARKER = re.compile(
+    r'\bcopyright\b(?=\s*(?:\(c\)|©|:|\d{4}|(?-i:[A-Z])))|©|'
+    r'\bspdx-license-identifier\b|\ball rights reserved\b', re.I)
+
+
+def leading_comments(body, prefix):
+    """Stop before source code, including preprocessor directives."""
+    marker = '//' if prefix == ' *' else prefix
+    block = False
+    for line in body.splitlines(keepends=True):
+        part = line.lstrip()
+        if not block and part.startswith('/*'):
+            block = True
+        if block:
+            comment, end, rest = line.partition('*/')
+            yield comment + end if rest.strip() else line
+            if end:
+                block = False
+                if rest.strip():
+                    break
+        elif not part or part.lower().startswith(marker):
+            yield line
+        else:
+            break
+
+
+def strip_historical_notice(body, notice, prefix):
+    """只剥离开头能确定边界的旧声明，保留后续正文和生成器标记。"""
+    if body.lstrip().startswith('/*'):
+        block, end, rest = body.partition('*/')
+        if end and NOTICE_MARKER.search(block):
+            return rest.lstrip('\r\n')
+        return body
+    marker = '//' if prefix == ' *' else prefix
+    for i, line in enumerate(notice):
+        if not line.lstrip().lower().startswith(marker):
+            break
+        if 'spdx-license-identifier:' in line.lower():
+            return body[len(''.join(notice[:i + 1])):]
+    # 无 SPDX 结束标志时，只移除明确的单行版权声明。
+    if notice and re.match(r'^\s*' + re.escape(marker) + r'\s*copyright\b', notice[0], re.I):
+        return body[len(notice[0]):]
+    return body
+
+
 def split_license(text, path, *, historical=False):
     """Return preamble, verified LMMP years (or None), body and line ending."""
     prefix = license_prefix(path)
@@ -165,10 +213,12 @@ def split_license(text, path, *, historical=False):
         lead += eol
     body = ''.join(lines[start:]).lstrip('\r\n')
     # 只替换已识别的项目许可头。保留生成器标记和紧随其后的文件注释。
-    notice = body.splitlines(keepends=True)[:40]
+    notice = list(leading_comments(body, prefix))
     for i, line in enumerate(notice):
         if 'spdx-license-identifier:' not in line.lower():
             continue
+        if line.lstrip()[len(prefix.strip()):].strip() != LICENSE_TEXT.splitlines()[-1]:
+            break
         end = i + 1
         if prefix == ' *':
             if end >= len(notice) or notice[end].strip() != '*/':
@@ -190,13 +240,18 @@ def split_license(text, path, *, historical=False):
             break
         first, last = years[:4], years[-4:]
         if first == '0000' or first > last or (not historical and last > current_year()):
+            if historical:
+                return lead, None, body[len(current):], eol
             raise ValueError('invalid or future copyright years: ' + years)
         # HEAD 中错误的未来年份不能成为修复时的下限，只保留可信的首次年份。
         if historical and last > current_year():
             years = first if first <= current_year() else None
+        elif first == last:
+            years = first
         return lead, years, body[len(current):], eol
-    if re.search(r'copyright|spdx-license-identifier|all rights reserved',
-                 ''.join(notice), re.I):
+    if NOTICE_MARKER.search(''.join(notice)):
+        if historical:
+            return lead, None, strip_historical_notice(body, notice, prefix), eol
         raise ValueError('unrecognized license notice, review manually')
     return lead, None, body, eol
 
@@ -204,7 +259,8 @@ def split_license(text, path, *, historical=False):
 def normalized_source(parts, path):
     lead, _, body, _ = parts
     text = (lead + body.lstrip('\r\n')).replace('\r\n', '\n').replace('\r', '\n')
-    return format_text(text, path).rstrip('\n')
+    # 比较时保留不安全的拼接，当前版本用完整文件检查以报告实际行号。
+    return format_text(text, path, comparing=True).rstrip('\n')
 
 
 def required_years(previous, parts, path):
@@ -284,6 +340,7 @@ def scan_line(line, in_block):
     Returns ``(code, in_block)`` where ``code`` is a bytearray of the same
     length as ``line`` (1 = character outside comments) and ``in_block``
     tells whether a /* ... */ comment is still open at the end of the line.
+    A trailing backslash inside a quoted literal is marked with 2.
     Line comments and string/char literals are tracked so that comment
     markers inside strings are not misread as comments.
     """
@@ -311,10 +368,10 @@ def scan_line(line, in_block):
             i += 1
             while i < n:
                 if line[i] == '\\' and i + 1 < n:
-                    code[i] = code[i + 1] = 1
+                    code[i] = code[i + 1] = 2
                     i += 2
                 else:
-                    code[i] = 1
+                    code[i] = 2
                     if line[i] == quote:
                         i += 1
                         break
@@ -357,7 +414,7 @@ def split_lines(text):
     return lines, tail
 
 
-def align_macro_backslashes(lines):
+def align_macro_backslashes(lines, *, comparing=False):
     """Rule 1: align continuation backslashes of multi-line macros.
 
     ``lines`` is a list of already tab-expanded, right-stripped contents.
@@ -385,7 +442,8 @@ def align_macro_backslashes(lines):
     warnings = []
     i = 0
     while i < n:
-        starts_directive = lines[i].lstrip().startswith('#')
+        stripped = lines[i].lstrip()
+        starts_directive = stripped.startswith('#') and masks[i][len(lines[i]) - len(stripped)] == 1
         continues = lines[i].endswith('\\') or block_open[i]
         if starts_directive and continues:
             j = i
@@ -405,8 +463,18 @@ def align_macro_backslashes(lines):
         # Lines whose trailing backslash is code get realigned; the others
         # (backslash inside a comment) stay as they are and do not count
         # towards the alignment column.
-        contents = {k: lines[k][:-1].rstrip() for k in members
-                    if lines[k].endswith('\\') and masks[k][-1]}
+        contents = {}
+        for k in members:
+            if not lines[k].endswith('\\') or not masks[k][-1]:
+                continue
+            before = lines[k][:-1]
+            if masks[k][-1] == 2 or not before.endswith((' ', '\t')):
+                if comparing:
+                    continue  # 允许提交修复历史宏的改动。
+                raise ValueError('line {}: unsafe macro continuation: split literals into '
+                                 'adjacent strings and separate tokens from the backslash '
+                                 'with whitespace'.format(k + 1))
+            contents[k] = before.rstrip()
         if contents:
             odd = {k: [ch for ch in c if char_columns(ch) != 1]
                    for k, c in contents.items()}
@@ -429,7 +497,7 @@ def align_macro_backslashes(lines):
     return out, warnings
 
 
-def format_text(text, path, warnings_out=None):
+def format_text(text, path, warnings_out=None, *, comparing=False):
     """Apply rules 2-6 (and rule 1 for C/C++ files) to ``text``.
 
     Macro alignment warnings, if any, are appended to ``warnings_out``
@@ -442,17 +510,23 @@ def format_text(text, path, warnings_out=None):
     expand_tabs = not is_tab_exempt(path)
     lines, tail = split_lines(text)
 
-    def clean(content):
-        if expand_tabs:
-            content = content.replace('\t', '    ')
+    def clean(content, number):
+        if expand_tabs and '\t' in content:
+            # 续行开头的 Tab 也可能属于跨行字符串。
+            continued = number > 1 and lines[number - 2][0].endswith('\\')
+            body = content if continued else content.lstrip(' \t')
+            indent = content[:len(content) - len(body)]
+            content = indent.replace('\t', '    ') + body
+            if '\t' in body.rstrip() and warnings_out is not None:
+                warnings_out.append((number, 'inline tab preserved; check whether it is intentional'))
         return content.rstrip()
 
-    lines = [(clean(content), eol) for content, eol in lines]
+    lines = [(clean(content, i), eol) for i, (content, eol) in enumerate(lines, 1)]
 
     # Rule 4: terminate a trailing partial line (if it is more than just
     # whitespace) with the file's dominant line ending.
     if tail:
-        tail = clean(tail)
+        tail = clean(tail, len(lines) + 1)
         if tail:
             eol = lines[-1][1] if lines else '\n'
             lines.append((tail, eol))
@@ -463,7 +537,7 @@ def format_text(text, path, warnings_out=None):
 
     if is_macro_file(path):
         contents, macro_warnings = align_macro_backslashes(
-            [c for c, _ in lines])
+            [c for c, _ in lines], comparing=comparing)
         if warnings_out is not None:
             warnings_out.extend(macro_warnings)
         lines = [(c, eol) for c, (_c, eol) in zip(contents, lines)]
@@ -488,9 +562,12 @@ def plan_file(path, license_only, staged_path, changes, rel, root):
         before = git_output(['git', '-C', root, 'show', 'HEAD:' + source])
         if license_prefix(source):
             previous = split_license(before, source, historical=True)
-    new = fix_license(old, path, previous, rel in changes)
+    new = old
     if not license_only:
-        new = format_text(new, path, warnings)
+        new = format_text(old, path, warnings)
+    elif staged_path is not None and is_macro_file(path):
+        format_text(old, path)  # 暂存检查始终拒绝危险续行。
+    new = fix_license(new, path, previous, rel in changes)
     for line_no, message in warnings:
         print('warning: {}:{}: {}'.format(path, line_no, message),
               file=sys.stderr)
@@ -503,19 +580,69 @@ def git_output(args):
     return out.stdout.decode('utf-8', errors='surrogateescape')
 
 
-def repo_root():
-    """Return the absolute repository root, or None outside a repo."""
+def repo_root(directory='.'):
+    """Only a missing Git executable or a non-repository permits local fallback."""
     try:
-        return git_output(['git', 'rev-parse', '--show-toplevel']).strip()
-    except (subprocess.CalledProcessError, OSError):
+        result = subprocess.run(['git', '-C', directory, 'rev-parse', '--show-toplevel'],
+                                env=dict(os.environ, LC_ALL='C'), capture_output=True)
+    except FileNotFoundError:
         return None
+    if result.returncode and b'not a git repository' in result.stderr:
+        # 损坏的仓库仍可能留有 .git，不得按无版本信息的源码包处理。
+        parent = os.path.abspath(directory)
+        while not os.path.lexists(os.path.join(parent, '.git')):
+            if os.path.dirname(parent) == parent:
+                if not os.environ.get('GIT_DIR'):
+                    return None
+                break
+            parent = os.path.dirname(parent)
+    if result.returncode:
+        raise OSError(result.stderr.decode(errors='replace').strip())
+    return os.fsdecode(result.stdout).rstrip('\r\n')
+
+
+def has_head(root):
+    """A symbolic HEAD pointing to an absent branch is an initial commit."""
+    git = ['git', '-C', root]
+    result = subprocess.run(git + ['rev-parse', '--verify', '--quiet', 'HEAD'],
+                            stdout=subprocess.DEVNULL)
+    if result.returncode != 1:
+        result.check_returncode()
+        return True
+    branch = git_output(git + ['symbolic-ref', 'HEAD']).strip()
+    ref = subprocess.run(git + ['show-ref', '--verify', '--quiet', branch])
+    if ref.returncode == 1:
+        return False
+    ref.check_returncode()
+    raise OSError('cannot resolve HEAD for ' + branch)
+
+
+def write_if_changed(path, data):
+    """Replace one file atomically, preserving its mode and skipping identical data."""
+    if os.path.islink(path):
+        raise OSError('refusing to replace symlink: ' + str(path))
+    if os.path.exists(path):
+        with open(path, 'rb') as f:
+            if f.read() == data:
+                return
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    else:
+        mode = 0o644
+    tmp = tempfile.NamedTemporaryFile(dir=os.path.dirname(os.path.abspath(path)), delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        os.chmod(tmp.name, mode)
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
 
 
 def changed_sources(root, staged):
     """Map new paths to HEAD paths, with None for additions and copies."""
     git = ['git', '-C', root]
-    if subprocess.run(git + ['rev-parse', '--verify', '--quiet', 'HEAD'],
-                      stdout=subprocess.DEVNULL).returncode:
+    if not has_head(root):
         # 首次提交没有 HEAD。
         return dict.fromkeys(filter(None, git_output(git + ['ls-files', '-z']).split('\0')))
     cmd = git + ['diff', '--name-status', '--find-renames', '--diff-filter=ACMR', '-z']
@@ -542,8 +669,8 @@ def main(argv):
         print('error: --staged cannot be combined with file arguments',
               file=sys.stderr)
         return 2
-    root = repo_root()
     try:
+        root = repo_root()
         changes = changed_sources(root, staged) if root else {}
         if staged or not args:
             if root is None:
@@ -561,7 +688,7 @@ def main(argv):
                     if not rel.startswith('../') and rel not in tracked:
                         changes[rel] = None
     except (subprocess.CalledProcessError, OSError) as e:
-        print('error: not a git repository ({})'.format(e), file=sys.stderr)
+        print('error: cannot inspect repository ({})'.format(e), file=sys.stderr)
         return 2
 
     # 部分暂存的文件只检查索引内容，避免重新暂存时带入工作树的其他改动。
@@ -600,15 +727,18 @@ def main(argv):
     verb = 'would format' if dry_run else 'formatted'
     for p, data in changed.items():
         if not dry_run:
-            with open(p, 'wb') as f:
-                f.write(data)
+            try:
+                write_if_changed(p, data)
+            except OSError as exc:
+                print('error: {}: {}'.format(p, exc), file=sys.stderr)
+                return 1
         print('{}: {}'.format(verb, p))
     print('{} {} file(s)'.format(verb, len(changed)))
 
     if changed and check:
         return 1
     if changed and staged and not dry_run:
-        subprocess.run(['git', 'add', '--'] +
+        subprocess.run(['git', '--literal-pathspecs', 'add', '--'] +
                        [os.path.relpath(p, root) for p in changed],
                        check=True)
     return 0

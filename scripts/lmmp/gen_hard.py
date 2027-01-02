@@ -45,7 +45,8 @@ import argparse
 from pathlib import Path
 import subprocess
 
-from format_sources import license_header, required_years, split_license
+from format_sources import (has_head, license_header, repo_root, required_years,
+                            split_license, write_if_changed)
 
 MAXN = 19
 
@@ -1529,15 +1530,17 @@ def arm64_strip_inline_comments(text):
 
 
 def git_output_text(path, rev):
-    try:
-        data = subprocess.check_output(["git", "show", rev + ":./" + path.name],
-                                       cwd=path.parent, stderr=subprocess.DEVNULL)
-        return data.decode("utf-8")
-    except (FileNotFoundError, subprocess.CalledProcessError):
+    # 先确认路径是否存在。对象损坏或权限错误必须中断，不能按新增文件处理。
+    listing = ["ls-tree", "--name-only", rev] if rev else ["ls-files", "--cached"]
+    if not subprocess.check_output(["git", *listing, "--", path.name], cwd=path.parent):
         return None
+    data = subprocess.check_output(["git", "show", rev + ":./" + path.name], cwd=path.parent)
+    return data.decode("utf-8")
 
 
 def generate(asm_dir, update_year=False):
+    root = repo_root(asm_dir)
+    committed = root and has_head(root)
     outputs = {}
     stale = []
     for arch, name, generator in (
@@ -1547,14 +1550,19 @@ def generate(asm_dir, update_year=False):
         body = generator()
         if arch == "arm64":
             body = arm64_strip_inline_comments(body)
-        old = path.read_text(encoding="utf-8") if path.exists() else git_output_text(path, "")
+        old = path.read_text(encoding="utf-8") if path.exists() else None
+        if old is None and root:
+            old = git_output_text(path, "")
         local = split_license(old, str(path)) if old is not None else None
-        # 工作树和索引可能已包含新正文。以 HEAD 为基线，未提交过的文件才回退到本地版本。
-        head = git_output_text(path, "HEAD")
-        previous = split_license(head, str(path), historical=True) if head is not None else local
+        # HEAD 中没有该文件时按新增处理；已有文件即使年份不可信也保留正文基线。
+        head = git_output_text(path, "HEAD") if committed else None
+        previous = local if not root else None
+        if head is not None:
+            previous = split_license(head, str(path), historical=True)
         years = local[1] if local else None
         if previous is not None:
             years = years or previous[1]
+        if previous is not None or years:
             expected = required_years(previous, ("", years, body, "\n"), str(path))
             if expected and (not years or years[:4] != expected[:4] or years[-4:] < expected[-4:]):
                 if not update_year:
@@ -1564,7 +1572,7 @@ def generate(asm_dir, update_year=False):
     if stale:
         raise ValueError("\n".join(stale) + "\n请核对年份后用 --update-year 重新生成。")
     for path, text in outputs.items():
-        path.write_bytes(text.encode("utf-8"))
+        write_if_changed(path, text.encode("utf-8"))
 
 
 def main():
@@ -1575,7 +1583,7 @@ def main():
     asm_dir = Path(__file__).resolve().parents[2] / "src" / "lmmp" / "lmmpn" / "arch"
     try:
         generate(asm_dir, args.update_year)
-    except ValueError as exc:
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
     print("generated: x64/mul_hard.S x64/sqr_hard.S arm64/mul_hard.S arm64/sqr_hard.S")
 
