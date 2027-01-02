@@ -1,5 +1,5 @@
 /**
- *  Copyright (C) 2026 HJimmyK (Jericho Knox)
+ *  Copyright (C) 2026-2027 HJimmyK (Jericho Knox)
  *
  *  This file is part of LMMP.
  *
@@ -107,7 +107,7 @@ void lmmp_sqrt_3_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa) {
     // N = rh*2^32 + (a0>>32) < 2^34*s'，N/s' < 2^34，n1 = N>>64 < s'
     n1 = (rh[1] << 32) | (rh[0] >> 32);
     n0 = (rh[0] << 32) | (a0 >> 32);
-    mp_limb_t qh = _udiv128by64to64_(n1, n0, sh, &u);
+    mp_limb_t qh = _udiv128by64to64_s_(n1, n0, sh, &u);
     // q = N div 2s'，(uc,u) = N mod 2s'
     q = qh >> 1;
     _add_ssaaaa(uc, u, 0, u, 0, sh & (-(qh & 1)));
@@ -150,7 +150,7 @@ void lmmp_sqrt_4_(mp_ptr dsts, mp_ptr dstr, mp_srcptr numa) {
     t = (rh[0] >= sh);
     rh[0] -= sh & (-(mp_limb_t)t);
     qh += t;
-    ql = _udiv128by64to64_(rh[0], x1, sh, &u);
+    ql = _udiv128by64to64_s_(rh[0], x1, sh, &u);
 
     // N div s' = qh*B + ql = 2*s_low + (ql&1)，N mod 2s' = u + (ql&1)*s'
     s0 = (ql >> 1) | (qh << (LIMB_BITS - 1));

@@ -1,5 +1,5 @@
 /**
- *  Copyright (C) 2026 HJimmyK (Jericho Knox)
+ *  Copyright (C) 2026-2027 HJimmyK (Jericho Knox)
  *
  *  This file is part of LMMP.
  *
@@ -126,12 +126,14 @@ static inline void brootinv_2(mp_ptr dst, mp_srcptr y, mp_limb_t k, mp_limb_t ki
  * @param n 操作数的 limb 长度
  * @param d 奇除数
  * @param dinv d 模 B 的逆元
- * @warning n>0, d*dinv==1 (mod B), eqsep(dst,np)
+ * @param dinv_hi d 模 B^2 逆元的高 limb
+ * @warning n>0, d*[dinv_hi|dinv]==1 (mod B^2), eqsep(dst,np)
  * @note 允许末 limb 产生借位，无需 d 整除 [np,n]。
  */
-static inline void broot_div_mod_bn(mp_ptr dst, mp_srcptr np, mp_size_t n, mp_limb_t d, mp_limb_t dinv) {
+static inline void broot_div_mod_bn(
+    mp_ptr dst, mp_srcptr np, mp_size_t n, mp_limb_t d, mp_limb_t dinv, mp_limb_t dinv_hi
+) {
     if (n >= DIVEXACT_RESIDUE_THRESHOLD) {
-        const mp_limb_t dinv_hi = -_umul64to64hi_(d, dinv) * dinv;
         lmmp_divexact_residue_odd_1_(dst, np, n, d, dinv, dinv_hi);
         return;
     }
@@ -156,6 +158,7 @@ void lmmp_brootinv_(mp_ptr restrict dst, mp_srcptr restrict y, mp_size_t n, mp_l
     lmmp_param_assert(k >= 3 && (k & 1) == 1);
 
     const mp_limb_t kinv = lmmp_binvert_ulong_(k);
+    const mp_limb_t dinv_hi = -_umul64to64hi_(k, kinv) * kinv;
     if (n == 1) {
         dst[0] = brootinv_1(y[0], k, kinv);
         return;
@@ -206,7 +209,7 @@ void lmmp_brootinv_(mp_ptr restrict dst, mp_srcptr restrict y, mp_size_t n, mp_l
             dst[p] = 0 - t[0];
         } else {
             lmmp_mullo_n_plan_(t, u + p, dst, h, scratch, 1, NULL);
-            broot_div_mod_bn(t, t, h, k, kinv);
+            broot_div_mod_bn(t, t, h, k, kinv, dinv_hi);
             /* dst + p 原为零，减去 [t,h] 等价于模 B^h 取补 */
             lmmp_not_(dst + p, t, h);
             (void)lmmp_add_1_(dst + p, dst + p, h, 1);
